@@ -1,0 +1,73 @@
+{
+  "marketplace_id": "EBAY_GB",
+  "source": {
+    "source_type": "manual",
+    "source_id": "example-nike-air-max-90",
+    "source_url": "https://example.invalid/product/example-nike-air-max-90",
+    "title": "NIKE Men's Air Max 90 Sneaker Shoes White Size EU 42",
+    "description": "Brand new Nike Air Max 90 men's trainers in white, EU size 42.",
+    "facts": {
+      "brand": "Nike",
+      "colour": "White",
+      "department": "Men",
+      "eu_size": "42"
+    },
+    "images": [
+      "https://example.invalid/images/nike-air-max-90-main.jpg",
+      "https://example.invalid/images/nike-air-max-90-side.jpg"
+    ]
+  },
+  "category_candidates": [
+    {
+      "category_id": "15709",
+      "name": "Trainers",
+      "path": ["Clothes, Shoes & Accessories", "Men", "Men's Shoes", "Trainers"],
+      "leaf": true
+    },
+    {
+      "category_id": "93427",
+      "name": "Casual Shoes",
+      "path": ["Clothes, Shoes & Accessories", "Men", "Men's Shoes", "Casual Shoes"],
+      "leaf": true
+    }
+  ],
+  "aspects_by_category": {
+    "15709": [
+      {
+        "name": "Brand",
+        "required": true,
+        "mode": "FREE_TEXT",
+        "cardinality": "SINGLE",
+        "allowed_values": []
+      },
+      {
+        "name": "Colour",
+        "required": true,
+        "mode": "SELECTION_ONLY",
+        "cardinality": "SINGLE",
+        "allowed_values": ["Black", "White", "Blue"]
+      },
+      {
+        "name": "Department",
+        "required": true,
+        "mode": "SELECTION_ONLY",
+        "cardinality": "SINGLE",
+        "allowed_values": ["Men", "Women", "Unisex Adults"]
+      },
+      {
+        "name": "EU Shoe Size",
+        "required": true,
+        "mode": "SELECTION_ONLY",
+        "cardinality": "SINGLE",
+        "allowed_values": ["41", "42", "43", "44"]
+      },
+      {
+        "name": "Upper Material",
+        "required": false,
+        "mode": "FREE_TEXT",
+        "cardinality": "SINGLE",
+        "allowed_values": []
+      }
+    ]
+  }
+}

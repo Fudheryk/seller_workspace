@@ -1,0 +1,36 @@
+{
+  "title": "Nike Air Max 90 Men's Trainers White EU 42",
+  "description": "Brand new Nike Air Max 90 men's trainers in white, EU size 42.",
+  "aspects": [
+    {
+      "name": "Brand",
+      "value": "Nike",
+      "evidence": "NIKE Men's Air Max 90"
+    },
+    {
+      "name": "Colour",
+      "value": "White",
+      "evidence": "in white"
+    },
+    {
+      "name": "Department",
+      "value": "Men",
+      "evidence": "men's trainers"
+    },
+    {
+      "name": "EU Shoe Size",
+      "value": "42",
+      "evidence": "EU size 42"
+    },
+    {
+      "name": "Upper Material",
+      "value": null,
+      "evidence": null
+    }
+  ],
+  "images": [
+    "https://example.invalid/images/nike-air-max-90-main.jpg",
+    "https://example.invalid/images/nike-air-max-90-side.jpg"
+  ],
+  "primary_image": "https://example.invalid/images/nike-air-max-90-main.jpg"
+}

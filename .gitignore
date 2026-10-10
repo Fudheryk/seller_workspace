@@ -1,3 +1,4 @@
+.env
 __pycache__/
 .pytest_cache/
 .coverage
@@ -11,5 +12,4 @@ coverage.xml
 data/
 runtime/
 var/
-examples/ebay_listing_dev/*.json
 tests/fixtures/supplier-monitor/**/*.raw.html
