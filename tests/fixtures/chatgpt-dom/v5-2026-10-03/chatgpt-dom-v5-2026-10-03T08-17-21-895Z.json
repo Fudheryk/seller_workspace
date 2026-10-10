@@ -1,0 +1,2952 @@
+{
+  "version": "v5-thinking-aware",
+  "startedAt": "2026-10-03T08:15:51.870Z",
+  "finishedAt": "2026-10-03T08:17:21.881Z",
+  "durationMs": 90012,
+  "url": "https://chatgpt.com/?temporary-chat=true",
+  "finalState": "DONE",
+  "generationCount": 3,
+  "generations": [
+    {
+      "id": 1,
+      "startedAt": {
+        "iso": "2026-10-03T08:15:59.551Z",
+        "t": 7682
+      },
+      "thinkingStartedAt": {
+        "iso": "2026-10-03T08:15:59.551Z",
+        "t": 7682
+      },
+      "preambleStartedAt": null,
+      "streamingStartedAt": {
+        "iso": "2026-10-03T08:16:03.440Z",
+        "t": 11571
+      },
+      "finishedAt": {
+        "iso": "2026-10-03T08:16:07.188Z",
+        "t": 15319
+      },
+      "startReason": "stop-button-appeared",
+      "previousAssistantLength": 0,
+      "preambleText": null,
+      "finalText": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumlegierung\",\"refined_query\":\"Kajakwagen\"}",
+      "finalHTML": "<div data-selected-text-overlay-target=\"_r_ig_\" dir=\"auto\" data-markdown-text-style=\"assistant-message\" class=\"MarkdownRoot-rZKhxa [&amp;&gt;*:first-child]:mt-0 [&amp;&gt;*:last-child]:mb-0 [&amp;&gt;*:last-child]:mb-0 [&amp;&gt;ol:first-child]:mt-0 [&amp;&gt;ul:first-child]:mt-0\" style=\"--markdown-link-color: currentColor;\"><p class=\"Paragraph-kKnbIo\" dir=\"auto\"><span>{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumlegierung\",\"refined_query\":\"Kajakwagen\"}</span></p></div>",
+      "parsedJSON": {
+        "selected_category_id": "177820",
+        "reason": "Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.",
+        "evidence": "VEVOR Kajakwagen Kanuwagen aus Aluminiumlegierung",
+        "refined_query": "Kajakwagen"
+      },
+      "jsonValid": true,
+      "jsonError": null
+    },
+    {
+      "id": 2,
+      "startedAt": {
+        "iso": "2026-10-03T08:16:21.585Z",
+        "t": 29715
+      },
+      "thinkingStartedAt": {
+        "iso": "2026-10-03T08:16:21.585Z",
+        "t": 29715
+      },
+      "preambleStartedAt": null,
+      "streamingStartedAt": {
+        "iso": "2026-10-03T08:16:28.974Z",
+        "t": 37104
+      },
+      "finishedAt": {
+        "iso": "2026-10-03T08:16:40.489Z",
+        "t": 48619
+      },
+      "startReason": "stop-button-appeared",
+      "previousAssistantLength": 290,
+      "preambleText": null,
+      "finalText": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, stufenloser Drehzahl bis 850 U/min und 12500 N Magnetkraft. Sie erreicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; ein Überlastschutz und ein Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen ausgelegt. Im Lieferumfang sind 11 Kernbohrkronen enthalten; die Maschine wird unter anderem für Stahlverarbeitung, Industriebau, Anlageninstallation, Eisenbahnbau, Schiffbau und Brückenbau beschrieben.\",\"aspects\":[{\"name\":\"Akkukapazität\",\"value\":null,\"evidence\":null},{\"name\":\"Akkutechnik\",\"value\":null,\"evidence\":null},{\"name\":\"Anzahl an Akkus\",\"value\":null,\"evidence\":null},{\"name\":\"Anzahl der Einheiten\",\"value\":null,\"evidence\":null},{\"name\":\"Anzahl der Teile\",\"value\":\"1\",\"evidence\":\"1\"},{\"name\":\"Batterie inklusive\",\"value\":\"Nein\",\"evidence\":\"Nein\"},{\"name\":\"Besonderheiten\",\"value\":\"Überlastschutz\",\"evidence\":\"Überlastschutz\"},{\"name\":\"Betriebsart\",\"value\":null,\"evidence\":null},{\"name\":\"Bohrfutterspannweite\",\"value\":null,\"evidence\":null},{\"name\":\"Bohrfuttertyp\",\"value\":null,\"evidence\":null},{\"name\":\"Breite\",\"value\":null,\"evidence\":null},{\"name\":\"Drehzahl\",\"value\":\"850 U/min\",\"evidence\":\"850 U/min\"},{\"name\":\"Durchmesser\",\"value\":\"40 mm\",\"evidence\":\"40 mm\"},{\"name\":\"Farbe\",\"value\":\"Orange\",\"evidence\":\"Orange\"},{\"name\":\"Gewicht\",\"value\":null,\"evidence\":null},{\"name\":\"Herstellergarantie\",\"value\":\"1 Jahr\",\"evidence\":\"1 Jahr\"},{\"name\":\"Herstellernummer\",\"value\":\"CLZTJJT1140MMA10VV2\",\"evidence\":\"CLZTJJT1140MMA10VV2\"},{\"name\":\"Höhe\",\"value\":null,\"evidence\":null},{\"name\":\"Kabellänge\",\"value\":null,\"evidence\":null},{\"name\":\"Ladezeit\",\"value\":null,\"evidence\":null},{\"name\":\"Leistung\",\"value\":\"1450 W\",\"evidence\":\"1450 W\"},{\"name\":\"Länge\",\"value\":null,\"evidence\":null},{\"name\":\"Marke\",\"value\":\"VEVOR\",\"evidence\":\"VEVOR\"},{\"name\":\"Maximales Drehmoment\",\"value\":null,\"evidence\":null},{\"name\":\"Maßeinheit\",\"value\":null,\"evidence\":null},{\"name\":\"Modell\",\"value\":null,\"evidence\":null},{\"name\":\"Motorart\",\"value\":\"Kupfermotor\",\"evidence\":\"Kupfermotor\"},{\"name\":\"Produktart\",\"value\":\"Platten-Magnetbohrmaschine\",\"evidence\":\"Platten-Magnetbohrmaschine\"},{\"name\":\"Set enthält\",\"value\":\"11 Kernbohrkronen\",\"evidence\":\"11 Kernbohrern im Lieferumfang enthalten\"},{\"name\":\"Spannung\",\"value\":\"Nicht zutreffend\",\"evidence\":\"AUTO_NOT_APPLICABLE\"},{\"name\":\"Ursprungsland\",\"value\":null,\"evidence\":null},{\"name\":\"Zusatzgriff\",\"value\":null,\"evidence\":null}],\"images\":[\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f1.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f2.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f3.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f4.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f5.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f6.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.12.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-9.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg\"}",
+      "finalHTML": "<div data-selected-text-overlay-target=\"_r_j7_\" dir=\"auto\" data-markdown-text-style=\"assistant-message\" class=\"MarkdownRoot-rZKhxa [&amp;&gt;*:first-child]:mt-0 [&amp;&gt;*:last-child]:mb-0 [&amp;&gt;*:last-child]:mb-0 [&amp;&gt;ol:first-child]:mt-0 [&amp;&gt;ul:first-child]:mt-0\" style=\"--markdown-link-color: currentColor;\"><p class=\"Paragraph-kKnbIo\" dir=\"auto\"><span>{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, stufenloser Drehzahl bis 850 U/min und 12500 N Magnetkraft. Sie erreicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; ein Überlastschutz und ein Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen ausgelegt. Im Lieferumfang sind 11 Kernbohrkronen enthalten; die Maschine wird unter anderem für Stahlverarbeitung, Industriebau, Anlageninstallation, Eisenbahnbau, Schiffbau und Brückenbau beschrieben.\",\"aspects\"</span>:[{\"name\":\"Akkukapazität\",\"value\":null,\"evidence\":null},{\"name\":\"Akkutechnik\",\"value\":null,\"evidence\":null},{\"name\":\"Anzahl an Akkus\",\"value\":null,\"evidence\":null},{\"name\":\"Anzahl der Einheiten\",\"value\":null,\"evidence\":null},{\"name\":\"Anzahl der Teile\",\"value\":\"1\",\"evidence\":\"1\"},{\"name\":\"Batterie inklusive\",\"value\":\"Nein\",\"evidence\":\"Nein\"},{\"name\":\"Besonderheiten\",\"value\":\"Überlastschutz\",\"evidence\":\"Überlastschutz\"},{\"name\":\"Betriebsart\",\"value\":null,\"evidence\":null},{\"name\":\"Bohrfutterspannweite\",\"value\":null,\"evidence\":null},{\"name\":\"Bohrfuttertyp\",\"value\":null,\"evidence\":null},{\"name\":\"Breite\",\"value\":null,\"evidence\":null},{\"name\":\"Drehzahl\",\"value\":\"850 U/min\",\"evidence\":\"850 U/min\"},{\"name\":\"Durchmesser\",\"value\":\"40 mm\",\"evidence\":\"40 mm\"},{\"name\":\"Farbe\",\"value\":\"Orange\",\"evidence\":\"Orange\"},{\"name\":\"Gewicht\",\"value\":null,\"evidence\":null},{\"name\":\"Herstellergarantie\",\"value\":\"1 Jahr\",\"evidence\":\"1 Jahr\"},{\"name\":\"Herstellernummer\",\"value\":\"CLZTJJT1140MMA10VV2\",\"evidence\":\"CLZTJJT1140MMA10VV2\"},{\"name\":\"Höhe\",\"value\":null,\"evidence\":null},{\"name\":\"Kabellänge\",\"value\":null,\"evidence\":null},{\"name\":\"Ladezeit\",\"value\":null,\"evidence\":null},{\"name\":\"Leistung\",\"value\":\"1450 W\",\"evidence\":\"1450 W\"},{\"name\":\"Länge\",\"value\":null,\"evidence\":null},{\"name\":\"Marke\",\"value\":\"VEVOR\",\"evidence\":\"VEVOR\"},{\"name\":\"Maximales Drehmoment\",\"value\":null,\"evidence\":null},{\"name\":\"Maßeinheit\",\"value\":null,\"evidence\":null},{\"name\":\"Modell\",\"value\":null,\"evidence\":null},{\"name\":\"Motorart\",\"value\":\"Kupfermotor\",\"evidence\":\"Kupfermotor\"},{\"name\":\"Produktart\",\"value\":\"Platten-Magnetbohrmaschine\",\"evidence\":\"Platten-Magnetbohrmaschine\"},{\"name\":\"Set enthält\",\"value\":\"11 Kernbohrkronen\",\"evidence\":\"11 Kernbohrern im Lieferumfang enthalten\"},{\"name\":\"Spannung\",\"value\":\"Nicht zutreffend\",\"evidence\":\"AUTO_NOT_APPLICABLE\"},{\"name\":\"Ursprungsland\",\"value\":null,\"evidence\":null},{\"name\":\"Zusatzgriff\",\"value\":null,\"evidence\":null}]<span>,\"images\"</span>:[\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f1.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f2.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f3.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f4.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f5.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f6.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.12.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-9.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"]<span>,\"primary_image\":\"</span><a data-inline-mention-interactive=\"\" class=\"ExternalMarkdownLink-WWBYg9 InlineMentionFocusRing-j8iO1a DecoratedExternalLink-p2AJ5C\" href=\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg&quot;}\" rel=\"noopener noreferrer\" target=\"_blank\" data-search-result-target=\"\"><span>https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg\"}</span><span aria-hidden=\"true\" data-markdown-copy=\"exclude\" class=\"ms-0.5 inline-block align-middle leading-none select-none\"><svg aria-hidden=\"true\" class=\"Icon-X4VkKC\" focusable=\"false\" height=\"12\" viewBox=\"0 0 12 12\" width=\"12\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M7.93644 3.58643L8.03605 3.59717C8.23163 3.63704 8.38583 3.79124 8.4257 3.98682L8.43644 4.08643V7.52295C8.43623 7.74354 8.25665 7.92215 8.03605 7.92236C7.81519 7.92231 7.63566 7.74285 7.63566 7.52197V4.93799L3.8007 8.77295C3.64451 8.92911 3.3905 8.92909 3.2343 8.77295C3.07817 8.61674 3.07814 8.36273 3.2343 8.20654L7.05363 4.38721H4.5009C4.28005 4.38721 4.10062 4.20764 4.10051 3.98682C4.10072 3.76619 4.27928 3.58658 4.49992 3.58643H7.93644Z\" fill=\"currentColor\"></path></svg></span></a></p></div>",
+      "parsedJSON": {
+        "title": "VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft",
+        "description": "Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, stufenloser Drehzahl bis 850 U/min und 12500 N Magnetkraft. Sie erreicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; ein Überlastschutz und ein Schnellkühlsystem unterstützen den Betrieb.\n\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen ausgelegt. Im Lieferumfang sind 11 Kernbohrkronen enthalten; die Maschine wird unter anderem für Stahlverarbeitung, Industriebau, Anlageninstallation, Eisenbahnbau, Schiffbau und Brückenbau beschrieben.",
+        "aspects": [
+          {
+            "name": "Akkukapazität",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Akkutechnik",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Anzahl an Akkus",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Anzahl der Einheiten",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Anzahl der Teile",
+            "value": "1",
+            "evidence": "1"
+          },
+          {
+            "name": "Batterie inklusive",
+            "value": "Nein",
+            "evidence": "Nein"
+          },
+          {
+            "name": "Besonderheiten",
+            "value": "Überlastschutz",
+            "evidence": "Überlastschutz"
+          },
+          {
+            "name": "Betriebsart",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Bohrfutterspannweite",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Bohrfuttertyp",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Breite",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Drehzahl",
+            "value": "850 U/min",
+            "evidence": "850 U/min"
+          },
+          {
+            "name": "Durchmesser",
+            "value": "40 mm",
+            "evidence": "40 mm"
+          },
+          {
+            "name": "Farbe",
+            "value": "Orange",
+            "evidence": "Orange"
+          },
+          {
+            "name": "Gewicht",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Herstellergarantie",
+            "value": "1 Jahr",
+            "evidence": "1 Jahr"
+          },
+          {
+            "name": "Herstellernummer",
+            "value": "CLZTJJT1140MMA10VV2",
+            "evidence": "CLZTJJT1140MMA10VV2"
+          },
+          {
+            "name": "Höhe",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Kabellänge",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Ladezeit",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Leistung",
+            "value": "1450 W",
+            "evidence": "1450 W"
+          },
+          {
+            "name": "Länge",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Marke",
+            "value": "VEVOR",
+            "evidence": "VEVOR"
+          },
+          {
+            "name": "Maximales Drehmoment",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Maßeinheit",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Modell",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Motorart",
+            "value": "Kupfermotor",
+            "evidence": "Kupfermotor"
+          },
+          {
+            "name": "Produktart",
+            "value": "Platten-Magnetbohrmaschine",
+            "evidence": "Platten-Magnetbohrmaschine"
+          },
+          {
+            "name": "Set enthält",
+            "value": "11 Kernbohrkronen",
+            "evidence": "11 Kernbohrern im Lieferumfang enthalten"
+          },
+          {
+            "name": "Spannung",
+            "value": "Nicht zutreffend",
+            "evidence": "AUTO_NOT_APPLICABLE"
+          },
+          {
+            "name": "Ursprungsland",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Zusatzgriff",
+            "value": null,
+            "evidence": null
+          }
+        ],
+        "images": [
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f1.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f2.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f3.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f4.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f5.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f6.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.12.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-9.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-10.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg"
+        ],
+        "primary_image": "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg"
+      },
+      "jsonValid": true,
+      "jsonError": null
+    },
+    {
+      "id": 3,
+      "startedAt": {
+        "iso": "2026-10-03T08:16:43.246Z",
+        "t": 51376
+      },
+      "thinkingStartedAt": {
+        "iso": "2026-10-03T08:16:43.246Z",
+        "t": 51376
+      },
+      "preambleStartedAt": null,
+      "streamingStartedAt": {
+        "iso": "2026-10-03T08:16:52.798Z",
+        "t": 60929
+      },
+      "finishedAt": {
+        "iso": "2026-10-03T08:17:03.576Z",
+        "t": 71706
+      },
+      "startReason": "stop-button-appeared",
+      "previousAssistantLength": 3960,
+      "preambleText": null,
+      "finalText": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, 850 U/min Drehzahl und 12500 N Magnetkraft. Sie ermöglicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; Überlastschutz und Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen vorgesehen. Im Lieferumfang sind 11 Kernbohrer enthalten; als Einsatzbereiche werden unter anderem Stahlverarbeitung, Industriebau, Anlageninstallation, Eisenbahnbau, Schiffbau und Brückenbau genannt.\",\"aspects\":[{\"name\":\"Akkukapazität\",\"value\":null,\"evidence\":null},{\"name\":\"Akkutechnik\",\"value\":null,\"evidence\":null},{\"name\":\"Anzahl an Akkus\",\"value\":null,\"evidence\":null},{\"name\":\"Anzahl der Einheiten\",\"value\":null,\"evidence\":null},{\"name\":\"Anzahl der Teile\",\"value\":\"1\",\"evidence\":\"1\"},{\"name\":\"Batterie inklusive\",\"value\":\"Nein\",\"evidence\":\"Nein\"},{\"name\":\"Besonderheiten\",\"value\":\"Überlastschutz\",\"evidence\":\"Überlastschutz\"},{\"name\":\"Betriebsart\",\"value\":\"Elektrisch\",\"evidence\":\"elektrische Magnetbohrmaschine\"},{\"name\":\"Bohrfutterspannweite\",\"value\":null,\"evidence\":null},{\"name\":\"Bohrfuttertyp\",\"value\":null,\"evidence\":null},{\"name\":\"Breite\",\"value\":null,\"evidence\":null},{\"name\":\"Drehzahl\",\"value\":\"850 U/min\",\"evidence\":\"850 U/min\"},{\"name\":\"Durchmesser\",\"value\":\"40 mm\",\"evidence\":\"40 mm\"},{\"name\":\"Farbe\",\"value\":\"Orange\",\"evidence\":\"Orange\"},{\"name\":\"Gewicht\",\"value\":null,\"evidence\":null},{\"name\":\"Herstellergarantie\",\"value\":\"1 Jahr\",\"evidence\":\"1 Jahr\"},{\"name\":\"Herstellernummer\",\"value\":\"CLZTJJT1140MMA10VV2\",\"evidence\":\"CLZTJJT1140MMA10VV2\"},{\"name\":\"Höhe\",\"value\":null,\"evidence\":null},{\"name\":\"Kabellänge\",\"value\":null,\"evidence\":null},{\"name\":\"Ladezeit\",\"value\":null,\"evidence\":null},{\"name\":\"Leistung\",\"value\":\"1450 W\",\"evidence\":\"1450 W\"},{\"name\":\"Länge\",\"value\":null,\"evidence\":null},{\"name\":\"Marke\",\"value\":\"VEVOR\",\"evidence\":\"VEVOR\"},{\"name\":\"Maximales Drehmoment\",\"value\":null,\"evidence\":null},{\"name\":\"Maßeinheit\",\"value\":null,\"evidence\":null},{\"name\":\"Modell\",\"value\":null,\"evidence\":null},{\"name\":\"Motorart\",\"value\":\"Kupfermotor\",\"evidence\":\"1450-W-Kupfermotor\"},{\"name\":\"Produktart\",\"value\":\"Platten-Magnetbohrmaschine\",\"evidence\":\"Platten-Magnetbohrmaschine\"},{\"name\":\"Set enthält\",\"value\":\"11 Kernbohrer\",\"evidence\":\"11 Kernbohrern im Lieferumfang enthalten\"},{\"name\":\"Spannung\",\"value\":\"Nicht zutreffend\",\"evidence\":\"AUTO_NOT_APPLICABLE\"},{\"name\":\"Ursprungsland\",\"value\":null,\"evidence\":null},{\"name\":\"Zusatzgriff\",\"value\":null,\"evidence\":null}],\"images\":[\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f1.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f2.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f3.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f4.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f5.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f6.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.12.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-9.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg\"}",
+      "finalHTML": "<div data-selected-text-overlay-target=\"_r_k3_\" dir=\"auto\" data-markdown-text-style=\"assistant-message\" class=\"MarkdownRoot-rZKhxa [&amp;&gt;*:first-child]:mt-0 [&amp;&gt;*:last-child]:mb-0 [&amp;&gt;*:last-child]:mb-0 [&amp;&gt;ol:first-child]:mt-0 [&amp;&gt;ul:first-child]:mt-0\" style=\"--markdown-link-color: currentColor;\"><p class=\"Paragraph-kKnbIo\" dir=\"auto\"><span>{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, 850 U/min Drehzahl und 12500 N Magnetkraft. Sie ermöglicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; Überlastschutz und Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen vorgesehen. Im Lieferumfang sind 11 Kernbohrer enthalten; als Einsatzbereiche werden unter anderem Stahlverarbeitung, Industriebau, Anlageninstallation, Eisenbahnbau, Schiffbau und Brückenbau genannt.\",\"aspects\"</span>:[{\"name\":\"Akkukapazität\",\"value\":null,\"evidence\":null},{\"name\":\"Akkutechnik\",\"value\":null,\"evidence\":null},{\"name\":\"Anzahl an Akkus\",\"value\":null,\"evidence\":null},{\"name\":\"Anzahl der Einheiten\",\"value\":null,\"evidence\":null},{\"name\":\"Anzahl der Teile\",\"value\":\"1\",\"evidence\":\"1\"},{\"name\":\"Batterie inklusive\",\"value\":\"Nein\",\"evidence\":\"Nein\"},{\"name\":\"Besonderheiten\",\"value\":\"Überlastschutz\",\"evidence\":\"Überlastschutz\"},{\"name\":\"Betriebsart\",\"value\":\"Elektrisch\",\"evidence\":\"elektrische Magnetbohrmaschine\"},{\"name\":\"Bohrfutterspannweite\",\"value\":null,\"evidence\":null},{\"name\":\"Bohrfuttertyp\",\"value\":null,\"evidence\":null},{\"name\":\"Breite\",\"value\":null,\"evidence\":null},{\"name\":\"Drehzahl\",\"value\":\"850 U/min\",\"evidence\":\"850 U/min\"},{\"name\":\"Durchmesser\",\"value\":\"40 mm\",\"evidence\":\"40 mm\"},{\"name\":\"Farbe\",\"value\":\"Orange\",\"evidence\":\"Orange\"},{\"name\":\"Gewicht\",\"value\":null,\"evidence\":null},{\"name\":\"Herstellergarantie\",\"value\":\"1 Jahr\",\"evidence\":\"1 Jahr\"},{\"name\":\"Herstellernummer\",\"value\":\"CLZTJJT1140MMA10VV2\",\"evidence\":\"CLZTJJT1140MMA10VV2\"},{\"name\":\"Höhe\",\"value\":null,\"evidence\":null},{\"name\":\"Kabellänge\",\"value\":null,\"evidence\":null},{\"name\":\"Ladezeit\",\"value\":null,\"evidence\":null},{\"name\":\"Leistung\",\"value\":\"1450 W\",\"evidence\":\"1450 W\"},{\"name\":\"Länge\",\"value\":null,\"evidence\":null},{\"name\":\"Marke\",\"value\":\"VEVOR\",\"evidence\":\"VEVOR\"},{\"name\":\"Maximales Drehmoment\",\"value\":null,\"evidence\":null},{\"name\":\"Maßeinheit\",\"value\":null,\"evidence\":null},{\"name\":\"Modell\",\"value\":null,\"evidence\":null},{\"name\":\"Motorart\",\"value\":\"Kupfermotor\",\"evidence\":\"1450-W-Kupfermotor\"},{\"name\":\"Produktart\",\"value\":\"Platten-Magnetbohrmaschine\",\"evidence\":\"Platten-Magnetbohrmaschine\"},{\"name\":\"Set enthält\",\"value\":\"11 Kernbohrer\",\"evidence\":\"11 Kernbohrern im Lieferumfang enthalten\"},{\"name\":\"Spannung\",\"value\":\"Nicht zutreffend\",\"evidence\":\"AUTO_NOT_APPLICABLE\"},{\"name\":\"Ursprungsland\",\"value\":null,\"evidence\":null},{\"name\":\"Zusatzgriff\",\"value\":null,\"evidence\":null}]<span>,\"images\"</span>:[\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f1.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f2.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f3.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f4.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f5.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f6.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.12.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-9.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"]<span>,\"primary_image\":\"</span><a data-inline-mention-interactive=\"\" class=\"ExternalMarkdownLink-WWBYg9 InlineMentionFocusRing-j8iO1a DecoratedExternalLink-p2AJ5C\" href=\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg&quot;}\" rel=\"noopener noreferrer\" target=\"_blank\" data-search-result-target=\"\"><span>https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg\"}</span><span aria-hidden=\"true\" data-markdown-copy=\"exclude\" class=\"ms-0.5 inline-block align-middle leading-none select-none\"><svg aria-hidden=\"true\" class=\"Icon-X4VkKC\" focusable=\"false\" height=\"12\" viewBox=\"0 0 12 12\" width=\"12\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M7.93644 3.58643L8.03605 3.59717C8.23163 3.63704 8.38583 3.79124 8.4257 3.98682L8.43644 4.08643V7.52295C8.43623 7.74354 8.25665 7.92215 8.03605 7.92236C7.81519 7.92231 7.63566 7.74285 7.63566 7.52197V4.93799L3.8007 8.77295C3.64451 8.92911 3.3905 8.92909 3.2343 8.77295C3.07817 8.61674 3.07814 8.36273 3.2343 8.20654L7.05363 4.38721H4.5009C4.28005 4.38721 4.10062 4.20764 4.10051 3.98682C4.10072 3.76619 4.27928 3.58658 4.49992 3.58643H7.93644Z\" fill=\"currentColor\"></path></svg></span></a></p></div>",
+      "parsedJSON": {
+        "title": "VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft",
+        "description": "Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, 850 U/min Drehzahl und 12500 N Magnetkraft. Sie ermöglicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; Überlastschutz und Schnellkühlsystem unterstützen den Betrieb.\n\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen vorgesehen. Im Lieferumfang sind 11 Kernbohrer enthalten; als Einsatzbereiche werden unter anderem Stahlverarbeitung, Industriebau, Anlageninstallation, Eisenbahnbau, Schiffbau und Brückenbau genannt.",
+        "aspects": [
+          {
+            "name": "Akkukapazität",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Akkutechnik",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Anzahl an Akkus",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Anzahl der Einheiten",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Anzahl der Teile",
+            "value": "1",
+            "evidence": "1"
+          },
+          {
+            "name": "Batterie inklusive",
+            "value": "Nein",
+            "evidence": "Nein"
+          },
+          {
+            "name": "Besonderheiten",
+            "value": "Überlastschutz",
+            "evidence": "Überlastschutz"
+          },
+          {
+            "name": "Betriebsart",
+            "value": "Elektrisch",
+            "evidence": "elektrische Magnetbohrmaschine"
+          },
+          {
+            "name": "Bohrfutterspannweite",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Bohrfuttertyp",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Breite",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Drehzahl",
+            "value": "850 U/min",
+            "evidence": "850 U/min"
+          },
+          {
+            "name": "Durchmesser",
+            "value": "40 mm",
+            "evidence": "40 mm"
+          },
+          {
+            "name": "Farbe",
+            "value": "Orange",
+            "evidence": "Orange"
+          },
+          {
+            "name": "Gewicht",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Herstellergarantie",
+            "value": "1 Jahr",
+            "evidence": "1 Jahr"
+          },
+          {
+            "name": "Herstellernummer",
+            "value": "CLZTJJT1140MMA10VV2",
+            "evidence": "CLZTJJT1140MMA10VV2"
+          },
+          {
+            "name": "Höhe",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Kabellänge",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Ladezeit",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Leistung",
+            "value": "1450 W",
+            "evidence": "1450 W"
+          },
+          {
+            "name": "Länge",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Marke",
+            "value": "VEVOR",
+            "evidence": "VEVOR"
+          },
+          {
+            "name": "Maximales Drehmoment",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Maßeinheit",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Modell",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Motorart",
+            "value": "Kupfermotor",
+            "evidence": "1450-W-Kupfermotor"
+          },
+          {
+            "name": "Produktart",
+            "value": "Platten-Magnetbohrmaschine",
+            "evidence": "Platten-Magnetbohrmaschine"
+          },
+          {
+            "name": "Set enthält",
+            "value": "11 Kernbohrer",
+            "evidence": "11 Kernbohrern im Lieferumfang enthalten"
+          },
+          {
+            "name": "Spannung",
+            "value": "Nicht zutreffend",
+            "evidence": "AUTO_NOT_APPLICABLE"
+          },
+          {
+            "name": "Ursprungsland",
+            "value": null,
+            "evidence": null
+          },
+          {
+            "name": "Zusatzgriff",
+            "value": null,
+            "evidence": null
+          }
+        ],
+        "images": [
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f1.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f2.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f3.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f4.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f5.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-f6.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.12.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-9.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-10.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg",
+          "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg"
+        ],
+        "primary_image": "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg"
+      },
+      "jsonValid": true,
+      "jsonError": null
+    }
+  ],
+  "events": [
+    {
+      "iso": "2026-10-03T08:15:59.550Z",
+      "t": 7681,
+      "generationId": 0,
+      "state": "IDLE",
+      "type": "STOP_BUTTON_APPEARED"
+    },
+    {
+      "iso": "2026-10-03T08:15:59.551Z",
+      "t": 7682,
+      "generationId": 1,
+      "state": "IDLE",
+      "type": "GENERATION_STARTED",
+      "reason": "stop-button-appeared",
+      "previousAssistantLength": 0
+    },
+    {
+      "iso": "2026-10-03T08:15:59.552Z",
+      "t": 7682,
+      "generationId": 1,
+      "state": "THINKING",
+      "type": "STATE_CHANGE",
+      "from": "IDLE",
+      "to": "THINKING",
+      "reason": "stop-button-appeared"
+    },
+    {
+      "iso": "2026-10-03T08:15:59.552Z",
+      "t": 7682,
+      "generationId": 1,
+      "state": "THINKING",
+      "type": "SEND_BUTTON_DISAPPEARED"
+    },
+    {
+      "iso": "2026-10-03T08:16:03.440Z",
+      "t": 11570,
+      "generationId": 1,
+      "state": "THINKING",
+      "type": "ASSISTANT_ANIMATION_STARTED"
+    },
+    {
+      "iso": "2026-10-03T08:16:03.440Z",
+      "t": 11570,
+      "generationId": 1,
+      "state": "THINKING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": true,
+      "previousLength": 0,
+      "currentLength": 10,
+      "delta": 10,
+      "preview": "{\"selected"
+    },
+    {
+      "iso": "2026-10-03T08:16:03.440Z",
+      "t": 11571,
+      "generationId": 1,
+      "state": "THINKING",
+      "type": "STREAMING_STARTED",
+      "reason": "json-started",
+      "textLength": 10,
+      "preview": "{\"selected"
+    },
+    {
+      "iso": "2026-10-03T08:16:03.441Z",
+      "t": 11571,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "STATE_CHANGE",
+      "from": "THINKING",
+      "to": "STREAMING",
+      "reason": "json-started"
+    },
+    {
+      "iso": "2026-10-03T08:16:03.623Z",
+      "t": 11753,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 10,
+      "currentLength": 16,
+      "delta": 6,
+      "preview": "{\"selected_categ"
+    },
+    {
+      "iso": "2026-10-03T08:16:03.643Z",
+      "t": 11773,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 16,
+      "currentLength": 20,
+      "delta": 4,
+      "preview": "{\"selected_category_"
+    },
+    {
+      "iso": "2026-10-03T08:16:03.715Z",
+      "t": 11846,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 20,
+      "currentLength": 26,
+      "delta": 6,
+      "preview": "{\"selected_category_id\":\"1"
+    },
+    {
+      "iso": "2026-10-03T08:16:03.756Z",
+      "t": 11887,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 26,
+      "currentLength": 31,
+      "delta": 5,
+      "preview": "{\"selected_category_id\":\"177820"
+    },
+    {
+      "iso": "2026-10-03T08:16:03.802Z",
+      "t": 11932,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 31,
+      "currentLength": 37,
+      "delta": 6,
+      "preview": "{\"selected_category_id\":\"177820\",\"rea"
+    },
+    {
+      "iso": "2026-10-03T08:16:03.852Z",
+      "t": 11982,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 37,
+      "currentLength": 42,
+      "delta": 5,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":"
+    },
+    {
+      "iso": "2026-10-03T08:16:03.937Z",
+      "t": 12068,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 42,
+      "currentLength": 55,
+      "delta": 13,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der K"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.020Z",
+      "t": 12150,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 55,
+      "currentLength": 70,
+      "delta": 15,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten besch"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.081Z",
+      "t": 12211,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 70,
+      "currentLength": 81,
+      "delta": 11,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.124Z",
+      "t": 12254,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 81,
+      "currentLength": 92,
+      "delta": 11,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.177Z",
+      "t": 12308,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 92,
+      "currentLength": 101,
+      "delta": 9,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Tr"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.217Z",
+      "t": 12347,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 101,
+      "currentLength": 116,
+      "delta": 15,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; N"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.226Z",
+      "t": 12356,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 116,
+      "currentLength": 120,
+      "delta": 4,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.303Z",
+      "t": 12434,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 120,
+      "currentLength": 140,
+      "delta": 20,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am weni"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.338Z",
+      "t": 12468,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 140,
+      "currentLength": 155,
+      "delta": 15,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassend"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.387Z",
+      "t": 12517,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 155,
+      "currentLength": 170,
+      "delta": 15,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter w"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.470Z",
+      "t": 12600,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 170,
+      "currentLength": 183,
+      "delta": 13,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radk"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.504Z",
+      "t": 12635,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 183,
+      "currentLength": 195,
+      "delta": 12,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.571Z",
+      "t": 12701,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 195,
+      "currentLength": 206,
+      "delta": 11,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidenc"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.626Z",
+      "t": 12757,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 206,
+      "currentLength": 215,
+      "delta": 9,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.672Z",
+      "t": 12802,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 215,
+      "currentLength": 223,
+      "delta": 8,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwa"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.730Z",
+      "t": 12861,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 223,
+      "currentLength": 230,
+      "delta": 7,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kan"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.772Z",
+      "t": 12902,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 230,
+      "currentLength": 236,
+      "delta": 6,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.830Z",
+      "t": 12960,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 236,
+      "currentLength": 243,
+      "delta": 7,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Al"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.889Z",
+      "t": 13020,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 243,
+      "currentLength": 248,
+      "delta": 5,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Alumini"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.940Z",
+      "t": 13071,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 248,
+      "currentLength": 252,
+      "delta": 4,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumle"
+    },
+    {
+      "iso": "2026-10-03T08:16:04.987Z",
+      "t": 13117,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 252,
+      "currentLength": 256,
+      "delta": 4,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumlegier"
+    },
+    {
+      "iso": "2026-10-03T08:16:05.038Z",
+      "t": 13169,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 256,
+      "currentLength": 259,
+      "delta": 3,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumlegierung"
+    },
+    {
+      "iso": "2026-10-03T08:16:05.096Z",
+      "t": 13227,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 259,
+      "currentLength": 263,
+      "delta": 4,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumlegierung\",\"r"
+    },
+    {
+      "iso": "2026-10-03T08:16:05.140Z",
+      "t": 13270,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 263,
+      "currentLength": 266,
+      "delta": 3,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumlegierung\",\"refi"
+    },
+    {
+      "iso": "2026-10-03T08:16:05.190Z",
+      "t": 13321,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 266,
+      "currentLength": 269,
+      "delta": 3,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumlegierung\",\"refined"
+    },
+    {
+      "iso": "2026-10-03T08:16:05.246Z",
+      "t": 13377,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 269,
+      "currentLength": 271,
+      "delta": 2,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumlegierung\",\"refined_q"
+    },
+    {
+      "iso": "2026-10-03T08:16:05.305Z",
+      "t": 13435,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 271,
+      "currentLength": 273,
+      "delta": 2,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumlegierung\",\"refined_que"
+    },
+    {
+      "iso": "2026-10-03T08:16:05.354Z",
+      "t": 13484,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 273,
+      "currentLength": 275,
+      "delta": 2,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumlegierung\",\"refined_query"
+    },
+    {
+      "iso": "2026-10-03T08:16:05.435Z",
+      "t": 13565,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 275,
+      "currentLength": 277,
+      "delta": 2,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumlegierung\",\"refined_query\":"
+    },
+    {
+      "iso": "2026-10-03T08:16:05.469Z",
+      "t": 13600,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 277,
+      "currentLength": 278,
+      "delta": 1,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumlegierung\",\"refined_query\":\""
+    },
+    {
+      "iso": "2026-10-03T08:16:05.527Z",
+      "t": 13658,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 278,
+      "currentLength": 280,
+      "delta": 2,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumlegierung\",\"refined_query\":\"Ka"
+    },
+    {
+      "iso": "2026-10-03T08:16:05.597Z",
+      "t": 13728,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 280,
+      "currentLength": 281,
+      "delta": 1,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumlegierung\",\"refined_query\":\"Kaj"
+    },
+    {
+      "iso": "2026-10-03T08:16:05.639Z",
+      "t": 13769,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 281,
+      "currentLength": 282,
+      "delta": 1,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumlegierung\",\"refined_query\":\"Kaja"
+    },
+    {
+      "iso": "2026-10-03T08:16:05.684Z",
+      "t": 13815,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 282,
+      "currentLength": 283,
+      "delta": 1,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumlegierung\",\"refined_query\":\"Kajak"
+    },
+    {
+      "iso": "2026-10-03T08:16:06.578Z",
+      "t": 14708,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "STOP_BUTTON_DISAPPEARED"
+    },
+    {
+      "iso": "2026-10-03T08:16:06.580Z",
+      "t": 14710,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "DONE_CANDIDATE",
+      "reason": "stop-button-disappeared"
+    },
+    {
+      "iso": "2026-10-03T08:16:06.580Z",
+      "t": 14710,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "SEND_BUTTON_APPEARED"
+    },
+    {
+      "iso": "2026-10-03T08:16:06.581Z",
+      "t": 14711,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_ANIMATION_STOPPED"
+    },
+    {
+      "iso": "2026-10-03T08:16:06.581Z",
+      "t": 14712,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 283,
+      "currentLength": 290,
+      "delta": 7,
+      "preview": "{\"selected_category_id\":\"177820\",\"reason\":\"Keiner der Kandidaten beschreibt einen Kajak- bzw. Kanu-Transportwagen; Naben ist nur der am wenigsten unpassende Platzhalter wegen der Radkonfiguration.\",\"evidence\":\"VEVOR Kajakwagen Kanuwagen aus Aluminiumlegierung\",\"refined_query\":\"Kajakwagen\"}"
+    },
+    {
+      "iso": "2026-10-03T08:16:06.582Z",
+      "t": 14712,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "STATUS_RESPONSE_FINISHED",
+      "statusText": "Impossible de charger l’historique Réessayer | Réponse terminée"
+    },
+    {
+      "iso": "2026-10-03T08:16:07.188Z",
+      "t": 15319,
+      "generationId": 1,
+      "state": "STREAMING",
+      "type": "GENERATION_FINISHED",
+      "reason": "stop-gone-send-back-animation-ended",
+      "finalTextLength": 290,
+      "jsonValid": true,
+      "jsonError": null
+    },
+    {
+      "iso": "2026-10-03T08:16:07.189Z",
+      "t": 15319,
+      "generationId": 1,
+      "state": "DONE",
+      "type": "STATE_CHANGE",
+      "from": "STREAMING",
+      "to": "DONE",
+      "reason": "stop-gone-send-back-animation-ended"
+    },
+    {
+      "iso": "2026-10-03T08:16:21.584Z",
+      "t": 29714,
+      "generationId": 1,
+      "state": "DONE",
+      "type": "STOP_BUTTON_APPEARED"
+    },
+    {
+      "iso": "2026-10-03T08:16:21.585Z",
+      "t": 29715,
+      "generationId": 2,
+      "state": "DONE",
+      "type": "GENERATION_STARTED",
+      "reason": "stop-button-appeared",
+      "previousAssistantLength": 290
+    },
+    {
+      "iso": "2026-10-03T08:16:21.585Z",
+      "t": 29715,
+      "generationId": 2,
+      "state": "THINKING",
+      "type": "STATE_CHANGE",
+      "from": "DONE",
+      "to": "THINKING",
+      "reason": "stop-button-appeared"
+    },
+    {
+      "iso": "2026-10-03T08:16:21.585Z",
+      "t": 29715,
+      "generationId": 2,
+      "state": "THINKING",
+      "type": "SEND_BUTTON_DISAPPEARED"
+    },
+    {
+      "iso": "2026-10-03T08:16:28.973Z",
+      "t": 37104,
+      "generationId": 2,
+      "state": "THINKING",
+      "type": "ASSISTANT_ANIMATION_STARTED"
+    },
+    {
+      "iso": "2026-10-03T08:16:28.974Z",
+      "t": 37104,
+      "generationId": 2,
+      "state": "THINKING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": true,
+      "previousLength": 290,
+      "currentLength": 12,
+      "delta": -278,
+      "preview": "{\"title\":\"VE"
+    },
+    {
+      "iso": "2026-10-03T08:16:28.974Z",
+      "t": 37104,
+      "generationId": 2,
+      "state": "THINKING",
+      "type": "STREAMING_STARTED",
+      "reason": "json-started",
+      "textLength": 12,
+      "preview": "{\"title\":\"VE"
+    },
+    {
+      "iso": "2026-10-03T08:16:28.974Z",
+      "t": 37105,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "STATE_CHANGE",
+      "from": "THINKING",
+      "to": "STREAMING",
+      "reason": "json-started"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.090Z",
+      "t": 37220,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 12,
+      "currentLength": 14,
+      "delta": 2,
+      "preview": "{\"title\":\"VEVO"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.144Z",
+      "t": 37275,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 14,
+      "currentLength": 18,
+      "delta": 4,
+      "preview": "{\"title\":\"VEVOR Ma"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.162Z",
+      "t": 37292,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 18,
+      "currentLength": 21,
+      "delta": 3,
+      "preview": "{\"title\":\"VEVOR Magne"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.232Z",
+      "t": 37363,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 21,
+      "currentLength": 28,
+      "delta": 7,
+      "preview": "{\"title\":\"VEVOR Magnetbohrma"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.268Z",
+      "t": 37398,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 28,
+      "currentLength": 33,
+      "delta": 5,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschin"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.335Z",
+      "t": 37465,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 33,
+      "currentLength": 38,
+      "delta": 5,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 145"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.420Z",
+      "t": 37551,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 38,
+      "currentLength": 50,
+      "delta": 12,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Ke"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.452Z",
+      "t": 37583,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 50,
+      "currentLength": 54,
+      "delta": 4,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbo"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.544Z",
+      "t": 37674,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 54,
+      "currentLength": 84,
+      "delta": 30,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"des"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.557Z",
+      "t": 37687,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 84,
+      "currentLength": 94,
+      "delta": 10,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.637Z",
+      "t": 37767,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 94,
+      "currentLength": 109,
+      "delta": 15,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.721Z",
+      "t": 37851,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 109,
+      "currentLength": 137,
+      "delta": 28,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.748Z",
+      "t": 37878,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 137,
+      "currentLength": 144,
+      "delta": 7,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupf"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.797Z",
+      "t": 37928,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 144,
+      "currentLength": 162,
+      "delta": 18,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, stufenlos"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.854Z",
+      "t": 37984,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 162,
+      "currentLength": 177,
+      "delta": 15,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, stufenloser Drehzahl bis"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.909Z",
+      "t": 38039,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 177,
+      "currentLength": 193,
+      "delta": 16,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, stufenloser Drehzahl bis 850 U/min und 1"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.968Z",
+      "t": 38098,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 193,
+      "currentLength": 209,
+      "delta": 16,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, stufenloser Drehzahl bis 850 U/min und 12500 N Magnetkra"
+    },
+    {
+      "iso": "2026-10-03T08:16:29.978Z",
+      "t": 38108,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 209,
+      "currentLength": 218,
+      "delta": 9,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, stufenloser Drehzahl bis 850 U/min und 12500 N Magnetkraft. Sie e"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.052Z",
+      "t": 38182,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 218,
+      "currentLength": 238,
+      "delta": 20,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, stufenloser Drehzahl bis 850 U/min und 12500 N Magnetkraft. Sie erreicht mit Kernbohr"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.098Z",
+      "t": 38228,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 238,
+      "currentLength": 256,
+      "delta": 18,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, stufenloser Drehzahl bis 850 U/min und 12500 N Magnetkraft. Sie erreicht mit Kernbohrern einen maximale"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.166Z",
+      "t": 38296,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 256,
+      "currentLength": 282,
+      "delta": 26,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, stufenloser Drehzahl bis 850 U/min und 12500 N Magnetkraft. Sie erreicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 m"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.180Z",
+      "t": 38310,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 282,
+      "currentLength": 291,
+      "delta": 9,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, stufenloser Drehzahl bis 850 U/min und 12500 N Magnetkraft. Sie erreicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und ein"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.238Z",
+      "t": 38368,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 291,
+      "currentLength": 310,
+      "delta": 19,
+      "preview": "VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, stufenloser Drehzahl bis 850 U/min und 12500 N Magnetkraft. Sie erreicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtief"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.345Z",
+      "t": 38476,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 310,
+      "currentLength": 354,
+      "delta": 44,
+      "preview": "hrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, stufenloser Drehzahl bis 850 U/min und 12500 N Magnetkraft. Sie erreicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; ein Überlastschutz und ein Schn"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.358Z",
+      "t": 38488,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 354,
+      "currentLength": 361,
+      "delta": 7,
+      "preview": "500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, stufenloser Drehzahl bis 850 U/min und 12500 N Magnetkraft. Sie erreicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; ein Überlastschutz und ein Schnellkühl"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.440Z",
+      "t": 38571,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 361,
+      "currentLength": 384,
+      "delta": 23,
+      "preview": "cription\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, stufenloser Drehzahl bis 850 U/min und 12500 N Magnetkraft. Sie erreicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; ein Überlastschutz und ein Schnellkühlsystem unterstützen den"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.474Z",
+      "t": 38605,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 384,
+      "currentLength": 408,
+      "delta": 24,
+      "preview": "R Magnetbohrmaschine mit 1450-W-Kupfermotor, stufenloser Drehzahl bis 850 U/min und 12500 N Magnetkraft. Sie erreicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; ein Überlastschutz und ein Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetb"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.524Z",
+      "t": 38654,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 408,
+      "currentLength": 439,
+      "delta": 31,
+      "preview": "-Kupfermotor, stufenloser Drehzahl bis 850 U/min und 12500 N Magnetkraft. Sie erreicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; ein Überlastschutz und ein Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeite"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.544Z",
+      "t": 38674,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 439,
+      "currentLength": 448,
+      "delta": 9,
+      "preview": "tor, stufenloser Drehzahl bis 850 U/min und 12500 N Magnetkraft. Sie erreicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; ein Überlastschutz und ein Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stah"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.593Z",
+      "t": 38724,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 448,
+      "currentLength": 475,
+      "delta": 27,
+      "preview": "is 850 U/min und 12500 N Magnetkraft. Sie erreicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; ein Überlastschutz und ein Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metall"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.658Z",
+      "t": 38789,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 475,
+      "currentLength": 499,
+      "delta": 24,
+      "preview": " Magnetkraft. Sie erreicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; ein Überlastschutz und ein Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen ausgelegt. I"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.725Z",
+      "t": 38855,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 499,
+      "currentLength": 542,
+      "delta": 43,
+      "preview": "einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; ein Überlastschutz und ein Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen ausgelegt. Im Lieferumfang sind 11 Kernbohrkronen entha"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.736Z",
+      "t": 38867,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 542,
+      "currentLength": 551,
+      "delta": 9,
+      "preview": "imalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; ein Überlastschutz und ein Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen ausgelegt. Im Lieferumfang sind 11 Kernbohrkronen enthalten; die"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.808Z",
+      "t": 38938,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 551,
+      "currentLength": 576,
+      "delta": 25,
+      "preview": "n 40 mm und eine maximale Bohrtiefe von 50 mm; ein Überlastschutz und ein Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen ausgelegt. Im Lieferumfang sind 11 Kernbohrkronen enthalten; die Maschine wird unter ande"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.855Z",
+      "t": 38985,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 576,
+      "currentLength": 604,
+      "delta": 28,
+      "preview": "hrtiefe von 50 mm; ein Überlastschutz und ein Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen ausgelegt. Im Lieferumfang sind 11 Kernbohrkronen enthalten; die Maschine wird unter anderem für Stahlverarbeitung, I"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.906Z",
+      "t": 39037,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 604,
+      "currentLength": 625,
+      "delta": 21,
+      "preview": "n Überlastschutz und ein Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen ausgelegt. Im Lieferumfang sind 11 Kernbohrkronen enthalten; die Maschine wird unter anderem für Stahlverarbeitung, Industriebau, Anlageni"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.972Z",
+      "t": 39102,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 625,
+      "currentLength": 663,
+      "delta": 38,
+      "preview": "stem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen ausgelegt. Im Lieferumfang sind 11 Kernbohrkronen enthalten; die Maschine wird unter anderem für Stahlverarbeitung, Industriebau, Anlageninstallation, Eisenbahnbau, Schiffbau u"
+    },
+    {
+      "iso": "2026-10-03T08:16:30.982Z",
+      "t": 39112,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 663,
+      "currentLength": 671,
+      "delta": 8,
+      "preview": "erstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen ausgelegt. Im Lieferumfang sind 11 Kernbohrkronen enthalten; die Maschine wird unter anderem für Stahlverarbeitung, Industriebau, Anlageninstallation, Eisenbahnbau, Schiffbau und Brück"
+    },
+    {
+      "iso": "2026-10-03T08:16:31.035Z",
+      "t": 39166,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 671,
+      "currentLength": 697,
+      "delta": 26,
+      "preview": "Die Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen ausgelegt. Im Lieferumfang sind 11 Kernbohrkronen enthalten; die Maschine wird unter anderem für Stahlverarbeitung, Industriebau, Anlageninstallation, Eisenbahnbau, Schiffbau und Brückenbau beschrieben.\",\"aspec"
+    },
+    {
+      "iso": "2026-10-03T08:16:31.089Z",
+      "t": 39219,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 697,
+      "currentLength": 701,
+      "delta": 4,
+      "preview": "Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen ausgelegt. Im Lieferumfang sind 11 Kernbohrkronen enthalten; die Maschine wird unter anderem für Stahlverarbeitung, Industriebau, Anlageninstallation, Eisenbahnbau, Schiffbau und Brückenbau beschrieben.\",\"aspects\":"
+    },
+    {
+      "iso": "2026-10-03T08:16:34.837Z",
+      "t": 42968,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 701,
+      "currentLength": 2643,
+      "delta": 1942,
+      "preview": "\"name\":\"Set enthält\",\"value\":\"11 Kernbohrkronen\",\"evidence\":\"11 Kernbohrern im Lieferumfang enthalten\"},{\"name\":\"Spannung\",\"value\":\"Nicht zutreffend\",\"evidence\":\"AUTO_NOT_APPLICABLE\"},{\"name\":\"Ursprungsland\",\"value\":null,\"evidence\":null},{\"name\":\"Zusatzgriff\",\"value\":null,\"evidence\":null}],\"images\":"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.040Z",
+      "t": 46170,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 2643,
+      "currentLength": 3853,
+      "delta": 1210,
+      "preview": "tatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_ima"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.066Z",
+      "t": 46196,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3853,
+      "currentLength": 3869,
+      "delta": 16,
+      "preview": "LZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.136Z",
+      "t": 46266,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3869,
+      "currentLength": 3880,
+      "delta": 11,
+      "preview": "MA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstati"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.182Z",
+      "t": 46312,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3880,
+      "currentLength": 3889,
+      "delta": 9,
+      "preview": "Foriginal_img-v7%2Fmagnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.229Z",
+      "t": 46359,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3889,
+      "currentLength": 3896,
+      "delta": 7,
+      "preview": "al_img-v7%2Fmagnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJ"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.293Z",
+      "t": 46423,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3896,
+      "currentLength": 3903,
+      "delta": 7,
+      "preview": "v7%2Fmagnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140M"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.345Z",
+      "t": 46476,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3903,
+      "currentLength": 3909,
+      "delta": 6,
+      "preview": "agnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.396Z",
+      "t": 46526,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3909,
+      "currentLength": 3916,
+      "delta": 7,
+      "preview": "-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Fori"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.456Z",
+      "t": 46587,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3916,
+      "currentLength": 3920,
+      "delta": 4,
+      "preview": "ll-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Forigina"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.508Z",
+      "t": 46639,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3920,
+      "currentLength": 3924,
+      "delta": 4,
+      "preview": "100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_im"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.577Z",
+      "t": 46707,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3924,
+      "currentLength": 3929,
+      "delta": 5,
+      "preview": "0.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.626Z",
+      "t": 46756,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3929,
+      "currentLength": 3932,
+      "delta": 3,
+      "preview": "pg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fm"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.675Z",
+      "t": 46806,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3932,
+      "currentLength": 3935,
+      "delta": 3,
+      "preview": ",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagn"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.727Z",
+      "t": 46857,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3935,
+      "currentLength": 3938,
+      "delta": 3,
+      "preview": "ttps://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagneti"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.797Z",
+      "t": 46927,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3938,
+      "currentLength": 3941,
+      "delta": 3,
+      "preview": "s://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-d"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.839Z",
+      "t": 46969,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3941,
+      "currentLength": 3943,
+      "delta": 2,
+      "preview": "//img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-dri"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.899Z",
+      "t": 47029,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3943,
+      "currentLength": 3945,
+      "delta": 2,
+      "preview": "img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill"
+    },
+    {
+      "iso": "2026-10-03T08:16:38.969Z",
+      "t": 47100,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3945,
+      "currentLength": 3947,
+      "delta": 2,
+      "preview": "g.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m"
+    },
+    {
+      "iso": "2026-10-03T08:16:39.025Z",
+      "t": 47156,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3947,
+      "currentLength": 3948,
+      "delta": 1,
+      "preview": ".vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m1"
+    },
+    {
+      "iso": "2026-10-03T08:16:39.075Z",
+      "t": 47205,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3948,
+      "currentLength": 3950,
+      "delta": 2,
+      "preview": "evorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100"
+    },
+    {
+      "iso": "2026-10-03T08:16:39.121Z",
+      "t": 47251,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3950,
+      "currentLength": 3951,
+      "delta": 1,
+      "preview": "vorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-"
+    },
+    {
+      "iso": "2026-10-03T08:16:39.193Z",
+      "t": 47323,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3951,
+      "currentLength": 3952,
+      "delta": 1,
+      "preview": "orstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1"
+    },
+    {
+      "iso": "2026-10-03T08:16:39.240Z",
+      "t": 47370,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3952,
+      "currentLength": 3954,
+      "delta": 2,
+      "preview": "static.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1\n."
+    },
+    {
+      "iso": "2026-10-03T08:16:39.348Z",
+      "t": 47478,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3954,
+      "currentLength": 3954,
+      "delta": 0,
+      "preview": "static.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2"
+    },
+    {
+      "iso": "2026-10-03T08:16:39.413Z",
+      "t": 47543,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3954,
+      "currentLength": 3956,
+      "delta": 2,
+      "preview": "atic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2\n."
+    },
+    {
+      "iso": "2026-10-03T08:16:39.512Z",
+      "t": 47642,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3956,
+      "currentLength": 3956,
+      "delta": 0,
+      "preview": "atic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.j"
+    },
+    {
+      "iso": "2026-10-03T08:16:39.622Z",
+      "t": 47752,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3956,
+      "currentLength": 3957,
+      "delta": 1,
+      "preview": "tic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jp"
+    },
+    {
+      "iso": "2026-10-03T08:16:39.747Z",
+      "t": 47878,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3957,
+      "currentLength": 3958,
+      "delta": 1,
+      "preview": "ic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg"
+    },
+    {
+      "iso": "2026-10-03T08:16:40.091Z",
+      "t": 48222,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "STOP_BUTTON_DISAPPEARED"
+    },
+    {
+      "iso": "2026-10-03T08:16:40.093Z",
+      "t": 48223,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "DONE_CANDIDATE",
+      "reason": "stop-button-disappeared"
+    },
+    {
+      "iso": "2026-10-03T08:16:40.093Z",
+      "t": 48223,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "SEND_BUTTON_APPEARED"
+    },
+    {
+      "iso": "2026-10-03T08:16:40.093Z",
+      "t": 48224,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_ANIMATION_STOPPED"
+    },
+    {
+      "iso": "2026-10-03T08:16:40.093Z",
+      "t": 48224,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3958,
+      "currentLength": 3960,
+      "delta": 2,
+      "preview": ".com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg\"}"
+    },
+    {
+      "iso": "2026-10-03T08:16:40.094Z",
+      "t": 48224,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "STATUS_RESPONSE_FINISHED",
+      "statusText": "Impossible de charger l’historique Réessayer | Réponse terminée"
+    },
+    {
+      "iso": "2026-10-03T08:16:40.489Z",
+      "t": 48619,
+      "generationId": 2,
+      "state": "STREAMING",
+      "type": "GENERATION_FINISHED",
+      "reason": "stop-gone-send-back-animation-ended",
+      "finalTextLength": 3960,
+      "jsonValid": true,
+      "jsonError": null
+    },
+    {
+      "iso": "2026-10-03T08:16:40.489Z",
+      "t": 48620,
+      "generationId": 2,
+      "state": "DONE",
+      "type": "STATE_CHANGE",
+      "from": "STREAMING",
+      "to": "DONE",
+      "reason": "stop-gone-send-back-animation-ended"
+    },
+    {
+      "iso": "2026-10-03T08:16:43.245Z",
+      "t": 51375,
+      "generationId": 2,
+      "state": "DONE",
+      "type": "STOP_BUTTON_APPEARED"
+    },
+    {
+      "iso": "2026-10-03T08:16:43.246Z",
+      "t": 51376,
+      "generationId": 3,
+      "state": "DONE",
+      "type": "GENERATION_STARTED",
+      "reason": "stop-button-appeared",
+      "previousAssistantLength": 3960
+    },
+    {
+      "iso": "2026-10-03T08:16:43.246Z",
+      "t": 51376,
+      "generationId": 3,
+      "state": "THINKING",
+      "type": "STATE_CHANGE",
+      "from": "DONE",
+      "to": "THINKING",
+      "reason": "stop-button-appeared"
+    },
+    {
+      "iso": "2026-10-03T08:16:43.246Z",
+      "t": 51376,
+      "generationId": 3,
+      "state": "THINKING",
+      "type": "SEND_BUTTON_DISAPPEARED"
+    },
+    {
+      "iso": "2026-10-03T08:16:52.798Z",
+      "t": 60928,
+      "generationId": 3,
+      "state": "THINKING",
+      "type": "ASSISTANT_ANIMATION_STARTED"
+    },
+    {
+      "iso": "2026-10-03T08:16:52.798Z",
+      "t": 60928,
+      "generationId": 3,
+      "state": "THINKING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": true,
+      "previousLength": 3960,
+      "currentLength": 26,
+      "delta": -3934,
+      "preview": "{\"title\":\"VEVOR Magnetbohr"
+    },
+    {
+      "iso": "2026-10-03T08:16:52.798Z",
+      "t": 60929,
+      "generationId": 3,
+      "state": "THINKING",
+      "type": "STREAMING_STARTED",
+      "reason": "json-started",
+      "textLength": 26,
+      "preview": "{\"title\":\"VEVOR Magnetbohr"
+    },
+    {
+      "iso": "2026-10-03T08:16:52.799Z",
+      "t": 60929,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "STATE_CHANGE",
+      "from": "THINKING",
+      "to": "STREAMING",
+      "reason": "json-started"
+    },
+    {
+      "iso": "2026-10-03T08:16:52.953Z",
+      "t": 61083,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 26,
+      "currentLength": 34,
+      "delta": 8,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.029Z",
+      "t": 61159,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 34,
+      "currentLength": 43,
+      "delta": 9,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 4"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.073Z",
+      "t": 61203,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 43,
+      "currentLength": 53,
+      "delta": 10,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernb"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.169Z",
+      "t": 61300,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 53,
+      "currentLength": 70,
+      "delta": 17,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Mag"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.186Z",
+      "t": 61317,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 70,
+      "currentLength": 75,
+      "delta": 5,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkr"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.255Z",
+      "t": 61385,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 75,
+      "currentLength": 92,
+      "delta": 17,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.304Z",
+      "t": 61435,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 92,
+      "currentLength": 105,
+      "delta": 13,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare V"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.372Z",
+      "t": 61502,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 105,
+      "currentLength": 136,
+      "delta": 31,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 145"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.386Z",
+      "t": 61517,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 136,
+      "currentLength": 143,
+      "delta": 7,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kup"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.438Z",
+      "t": 61568,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 143,
+      "currentLength": 162,
+      "delta": 19,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, 850 U/min"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.489Z",
+      "t": 61619,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 162,
+      "currentLength": 179,
+      "delta": 17,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, 850 U/min Drehzahl und 125"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.592Z",
+      "t": 61722,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 179,
+      "currentLength": 214,
+      "delta": 35,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, 850 U/min Drehzahl und 12500 N Magnetkraft. Sie ermöglicht mi"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.603Z",
+      "t": 61733,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 214,
+      "currentLength": 220,
+      "delta": 6,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, 850 U/min Drehzahl und 12500 N Magnetkraft. Sie ermöglicht mit Kern"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.657Z",
+      "t": 61787,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 220,
+      "currentLength": 241,
+      "delta": 21,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, 850 U/min Drehzahl und 12500 N Magnetkraft. Sie ermöglicht mit Kernbohrern einen maximal"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.705Z",
+      "t": 61835,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 241,
+      "currentLength": 259,
+      "delta": 18,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, 850 U/min Drehzahl und 12500 N Magnetkraft. Sie ermöglicht mit Kernbohrern einen maximalen Bohrdurchmesser"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.797Z",
+      "t": 61927,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 259,
+      "currentLength": 296,
+      "delta": 37,
+      "preview": "{\"title\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, 850 U/min Drehzahl und 12500 N Magnetkraft. Sie ermöglicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtief"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.821Z",
+      "t": 61952,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 296,
+      "currentLength": 303,
+      "delta": 7,
+      "preview": "itle\":\"VEVOR Magnetbohrmaschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, 850 U/min Drehzahl und 12500 N Magnetkraft. Sie ermöglicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 5"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.872Z",
+      "t": 62003,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 303,
+      "currentLength": 327,
+      "delta": 24,
+      "preview": "aschine 1450 W 40 mm Kernbohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, 850 U/min Drehzahl und 12500 N Magnetkraft. Sie ermöglicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; Überlastschutz und"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.922Z",
+      "t": 62052,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 327,
+      "currentLength": 352,
+      "delta": 25,
+      "preview": "bohrer 12500 N Magnetkraft\",\"description\":\"Tragbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, 850 U/min Drehzahl und 12500 N Magnetkraft. Sie ermöglicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; Überlastschutz und Schnellkühlsystem unters"
+    },
+    {
+      "iso": "2026-10-03T08:16:53.994Z",
+      "t": 62125,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 352,
+      "currentLength": 397,
+      "delta": 45,
+      "preview": "agbare VEVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, 850 U/min Drehzahl und 12500 N Magnetkraft. Sie ermöglicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; Überlastschutz und Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine"
+    },
+    {
+      "iso": "2026-10-03T08:16:54.010Z",
+      "t": 62140,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 397,
+      "currentLength": 405,
+      "delta": 8,
+      "preview": "EVOR Magnetbohrmaschine mit 1450-W-Kupfermotor, 850 U/min Drehzahl und 12500 N Magnetkraft. Sie ermöglicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; Überlastschutz und Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für"
+    },
+    {
+      "iso": "2026-10-03T08:16:54.072Z",
+      "t": 62202,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 405,
+      "currentLength": 434,
+      "delta": 29,
+      "preview": "450-W-Kupfermotor, 850 U/min Drehzahl und 12500 N Magnetkraft. Sie ermöglicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; Überlastschutz und Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten"
+    },
+    {
+      "iso": "2026-10-03T08:16:54.127Z",
+      "t": 62257,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 434,
+      "currentLength": 459,
+      "delta": 25,
+      "preview": "min Drehzahl und 12500 N Magnetkraft. Sie ermöglicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; Überlastschutz und Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberfl"
+    },
+    {
+      "iso": "2026-10-03T08:16:54.176Z",
+      "t": 62307,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 459,
+      "currentLength": 483,
+      "delta": 24,
+      "preview": " Magnetkraft. Sie ermöglicht mit Kernbohrern einen maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; Überlastschutz und Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen vorgesehen. Im Lie"
+    },
+    {
+      "iso": "2026-10-03T08:16:54.251Z",
+      "t": 62381,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 483,
+      "currentLength": 532,
+      "delta": 49,
+      "preview": "n maximalen Bohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; Überlastschutz und Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen vorgesehen. Im Lieferumfang sind 11 Kernbohrer enthalten; als Einsa"
+    },
+    {
+      "iso": "2026-10-03T08:16:54.270Z",
+      "t": 62400,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 532,
+      "currentLength": 545,
+      "delta": 13,
+      "preview": "ohrdurchmesser von 40 mm und eine maximale Bohrtiefe von 50 mm; Überlastschutz und Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen vorgesehen. Im Lieferumfang sind 11 Kernbohrer enthalten; als Einsatzbereiche we"
+    },
+    {
+      "iso": "2026-10-03T08:16:54.326Z",
+      "t": 62457,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 545,
+      "currentLength": 574,
+      "delta": 29,
+      "preview": "eine maximale Bohrtiefe von 50 mm; Überlastschutz und Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen vorgesehen. Im Lieferumfang sind 11 Kernbohrer enthalten; als Einsatzbereiche werden unter anderem Stahlverar"
+    },
+    {
+      "iso": "2026-10-03T08:16:54.393Z",
+      "t": 62523,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 574,
+      "currentLength": 600,
+      "delta": 26,
+      "preview": "n 50 mm; Überlastschutz und Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen vorgesehen. Im Lieferumfang sind 11 Kernbohrer enthalten; als Einsatzbereiche werden unter anderem Stahlverarbeitung, Industriebau, Anl"
+    },
+    {
+      "iso": "2026-10-03T08:16:54.438Z",
+      "t": 62569,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 600,
+      "currentLength": 621,
+      "delta": 21,
+      "preview": "tz und Schnellkühlsystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen vorgesehen. Im Lieferumfang sind 11 Kernbohrer enthalten; als Einsatzbereiche werden unter anderem Stahlverarbeitung, Industriebau, Anlageninstallation, Eis"
+    },
+    {
+      "iso": "2026-10-03T08:16:54.493Z",
+      "t": 62624,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 621,
+      "currentLength": 640,
+      "delta": 19,
+      "preview": "ystem unterstützen den Betrieb.\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen vorgesehen. Im Lieferumfang sind 11 Kernbohrer enthalten; als Einsatzbereiche werden unter anderem Stahlverarbeitung, Industriebau, Anlageninstallation, Eisenbahnbau, Schiffba"
+    },
+    {
+      "iso": "2026-10-03T08:16:54.551Z",
+      "t": 62682,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 640,
+      "currentLength": 671,
+      "delta": 31,
+      "preview": "\\n\\nDie Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen vorgesehen. Im Lieferumfang sind 11 Kernbohrer enthalten; als Einsatzbereiche werden unter anderem Stahlverarbeitung, Industriebau, Anlageninstallation, Eisenbahnbau, Schiffbau und Brückenbau genannt.\",\"asp"
+    },
+    {
+      "iso": "2026-10-03T08:16:54.559Z",
+      "t": 62690,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 671,
+      "currentLength": 677,
+      "delta": 6,
+      "preview": "e Magnetbohrmaschine ist für Bohrarbeiten an Stahlplatten und anderen Metalloberflächen vorgesehen. Im Lieferumfang sind 11 Kernbohrer enthalten; als Einsatzbereiche werden unter anderem Stahlverarbeitung, Industriebau, Anlageninstallation, Eisenbahnbau, Schiffbau und Brückenbau genannt.\",\"aspects\":"
+    },
+    {
+      "iso": "2026-10-03T08:16:58.164Z",
+      "t": 66295,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 677,
+      "currentLength": 2650,
+      "delta": 1973,
+      "preview": "maschine\"},{\"name\":\"Set enthält\",\"value\":\"11 Kernbohrer\",\"evidence\":\"11 Kernbohrern im Lieferumfang enthalten\"},{\"name\":\"Spannung\",\"value\":\"Nicht zutreffend\",\"evidence\":\"AUTO_NOT_APPLICABLE\"},{\"name\":\"Ursprungsland\",\"value\":null,\"evidence\":null},{\"name\":\"Zusatzgriff\",\"value\":null,\"evidence\":null}],\""
+    },
+    {
+      "iso": "2026-10-03T08:16:58.195Z",
+      "t": 66326,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 2650,
+      "currentLength": 2658,
+      "delta": 8,
+      "preview": "\"},{\"name\":\"Set enthält\",\"value\":\"11 Kernbohrer\",\"evidence\":\"11 Kernbohrern im Lieferumfang enthalten\"},{\"name\":\"Spannung\",\"value\":\"Nicht zutreffend\",\"evidence\":\"AUTO_NOT_APPLICABLE\"},{\"name\":\"Ursprungsland\",\"value\":null,\"evidence\":null},{\"name\":\"Zusatzgriff\",\"value\":null,\"evidence\":null}],\"images\":"
+    },
+    {
+      "iso": "2026-10-03T08:17:01.288Z",
+      "t": 69418,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 2658,
+      "currentLength": 3865,
+      "delta": 1207,
+      "preview": "orstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_"
+    },
+    {
+      "iso": "2026-10-03T08:17:01.356Z",
+      "t": 69486,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3865,
+      "currentLength": 3878,
+      "delta": 13,
+      "preview": "de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https"
+    },
+    {
+      "iso": "2026-10-03T08:17:01.407Z",
+      "t": 69537,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3878,
+      "currentLength": 3888,
+      "delta": 10,
+      "preview": "JT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vev"
+    },
+    {
+      "iso": "2026-10-03T08:17:01.456Z",
+      "t": 69587,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3888,
+      "currentLength": 3898,
+      "delta": 10,
+      "preview": "0VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic\n."
+    },
+    {
+      "iso": "2026-10-03T08:17:01.507Z",
+      "t": 69637,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3898,
+      "currentLength": 3905,
+      "delta": 7,
+      "preview": "original_img-v7%2Fmagnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2"
+    },
+    {
+      "iso": "2026-10-03T08:17:01.556Z",
+      "t": 69687,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3905,
+      "currentLength": 3914,
+      "delta": 9,
+      "preview": "img-v7%2Fmagnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1"
+    },
+    {
+      "iso": "2026-10-03T08:17:01.620Z",
+      "t": 69750,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3914,
+      "currentLength": 3921,
+      "delta": 7,
+      "preview": "2Fmagnetic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA1"
+    },
+    {
+      "iso": "2026-10-03T08:17:01.674Z",
+      "t": 69805,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3921,
+      "currentLength": 3927,
+      "delta": 6,
+      "preview": "etic-drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2"
+    },
+    {
+      "iso": "2026-10-03T08:17:01.738Z",
+      "t": 69868,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3927,
+      "currentLength": 3932,
+      "delta": 5,
+      "preview": "drill-m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Forig"
+    },
+    {
+      "iso": "2026-10-03T08:17:01.800Z",
+      "t": 69931,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3932,
+      "currentLength": 3938,
+      "delta": 6,
+      "preview": "m100-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_i"
+    },
+    {
+      "iso": "2026-10-03T08:17:01.844Z",
+      "t": 69974,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3938,
+      "currentLength": 3942,
+      "delta": 4,
+      "preview": "-10.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v"
+    },
+    {
+      "iso": "2026-10-03T08:17:01.907Z",
+      "t": 70037,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3942,
+      "currentLength": 3946,
+      "delta": 4,
+      "preview": "jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2F"
+    },
+    {
+      "iso": "2026-10-03T08:17:01.989Z",
+      "t": 70119,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3946,
+      "currentLength": 3949,
+      "delta": 3,
+      "preview": "\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmag"
+    },
+    {
+      "iso": "2026-10-03T08:17:02.020Z",
+      "t": 70150,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3949,
+      "currentLength": 3952,
+      "delta": 3,
+      "preview": "https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnet"
+    },
+    {
+      "iso": "2026-10-03T08:17:02.071Z",
+      "t": 70201,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3952,
+      "currentLength": 3955,
+      "delta": 3,
+      "preview": "ps://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-"
+    },
+    {
+      "iso": "2026-10-03T08:17:02.144Z",
+      "t": 70274,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3955,
+      "currentLength": 3957,
+      "delta": 2,
+      "preview": "://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-dr"
+    },
+    {
+      "iso": "2026-10-03T08:17:02.189Z",
+      "t": 70319,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3957,
+      "currentLength": 3959,
+      "delta": 2,
+      "preview": "/img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-dril"
+    },
+    {
+      "iso": "2026-10-03T08:17:02.238Z",
+      "t": 70368,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3959,
+      "currentLength": 3961,
+      "delta": 2,
+      "preview": "mg.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-"
+    },
+    {
+      "iso": "2026-10-03T08:17:02.290Z",
+      "t": 70421,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3961,
+      "currentLength": 3962,
+      "delta": 1,
+      "preview": "g.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m"
+    },
+    {
+      "iso": "2026-10-03T08:17:02.354Z",
+      "t": 70484,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3962,
+      "currentLength": 3964,
+      "delta": 2,
+      "preview": "vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m10"
+    },
+    {
+      "iso": "2026-10-03T08:17:02.409Z",
+      "t": 70540,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3964,
+      "currentLength": 3965,
+      "delta": 1,
+      "preview": "evorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100"
+    },
+    {
+      "iso": "2026-10-03T08:17:02.472Z",
+      "t": 70602,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3965,
+      "currentLength": 3966,
+      "delta": 1,
+      "preview": "vorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-"
+    },
+    {
+      "iso": "2026-10-03T08:17:02.524Z",
+      "t": 70655,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3966,
+      "currentLength": 3967,
+      "delta": 1,
+      "preview": "orstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1"
+    },
+    {
+      "iso": "2026-10-03T08:17:02.572Z",
+      "t": 70702,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3967,
+      "currentLength": 3969,
+      "delta": 2,
+      "preview": "static.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1\n."
+    },
+    {
+      "iso": "2026-10-03T08:17:02.624Z",
+      "t": 70754,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3969,
+      "currentLength": 3969,
+      "delta": 0,
+      "preview": "static.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2"
+    },
+    {
+      "iso": "2026-10-03T08:17:02.747Z",
+      "t": 70877,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3969,
+      "currentLength": 3971,
+      "delta": 2,
+      "preview": "atic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2\n."
+    },
+    {
+      "iso": "2026-10-03T08:17:02.786Z",
+      "t": 70916,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3971,
+      "currentLength": 3971,
+      "delta": 0,
+      "preview": "atic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.j"
+    },
+    {
+      "iso": "2026-10-03T08:17:02.932Z",
+      "t": 71062,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3971,
+      "currentLength": 3972,
+      "delta": 1,
+      "preview": "tic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jp"
+    },
+    {
+      "iso": "2026-10-03T08:17:03.073Z",
+      "t": 71203,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3972,
+      "currentLength": 3973,
+      "delta": 1,
+      "preview": "ic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg"
+    },
+    {
+      "iso": "2026-10-03T08:17:03.187Z",
+      "t": 71317,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "STOP_BUTTON_DISAPPEARED"
+    },
+    {
+      "iso": "2026-10-03T08:17:03.187Z",
+      "t": 71318,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "DONE_CANDIDATE",
+      "reason": "stop-button-disappeared"
+    },
+    {
+      "iso": "2026-10-03T08:17:03.187Z",
+      "t": 71318,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "SEND_BUTTON_APPEARED"
+    },
+    {
+      "iso": "2026-10-03T08:17:03.187Z",
+      "t": 71318,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_ANIMATION_STOPPED"
+    },
+    {
+      "iso": "2026-10-03T08:17:03.188Z",
+      "t": 71318,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "ASSISTANT_TEXT_CHANGED",
+      "nodeChanged": false,
+      "previousLength": 3973,
+      "currentLength": 3975,
+      "delta": 2,
+      "preview": ".com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-11.jpg\",\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-12.jpg\"],\"primary_image\":\"https://img.vevorstatic.com/de%2FCLZTJJT1140MMA10VV2%2Foriginal_img-v7%2Fmagnetic-drill-m100-1.2.jpg\"}"
+    },
+    {
+      "iso": "2026-10-03T08:17:03.188Z",
+      "t": 71318,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "STATUS_RESPONSE_FINISHED",
+      "statusText": "Impossible de charger l’historique Réessayer | Réponse terminée"
+    },
+    {
+      "iso": "2026-10-03T08:17:03.576Z",
+      "t": 71706,
+      "generationId": 3,
+      "state": "STREAMING",
+      "type": "GENERATION_FINISHED",
+      "reason": "stop-gone-send-back-animation-ended",
+      "finalTextLength": 3975,
+      "jsonValid": true,
+      "jsonError": null
+    },
+    {
+      "iso": "2026-10-03T08:17:03.577Z",
+      "t": 71708,
+      "generationId": 3,
+      "state": "DONE",
+      "type": "STATE_CHANGE",
+      "from": "STREAMING",
+      "to": "DONE",
+      "reason": "stop-gone-send-back-animation-ended"
+    }
+  ]
+}

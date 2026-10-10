@@ -1,0 +1,384 @@
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3] / "projects" / "seller_workspace" / "web"
+
+
+def test_workspace_ui_adds_loaders_from_login_through_navigation():
+    boot = (ROOT / "templates" / "web_ui_boot.html").read_text(encoding="utf-8")
+    scripts = (ROOT / "templates" / "web_ui_scripts.html").read_text(encoding="utf-8")
+    javascript = (ROOT / "static" / "web_ui.js").read_text(encoding="utf-8")
+    css = (ROOT / "static" / "web_auth.css").read_text(encoding="utf-8")
+    login_js = (ROOT / "static" / "web_login.js").read_text(encoding="utf-8")
+    templates = [
+        "web_login.html",
+        "web_dashboard.html",
+        "web_listings.html",
+        "web_review.html",
+        "web_activity.html",
+        "web_aspects.html",
+        "web_shop_overview.html",
+        "web_settings.html",
+        "web_onboarding.html",
+        "web_forbidden.html",
+    ]
+
+    assert "ws-nav-loading" in boot
+    assert "is-app-loading" in boot
+    assert "location.pathname" in boot
+    assert "pageReady" in javascript
+    assert "holdPage" in javascript
+    assert "web_ui.js" in scripts
+    assert "WorkspaceUI" in javascript
+    assert "WorkspaceSyncStatus" in javascript
+    assert "/sync/status" in javascript
+    assert "workspace:sync-status" in javascript
+    assert "global-sync-badge" in javascript
+    assert "workspace-toast" in javascript
+    assert "POLL_ACTIVE_MS = 4000" in javascript
+    assert "startPage" in javascript
+    assert "isInternalNavigation" in javascript
+    assert "logoutButton" in javascript
+    assert "loginForm" in javascript
+    assert "listing-tab" in javascript
+    assert "shouldSkipControl" in javascript
+    assert 'node.closest("[data-local-action]")' in javascript
+    assert "HTMLAnchorElement" in javascript
+    assert "detail-actions" in javascript
+    assert 'input[type="checkbox"]' in css
+    assert "[hidden]" in css
+    assert ".app-spinner" in css
+    assert "html.is-app-loading" in css
+    assert "WorkspaceUI?.startPage" in login_js
+    for name in templates:
+        html = (ROOT / "templates" / name).read_text(encoding="utf-8")
+        assert 'include "web_ui_boot.html"' in html
+        assert 'include "web_ui_scripts.html"' in html
+
+    html = (ROOT / "templates" / "web_login.html").read_text(encoding="utf-8")
+    javascript = (ROOT / "static" / "web_login.js").read_text(encoding="utf-8")
+
+    assert 'id="loginForm"' in html
+    assert 'autocomplete="username"' in html
+    assert 'autocomplete="current-password"' in html
+    assert "/api/auth/login" in javascript
+    assert "temporary-chat" not in html
+    assert "Sign in with Google" not in html
+    assert "Forgot password" not in html
+
+
+def test_dashboard_frontend_exposes_logout_and_shop_overview_navigation():
+    html = (ROOT / "templates" / "web_dashboard.html").read_text(encoding="utf-8")
+    javascript = (ROOT / "static" / "web_dashboard.js").read_text(encoding="utf-8")
+
+    assert 'id="logoutButton"' in html
+    assert "/api/auth/logout" in javascript
+    assert 'credentials: "same-origin"' in javascript
+    assert "shop_overview_page" in html
+
+
+def test_listings_frontend_uses_the_authenticated_listings_contract():
+    html = (ROOT / "templates" / "web_listings.html").read_text(encoding="utf-8")
+    javascript = (ROOT / "static" / "web_listings.js").read_text(encoding="utf-8")
+
+    assert 'id="listingSearch"' in html
+    assert 'data-sort-key="stock"' in html
+    assert 'data-sort-key="ebay_id"' in html
+    assert "payload.sortBy = listingSort.by" in javascript
+    assert "payload.sortDirection = listingSort.direction" in javascript
+    assert 'data-filter="issues"' in html
+    assert 'data-filter="untracked"' in html
+    assert 'id="conflictCountBadge"' in html
+    assert 'id="unmonitoredCountBadge"' in html
+    assert 'id="listingTableLoading"' in html
+    assert 'id="listingPageSize"' in html
+    assert 'id="listingPageNumber"' in html
+    assert 'value="all"' in html
+    assert "setListingsLoading(true)" in javascript
+    assert "for (const tab of tabs) tab.disabled = loading" in javascript
+    assert "updatePaginationDisabledState()" in javascript
+    assert 'allRows: pageSize === "all"' in javascript
+    assert "/api/shops/listings" in javascript
+    assert "/api/shops/listings/association-candidates" in javascript
+    assert "/api/shops/listings/association" in javascript
+    assert "/api/shops/listings/action" in javascript
+    assert 'credentials: "same-origin"' in javascript
+    assert "innerHTML = listing" not in javascript
+    assert 'id="listingDetail"' in html
+    assert "No eBay update was sent" in javascript
+    assert 'id="pauseListingButton"' in html
+    assert 'id="changeSourceButton"' in html
+    assert 'id="ignoreListingButton"' in html
+    assert 'id="refreshListings"' in html
+    assert "/api/shops/listings/refresh" in javascript
+    assert 'id="syncAllListings"' in html
+    assert 'id="syncSelectedListings"' in html
+    assert "/api/shops/listings/sync" in javascript
+    assert "synchronizePriceAndStock([...selectedItems])" in javascript
+    assert "{ shopId, all: true }" in javascript
+    assert "Synchronisation en cours" in javascript
+    assert "WorkspaceSyncStatus.trackStarted" in javascript
+    assert "WorkspaceSyncStatus.waitForCompletion" in javascript
+    assert "workspace:sync-status" in javascript
+    assert 'payload.remoteState = "active"' in javascript
+    assert 'id="availabilityFilter"' in html
+    assert 'value="waiting"' not in html
+    assert ">Wait<" not in html
+    assert 'id="waitingStockNote"' in html
+    assert 'id="restockAlertEnabled"' in html
+    assert "/api/shops/listings/restock-alert" in javascript
+    assert 'id="detailStockMode"' in html
+    assert 'id="bulkStockMode"' in html
+    assert "/api/shops/listings/stock-mode" in javascript
+    assert 'id="detailSupplierCheck"' in html
+    assert 'id="detailListingUpdated"' in html
+    assert "Last price / quantity update" in html
+    assert 'id="detailListingCreated"' in html
+    assert "Listing created" in html
+    assert 'id="detailListingRegenerated"' in html
+    assert "Last regeneration" in html
+    assert "lastListingSyncedAt" in javascript
+    assert "listing.createdAt" in javascript
+    assert "listing.lastRegeneratedAt" in javascript
+    assert "never regenerated" in javascript
+    assert "not updated yet" in javascript
+    assert "stockDisplay" in javascript
+    assert "waitingValidation" in javascript
+    assert "Validation req." in javascript
+    assert ">Dispo<" in html
+    assert ">Indispo<" in html
+    assert ">Model<" not in html
+    assert 'class="indispo"' in javascript
+    assert "listingsFilters_" in javascript
+    assert "document.cookie" in javascript
+    assert "unavailableDays" in javascript
+    assert "unavailableAverageDays" in javascript
+    assert "unavailableConfidenceLevel" in javascript
+    assert "unavailableConfidenceIndex" in javascript
+    assert "availableDays" in javascript
+    assert "availableAverageDays" in javascript
+    assert "availableConfidenceIndex" in javascript
+    assert "confidence-dot" in javascript
+    assert "Confiance" not in javascript
+    assert "saveListingFilters" in javascript
+    assert 'id="selectAllListings"' in html
+    assert ">Markup<" in html
+    assert 'id="openBulkMarkup"' in html
+    assert 'id="applyBulkManagedPrice"' in html
+    assert 'id="clearBulkSelection"' in html
+    assert 'id="listingIdentifierSearch"' in html
+    assert 'id="listingSearchTags"' in html
+    assert "/api/shops/listings/resolve-identifiers" in javascript
+    assert "splitListingIdentifiers" in javascript
+    assert "addIdentifierTags" in javascript
+    assert 'tag.status === "found"' in javascript
+    assert 'tag.status === "missing"' in javascript
+    assert "payload.itemIds" in javascript
+    assert "clearListingBulkSelection" in javascript
+    assert 'id="bulkMarkupEditor"' in html
+    assert "bulk-end-group" in html
+    assert ">End on eBay<" in html
+    assert 'value="Ineffective">Ineffective product (many impressions, no views)' in html
+    assert 'value="LowAvailability">Low availability (frequently unavailable)' in html
+    assert 'value="CostTooHigh">Cost too high' in html
+    assert 'id="markupUndoBar"' in html
+    assert "/api/shops/listings/markup" in javascript
+    assert 'idsOnly: true' in javascript
+    assert "createMarkupEditor" in javascript
+    assert '["managed", "Min."]' in javascript
+    assert "payload.managed" in javascript
+    assert "Apply to" in javascript
+    assert "Markup updated for" in javascript
+    assert "+50% means cost 100 → price 150" in javascript
+    assert 'id="bulkRemovalDialog"' in html
+    assert "/api/shops/listings/remove" in javascript
+    assert 'confirmation: "DELETE"' in javascript
+    assert 'class="listing-thumbnail"' in javascript
+    assert 'loading="lazy"' in javascript
+    assert 'id="detailImage"' in html
+    assert "isSelectionMode" in javascript
+    assert "toggleListingCheckbox" in javascript
+    assert "fillMarketplace" in javascript
+    assert "marketplace-flag" in javascript
+    assert "eBay FR" in javascript
+    assert "Amazon DE" not in javascript
+    assert "function listingTitle" in javascript
+    assert "function listingSku" in javascript
+    assert "function listingImage" in javascript
+    assert "listing.source?.title" in javascript
+    assert "listing.source?.imageUrl" in javascript
+    assert "profitEstimate" in javascript
+    assert 'id="detailProfit"' in html
+    assert 'id="detailPriceRule"' in html
+
+
+def test_activity_frontend_keeps_technical_payloads_on_demand():
+    html = (ROOT / "templates" / "web_activity.html").read_text(encoding="utf-8")
+    javascript = (ROOT / "static" / "web_activity.js").read_text(encoding="utf-8")
+
+    assert 'id="activityView"' in html
+    assert 'value="important"' in html
+    assert 'id="aspectExplorer"' not in html
+    assert "Transmission des aspects eBay" not in html
+    assert 'id="activityDetailDialog"' in html
+    assert "/api/shops/activity/detail" in javascript
+    assert "event.summary" in javascript
+    assert "JSON.stringify(event.after" not in javascript
+
+
+def test_aspects_frontend_has_its_own_page_and_api():
+    html = (ROOT / "templates" / "web_aspects.html").read_text(encoding="utf-8")
+    javascript = (ROOT / "static" / "web_aspects.js").read_text(encoding="utf-8")
+
+    assert "Transmission des aspects eBay" in html
+    assert 'id="aspectExplorer"' in html
+    assert 'id="aspectMarketplaceSummary"' in html
+    assert 'id="refreshAspects"' in html
+    assert "/api/shops/aspects" in javascript
+    assert "aspectResolutionMetrics" in javascript
+    assert "categoryLabel(metric)" in javascript
+    assert "metric.categoryName" in javascript
+    assert "/api/shops/activity" not in javascript
+
+
+def test_review_frontend_uses_drafts_and_findings_from_the_review_contract():
+    html = (ROOT / "templates" / "web_review.html").read_text(encoding="utf-8")
+    javascript = (ROOT / "static" / "web_review.js").read_text(encoding="utf-8")
+
+    assert 'id="draftSection"' in html
+    assert 'id="reviewDetail"' in html
+    assert 'id="publishReviewDraft"' in html
+    assert 'id="rejectReviewDraft"' in html
+    assert 'data-severity="blocking"' in html
+    assert 'data-severity="warning"' in html
+    assert "/api/shops/review" in javascript
+    assert "/api/shops/review/draft" in javascript
+    assert "/api/shops/review/draft/publish" in javascript
+    assert "/api/shops/review/draft/correct" in javascript
+    assert "/api/shops/review/draft/reject" in javascript
+    assert 'credentials: "same-origin"' in javascript
+    assert "textContent = item.title" in javascript
+    assert "Reread" in javascript
+    assert "readyToPublish" in javascript
+    assert "currentValue" in javascript
+    assert "requiredAspects" in javascript
+    assert "byName.set(name" in javascript
+
+
+def test_activity_frontend_uses_normalized_events_without_html_injection():
+    html = (ROOT / "templates" / "web_activity.html").read_text(encoding="utf-8")
+    javascript = (ROOT / "static" / "web_activity.js").read_text(encoding="utf-8")
+
+    assert 'id="activitySearch"' in html
+    assert 'id="activityNature"' in html
+    assert 'id="captchaMetric"' in html
+    assert 'id="httpErrorMetric"' in html
+    assert 'value="captcha"' in html
+    assert 'value="http_error"' in html
+    assert 'value="price"' in html and 'value="stock"' in html
+    assert "Journal d’audit" in html
+    assert "conservées pendant un an" in html
+    assert "HTTP 404" in html
+    assert "/api/shops/activity" in javascript
+    assert "natureCounts" in javascript
+    assert "title.textContent = event.title" in javascript
+
+
+def test_shop_overview_frontend_uses_real_shop_counts_and_health():
+    html = (ROOT / "templates" / "web_shop_overview.html").read_text(encoding="utf-8")
+    javascript = (ROOT / "static" / "web_shop_overview.js").read_text(encoding="utf-8")
+
+    assert 'id="listingMetric"' in html
+    assert 'id="reviewMetric"' in html
+    assert 'id="shopHealth"' in html
+    assert 'id="supplierAvailability"' in html
+    assert 'id="sellingLimitOverview"' in html
+    assert 'id="refreshSellingLimitOverview"' in html
+    assert "payload.supplierAvailability" in javascript
+    assert "renderSellingLimit(payload.sellingLimit)" in javascript
+    assert "/api/shops/settings/selling-limit/refresh" in javascript
+    assert "refreshSellingLimitOverview(true)" in javascript
+    assert "60 * 60 * 1000" in javascript
+    assert "/api/shops/overview" in javascript
+    assert "payload.counts.discoveredListings" in javascript
+    assert "recentListingUrl(product)" in javascript
+    assert "URLSearchParams({ search: value" in javascript
+    assert 'data-shop-name="{{ shop_name }}"' in html
+    assert 'textContent = shopLabel' in javascript
+    assert 'Shop #${shopId} · ${payload.enrollmentMode}' not in javascript
+    assert "listings_page', shop_id=shop_id) }}#unmonitored" in html
+    assert "listings_page', shop_id=shop_id) }}#issues" in html
+
+
+def test_listings_frontend_exposes_supplier_filter_without_a_second_tool_row():
+    html = (ROOT / "templates" / "web_listings.html").read_text(encoding="utf-8")
+    javascript = (ROOT / "static" / "web_listings.js").read_text(encoding="utf-8")
+
+    assert 'id="supplierFilter"' in html
+    assert html.count('class="listing-tools"') == 1
+    assert "supplierHost: supplier.value" in javascript
+    assert 'id="showAllListings"' in html
+    assert "applyListingDeepLink()" in javascript
+    assert 'parameters.get("search")' in javascript
+    assert 'unmonitored: "untracked"' in javascript
+    assert 'issues: "issues"' in javascript
+    assert "function applyListingHash()" in javascript
+    assert 'window.addEventListener("hashchange"' in javascript
+
+
+def test_settings_frontend_explains_multiplier_and_uses_persisted_api():
+    html = (ROOT / "templates" / "web_settings.html").read_text(encoding="utf-8")
+    javascript = (ROOT / "static" / "web_settings.js").read_text(encoding="utf-8")
+
+    assert "This is not a percentage" in html
+    assert 'id="defaultPricingMode"' in html
+    assert 'id="defaultAmount"' in html
+    assert "Percentage" in html
+    assert "Managed" in html
+    assert 'id="defaultQuantity"' in html
+    assert 'id="defaultQuantity" type="number" readonly' in html
+    assert 'id="shopName"' in html
+    assert 'id="sellingLimitGuard"' in html
+    assert "Locations and pricing" in html
+    assert 'id="itemLocationTabs"' in html
+    assert "/api/shops/settings" in javascript
+    assert 'section.hidden = location.marketplaceId !== selectedMarketplaceId' in javascript
+    assert "selectMarketplace(location.marketplaceId)" in javascript
+    assert 'tab.dataset.localAction = "true"' in javascript
+    assert "Address synced" in javascript
+    assert "marketplace-settings-group" in javascript
+    assert "defaultPricingMode" in javascript
+    assert "marginCoefficient" in javascript
+    assert "marginBase" in javascript
+    assert "collectMarketplaceProfitSettings" in javascript
+    assert "marketplaceProfitSettings" in javascript
+    assert "Shipping delay (business days)" in javascript
+    assert "Minimum confidence" in javascript
+    assert "Default strategy for new listings" in javascript
+    assert "defaultStockMode" in javascript
+    assert "collectMarketplaceStockSettings" in javascript
+    assert "marketplaceStockSettings" in javascript
+    assert "sellingLimitGuard: sellingLimitGuard.value" in javascript
+    assert "sellingLimitCurrency" in javascript
+    assert "/api/shops/settings/selling-limit/refresh" in javascript
+
+
+def test_onboarding_frontend_uses_real_api_and_csv_workflows():
+    html = (ROOT / "templates" / "web_onboarding.html").read_text(encoding="utf-8")
+    javascript = (ROOT / "static" / "web_onboarding.js").read_text(encoding="utf-8")
+
+    assert 'id="connectEbay"' in html
+    assert 'id="csvImport"' in html
+    assert 'id="defaultMarketplace"' in html
+    assert 'id="logoutButton"' in html
+    assert "starts in the background within 5 minutes" in html
+    assert 'aria-live="polite"' in html
+    assert "/api/shops/onboarding/connect" in javascript
+    assert "/api/shops/manual-listings/import" in javascript
+    assert "/api/shops/overview" in javascript
+    assert "/api/shops/onboarding/default-marketplace" in javascript
+    assert "/api/auth/logout" in javascript
+    assert "payload.ebay.enrollmentDiscovery" in javascript
+    assert "payload.availableMarketplaceIds" in javascript
+    assert "starts within 5 minutes" in javascript
+    assert 'connect.disabled=waiting' in javascript
+    assert 'state.dataset.state=discovery.status' in javascript

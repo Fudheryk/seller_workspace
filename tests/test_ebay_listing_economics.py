@@ -1,0 +1,119 @@
+from decimal import Decimal
+
+import pytest
+
+from projects.seller_workspace.services.ebay.listing.models import ListingContractError
+from projects.seller_workspace.services.ebay.listing_economics import (
+    ShopProfitSettings,
+    calculate_minimum_price,
+    calculate_net_margin,
+    calculate_required_net_margin,
+    estimate_profit,
+    get_listing_advertising_rates,
+    get_product_draft_advertising_rate,
+    get_shop_profit_settings,
+    minimum_selling_price,
+    save_listing_advertising_rate,
+    save_product_draft_advertising_rate,
+    save_shop_profit_settings,
+)
+
+
+def test_profit_estimate_includes_advertising_variable_and_fixed_fees():
+    settings = ShopProfitSettings(
+        1, Decimal("12"), Decimal("0.35"), Decimal("3")
+    )
+
+    result = estimate_profit("18.40", "34.95", "EUR", settings)
+
+    assert result["value"] == "10.96"
+    assert result["marginPercent"] == "31.4"
+    assert result["fees"] == {
+        "advertisingRate": "3",
+        "advertising": "1.05",
+        "ebayVariableFeeRate": "12",
+        "ebayVariableFee": "4.19",
+        "ebayFixedFee": "0.35",
+        "total": "5.59",
+    }
+
+
+def test_profit_settings_and_listing_advertising_override_are_persisted(tmp_path):
+    database = tmp_path / "economics.db"
+
+    settings = save_shop_profit_settings(
+        1, "12,5", "0.35", "2", database=database
+    )
+    save_listing_advertising_rate(
+        1, "398339327597", "4.5", database=database
+    )
+    save_product_draft_advertising_rate(
+        1, 12, "3.5", listing_draft_id=8, database=database
+    )
+
+    assert get_shop_profit_settings(1, database=database) == settings
+    assert get_listing_advertising_rates(
+        1, ["398339327597"], database=database
+    ) == {"398339327597": Decimal("4.5")}
+    assert get_product_draft_advertising_rate(1, 12, database=database) == Decimal("3.5")
+
+
+@pytest.mark.parametrize(
+    "values",
+    [("101", "0.35", "2"), ("12", "-1", "2"), ("12", "0.35", "nan")],
+)
+def test_invalid_profit_settings_are_rejected(tmp_path, values):
+    with pytest.raises(ListingContractError):
+        save_shop_profit_settings(1, *values, database=tmp_path / "invalid.db")
+
+
+def test_profit_is_explicitly_unavailable_without_configured_fees():
+    assert estimate_profit("10", "20", "EUR", None) == {
+        "available": False,
+        "reason": "profit_settings_missing",
+    }
+
+
+def test_minimum_selling_price_covers_supplier_cost_and_ebay_fees():
+    settings = ShopProfitSettings(1, Decimal("10"), Decimal("0.35"), Decimal("2"))
+
+    assert minimum_selling_price("80", settings) == Decimal("91.31")
+    assert minimum_selling_price("80", settings, advertising_rate=Decimal("4.5")) == Decimal("93.98")
+    assert minimum_selling_price("80", None) is None
+    assert minimum_selling_price("bad", settings) is None
+
+
+def test_calculate_minimum_price_uses_progressive_net_margin():
+    settings = ShopProfitSettings(1, Decimal("10"), Decimal("0.35"), Decimal("2"))
+
+    assert calculate_required_net_margin("20", settings) == Decimal("17.00")
+    assert calculate_required_net_margin("100", settings) == Decimal("57.00")
+    assert calculate_required_net_margin("160", settings) == Decimal("87.00")
+    assert calculate_minimum_price("20", settings) == Decimal("42.44")
+    assert calculate_minimum_price("100", settings) == Decimal("178.81")
+    assert calculate_minimum_price("300", settings) == Decimal("519.72")
+    assert calculate_net_margin("20", "42.44", settings) == Decimal("17.00")
+    assert calculate_net_margin("100", "178.81", settings) == Decimal("57.00")
+    estimate = estimate_profit("100", "178.81", "EUR", settings)
+    assert estimate["requiredNetMargin"] == "57.00"
+    assert estimate["meetsMinimumNetMargin"] is True
+
+
+def test_progressive_margin_coefficients_round_trip_and_change_the_price(tmp_path):
+    database = tmp_path / "economics.db"
+    settings = save_shop_profit_settings(
+        1,
+        "10",
+        "0.35",
+        "2",
+        margin_coefficient="0.4",
+        margin_base="10",
+        database=database,
+    )
+
+    stored = get_shop_profit_settings(1, database=database)
+    assert stored == settings
+    assert stored.margin_coefficient == Decimal("0.40")
+    assert stored.margin_base == Decimal("10.00")
+    assert calculate_required_net_margin("20", stored) == Decimal("18.00")
+    assert calculate_minimum_price("20", stored) == Decimal("43.58")

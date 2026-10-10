@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://w3line.pro/contracts/ebay-listing/development-input.schema.json",
+  "title": "eBay listing development input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["marketplace_id", "source", "category_candidates", "aspects_by_category"],
+  "properties": {
+    "marketplace_id": {
+      "type": "string",
+      "enum": ["EBAY_GB", "EBAY_FR", "EBAY_DE"]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_type", "source_id", "title", "description", "facts", "images"],
+      "properties": {
+        "source_type": {"type": "string", "minLength": 1},
+        "source_id": {"type": "string", "minLength": 1},
+        "source_url": {"type": ["string", "null"]},
+        "title": {"type": "string", "minLength": 1},
+        "description": {"type": "string"},
+        "facts": {"type": "object"},
+        "images": {
+          "type": "array",
+          "items": {"type": "string", "format": "uri"},
+          "uniqueItems": true
+        }
+      }
+    },
+    "category_candidates": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["category_id", "name", "path", "leaf"],
+        "properties": {
+          "category_id": {"type": "string", "minLength": 1},
+          "name": {"type": "string", "minLength": 1},
+          "path": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string", "minLength": 1}
+          },
+          "leaf": {"type": "boolean"}
+        }
+      }
+    },
+    "aspects_by_category": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "required", "mode", "cardinality", "allowed_values"],
+          "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "required": {"type": "boolean"},
+            "mode": {"type": "string", "enum": ["FREE_TEXT", "SELECTION_ONLY"]},
+            "cardinality": {"type": "string", "enum": ["SINGLE", "MULTI"]},
+            "allowed_values": {
+              "type": "array",
+              "items": {"type": "string"},
+              "uniqueItems": true
+            }
+          }
+        }
+      }
+    }
+  }
+}

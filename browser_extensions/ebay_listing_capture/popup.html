@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Capture eBay</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main>
+      <section id="connectionPanel">
+        <h1>Capture eBay</h1>
+        <p class="intro">Première ouverture : connectez le shop avec son identifiant et son token.</p>
+
+        <input id="serverUrl" type="hidden" value="https://w3line.pro:2590">
+
+        <label for="shopId">Shop ID</label>
+        <input id="shopId" type="number" min="1" step="1" inputmode="numeric">
+
+        <label for="shopToken">Token du shop</label>
+        <input id="shopToken" type="password" autocomplete="off" spellcheck="false">
+
+        <div class="actions">
+          <button id="save" type="button">Connecter</button>
+        </div>
+      </section>
+
+      <section id="workspacePanel" hidden>
+        <div class="session-bar">
+          <div>
+            <h1>Capture eBay</h1>
+            <p id="connectedShopLabel" class="intro"></p>
+          </div>
+          <button id="disconnect" class="secondary" type="button">Déconnecter</button>
+        </div>
+        <p id="supportedProviders" class="intro"></p>
+
+        <section id="captureMode">
+          <h2>Capture</h2>
+          <p class="intro">Mode par défaut : publier depuis la fiche fournisseur ouverte.</p>
+
+          <label for="aiAssistant">Assistant IA</label>
+          <select id="aiAssistant">
+            <option value="chatgpt_free">Chat GPT Free (sans envoi d'image)</option>
+            <option value="chatgpt_pro">Chat GPT Pro (envoi d'image)</option>
+            <option value="deepseek" disabled>Chat DeepSeek (à venir)</option>
+          </select>
+
+          <label for="marketplaceId">Marketplace de destination</label>
+          <select id="marketplaceId" disabled>
+            <option value="">Renseignez le Shop ID et son token</option>
+          </select>
+          <p id="marketplaceStatus" class="intro">
+            Les marketplaces prêtes seront récupérées depuis le compte vendeur eBay.
+          </p>
+
+          <label for="taxonomyQuery">Type de produit (dans la langue eBay)</label>
+          <input id="taxonomyQuery" type="text" spellcheck="false"
+            placeholder="Ex. LED Streifen">
+          <p class="intro">Prérempli avec le dernier nœud du fil d'Ariane Amazon ou VEVOR.</p>
+
+          <details>
+            <summary>Options de publication</summary>
+            <label for="advertisingRate">
+              Tarif publicitaire eBay : <output id="advertisingRateValue">2.0 %</output>
+            </label>
+            <div class="range-row">
+              <span>2.0</span>
+              <input id="advertisingRate" type="range" min="2.0" max="100.0"
+                step="0.1" value="2.0">
+              <span>100.0</span>
+            </div>
+            <label for="publicationMode">Mode de publication</label>
+            <select id="publicationMode">
+              <option value="immediate" selected>Publication immédiate</option>
+              <option value="review">Brouillon Review</option>
+            </select>
+            <p id="publicationModeHelp" class="intro">
+              Envoie un brouillon interne dans Review pour relecture.
+              Les champs obligatoires doivent être complets avant publication.
+            </p>
+            <label for="descriptionTemplate">Modèle de description</label>
+            <select id="descriptionTemplate">
+              <option value="none">Aucun (description épurée)</option>
+              <option value="story_v1">Récit visuel</option>
+              <option value="hero_v1">Visuel d'accroche</option>
+              <option value="mosaic_v1">Vitrine photo</option>
+              <option value="showcase_v1">Bannière + grille</option>
+              <option value="vevor_supplier_v1">Fiche fournisseur VEVOR</option>
+              <option value="amazon_homely_v1">Fiche Amazon Homely</option>
+              <option value="aliexpress_homelinetool_v1">Fiche AliExpress Homelinetool</option>
+            </select>
+            <p id="descriptionTemplateHelp" class="intro"></p>
+            <label class="checkbox-row" for="openAfterPublication">
+              <input id="openAfterPublication" type="checkbox" checked>
+              Afficher l'item après publication (y compris chaque régénération en file)
+            </label>
+            <label class="checkbox-row" for="enableGeneralCampaign">
+              <input id="enableGeneralCampaign" type="checkbox" checked>
+              Activer la campagne générale
+            </label>
+            <label class="checkbox-row" for="autoConfirmZeroFees">
+              <input id="autoConfirmZeroFees" type="checkbox" checked>
+              Confirmer automatiquement si les frais sont à 0
+            </label>
+          </details>
+
+          <div class="actions">
+            <button id="capture" type="button">Capturer la fiche</button>
+            <button id="retryCapture" class="secondary" type="button">Réessayer la collecte</button>
+            <button id="resetCapture" class="secondary" type="button">Réinitialiser</button>
+          </div>
+
+          <details id="bulkCapture">
+            <summary>File d'URLs (bulk)</summary>
+            <p class="intro">
+              Une URL Amazon ou VEVOR par ligne. Garder le side panel ouvert :
+              la file enchaîne toute seule et s'arrête si l'opérateur doit
+              intervenir (timeout ChatGPT, champs eBay, confirmation des frais…).
+              Elle reprend après la publication de la fiche en cours.
+              Une fiche déjà dans le shop n'est pas recapturée ni régénérée.
+              Les URLs d'annonces eBay sont ignorées ici : utiliser Régénérer.
+            </p>
+            <label for="bulkCaptureUrls">Liste d'URLs</label>
+            <textarea id="bulkCaptureUrls" rows="6" spellcheck="false"
+              placeholder="https://www.amazon.de/dp/&#10;https://www.vevor.de/"></textarea>
+            <div class="actions">
+              <button id="startBulkCapture" type="button">Démarrer la file</button>
+              <button id="pauseBulkCapture" class="secondary" type="button" hidden>Mettre en pause</button>
+              <button id="resumeBulkCapture" class="secondary" type="button" hidden>Réessayer la collecte</button>
+              <button id="skipBulkCapture" class="secondary" type="button" hidden>Passer</button>
+              <button id="clearBulkCapture" class="ghost" type="button" hidden>Vider la file</button>
+            </div>
+            <p id="bulkCaptureProgress" class="progress-line"></p>
+            <ol id="bulkCaptureList" class="bulk-capture-list"></ol>
+          </details>
+
+          <details id="listingRegeneration">
+            <summary>Régénérer une annonce eBay</summary>
+            <p class="intro">
+              Réécrit la fiche eBay à partir de la première source fournisseur
+              attachée. Sur une annonce de ce shop (FR, DE, UK, US), un bouton
+              Régénérer apparaît en haut à gauche : je vois, je lance.
+              En bulk, les plus anciennes (création ou dernière
+              régénération) de toutes les marketplaces sont
+              prises ensemble. Le sélecteur marketplace ne s'applique qu'aux
+              nouvelles publications. L'opérateur n'intervient pas : uniquement
+              prompts ChatGPT et retries.
+            </p>
+            <label for="regenerateListingUrl">URL de l'annonce (FR, DE, UK, US)</label>
+            <input id="regenerateListingUrl" type="url" spellcheck="false"
+              placeholder="https://www.ebay.fr/itm/…">
+            <div class="actions">
+              <button id="regenerateListing" type="button">Régénérer cette annonce</button>
+            </div>
+            <label for="bulkRegenerateCount">Nombre d'annonces suivantes</label>
+            <input id="bulkRegenerateCount" type="number" min="1" max="50" value="5">
+            <div class="actions">
+              <button id="previewBulkRegenerate" class="secondary" type="button">Prévisualiser</button>
+              <button id="startBulkRegenerate" type="button">Régénérer les plus anciennes</button>
+              <button id="pauseBulkRegenerate" class="secondary" type="button" hidden>Mettre en pause</button>
+              <button id="resumeBulkRegenerate" class="secondary" type="button" hidden>Relancer cette étape</button>
+            </div>
+            <div class="actions">
+              <label for="domDiagnosticCount">Rapport DOM</label>
+              <select id="domDiagnosticCount">
+                <option value="2">2 produits</option>
+                <option value="3" selected>3 produits</option>
+              </select>
+              <button id="startDomDiagnostic" class="secondary" type="button">
+                Tester ChatGPT sans publier
+              </button>
+              <button id="downloadDomDiagnostic" class="ghost" type="button" hidden>
+                Exporter le rapport récent
+              </button>
+            </div>
+            <p class="intro">
+              Soumet les prompts catégorie et champs dans un seul onglet ChatGPT,
+              enregistre les transitions DOM, puis passe au produit suivant. Aucun
+              brouillon interne ni appel de publication eBay n'est effectué.
+            </p>
+            <p id="regenerateListingProgress" class="progress-line"></p>
+            <ol id="bulkRegeneratePreview" class="bulk-capture-list"></ol>
+          </details>
+        </section>
+
+        <section id="shopOverview" hidden>
+          <h2>Import Seller Hub</h2>
+          <p id="shopMode" class="intro"></p>
+          <div class="actions">
+            <button id="refreshShopOverview" class="secondary" type="button">Rafraîchir</button>
+            <button id="requestCsvExport" class="secondary" type="button">Recevoir le CSV</button>
+          </div>
+          <div id="manualCsvImport" hidden>
+            <label for="manualImportMarketplace">Marketplace du fichier Seller Hub</label>
+            <select id="manualImportMarketplace">
+              <option value="EBAY_FR">France (FR)</option>
+              <option value="EBAY_DE">Allemagne (DE)</option>
+              <option value="EBAY_GB">Royaume-Uni (UK/GB)</option>
+              <option value="EBAY_US">États-Unis (US/COM)</option>
+            </select>
+            <label for="manualListingFile">Export d'annonces Seller Hub (.csv)</label>
+            <input id="manualListingFile" type="file" accept=".csv,text/csv">
+            <button id="importManualListings" type="button">Importer les annonces</button>
+            <p class="intro">
+              Un fichier doit contenir une seule marketplace. Les variations ne sont
+              pas encore prises en charge.
+            </p>
+          </div>
+          <ul id="shopProducts" class="product-list"></ul>
+          <p id="shopDrafts" class="intro"></p>
+        </section>
+
+        <section id="sourceAssociation" hidden>
+          <h2>Associer la page ouverte</h2>
+          <p class="intro">
+            Relie explicitement cette fiche fournisseur à une annonce eBay non suivie.
+            Aucun prix, stock ou contenu n'est écrit sur eBay pendant l'association.
+          </p>
+          <label for="existingListing">Annonce eBay à associer</label>
+          <select id="existingListing"></select>
+          <button id="previewAssociation" type="button">Vérifier la page et l'association</button>
+          <div id="associationPreview" class="association-card" hidden></div>
+          <button id="confirmAssociation" class="danger" type="button" hidden>
+            Confirmer l'association locale
+          </button>
+          <p id="associationProgress" class="progress-line"></p>
+        </section>
+
+        <section id="assistantWorkflow" hidden>
+          <h2>Préparation de l'annonce</h2>
+          <p id="workflowIdentity" class="intro"></p>
+          <p id="assistantAutoProgress" class="progress-line"></p>
+          <button id="resumePublication" type="button" hidden>
+              Continuer l'envoi vers Review
+          </button>
+
+          <ol id="assistantStepList" class="assistant-steps">
+            <li data-step="capture">
+              <div class="step-head">
+                <span>1. Collecte du DOM</span>
+                <button id="retryCaptureStep" class="secondary" type="button">Réessayer la collecte</button>
+              </div>
+            </li>
+            <li data-step="category">
+              <div class="step-head">
+                <span>2. JSON catégorie</span>
+                <button id="retryCategoryStep" class="secondary" type="button">Relancer la catégorie</button>
+              </div>
+              <p id="categoryChatProgress" class="progress-line"></p>
+              <label for="categoryResponse">Réponse JSON catégorie</label>
+              <textarea id="categoryResponse" rows="7" spellcheck="false"
+                placeholder='{"selected_category_id":"...",...}'></textarea>
+            </li>
+            <li data-step="listing">
+              <div class="step-head">
+                <span>3. JSON champs</span>
+                <button id="retryListingStep" class="secondary" type="button">Relancer les champs</button>
+              </div>
+              <p id="listingChatProgress" class="progress-line"></p>
+              <label for="listingResponse">Réponse JSON des champs</label>
+              <textarea id="listingResponse" rows="10" spellcheck="false"
+                placeholder='{"title":"...","description":"...",...}'></textarea>
+            </li>
+            <li data-step="draft">
+              <div class="step-head">
+                <span>4. Brouillon interne</span>
+                <button id="retryDraftStep" class="secondary" type="button">Relancer le brouillon</button>
+              </div>
+              <div class="actions">
+                <button id="createDraft" type="button">
+                  4. Valider et envoyer dans Review
+                </button>
+              </div>
+            </li>
+            <li data-step="publication">
+              <div class="step-head">
+                <span>5. Listing eBay</span>
+                <button id="retryPublicationStep" class="secondary" type="button">Relancer la préparation</button>
+              </div>
+            </li>
+          </ol>
+
+          <details id="assistantManual" hidden>
+            <summary>Reprise manuelle des prompts</summary>
+            <p class="intro">
+              Chaque réponse attend jusqu’à 120 s. Un JSON illisible peut être corrigé quatre fois
+              dans la même conversation avant la mise en pause opérateur.
+              Un collage dans les champs JSON reprend tout seul, sans
+              cliquer sur Valider.
+            </p>
+
+            <label for="categoryPrompt">Prompt catégorie</label>
+            <textarea id="categoryPrompt" rows="6" spellcheck="false" readonly></textarea>
+            <button id="openCategoryChat" type="button">
+              1. Obtenir la réponse JSON catégorie
+            </button>
+
+            <label for="listingPrompt">Prompt champs listing</label>
+            <textarea id="listingPrompt" rows="8" spellcheck="false" readonly></textarea>
+            <button id="openListingChat" type="button">
+              2. Valider et obtenir la réponse JSON des champs
+            </button>
+          </details>
+
+          <section id="publicationWorkflow" hidden>
+            <h2>Publication contrôlée</h2>
+            <p id="publicationProgress" class="progress-line"></p>
+            <div id="missingAspectsPanel" hidden>
+              <h2>Champs eBay requis</h2>
+              <p class="intro">
+                Champs remplis automatiquement par GPT à partir de la fiche
+                fournisseur et de ses images. Les valeurs affichées sont
+                enregistrées automatiquement par l’extension.
+              </p>
+              <div id="missingAspectsFields"></div>
+              <div class="actions">
+                <button id="submitMissingAspects" type="button">
+                  Valider les champs requis
+                </button>
+                <button id="retryMissingAspects" class="secondary" type="button">
+                  Relancer les champs eBay
+                </button>
+              </div>
+            </div>
+            <div id="feeEstimate" class="fee-card" hidden></div>
+            <div class="actions">
+              <button id="confirmPublication" class="danger" type="button" hidden>
+                En attente de l'estimation eBay…
+              </button>
+              <button id="retryPublication" class="secondary" type="button">
+                Relancer la préparation
+              </button>
+            </div>
+            <a id="publishedItemLink" class="published-link" target="_blank" hidden></a>
+            <p id="publicationSafetyText" class="intro">
+              Le brouillon reste interne. Relisez-le dans Review, complétez
+              les champs obligatoires, puis publiez.
+            </p>
+          </section>
+        </section>
+      </section>
+
+      <output id="status" aria-live="polite"></output>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

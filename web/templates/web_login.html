@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <title>Log in · eBay Seller Workspace</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='web_auth.css') }}">
+    {% include "web_ui_boot.html" %}
+  </head>
+  <body class="auth-page">
+    <main class="auth-layout">
+      <a class="wordmark" href="{{ url_for('web_auth_api.login_page') }}" aria-label="eBay Seller Workspace">
+        <span class="shield" aria-hidden="true">◆</span>
+        <span>Seller Workspace</span>
+      </a>
+
+      <section class="auth-card" aria-labelledby="login-title">
+        <h1 id="login-title">Welcome back</h1>
+        <p>Log in to manage your eBay shops.</p>
+
+        <form id="loginForm" novalidate>
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" autocomplete="username"
+            inputmode="email" required maxlength="254" placeholder="name@company.com">
+
+          <label for="password">Password</label>
+          <div class="password-field">
+            <input id="password" name="password" type="password"
+              autocomplete="current-password" required maxlength="512">
+            <button id="togglePassword" class="password-toggle" type="button"
+              aria-label="Show password" aria-pressed="false">Show</button>
+          </div>
+
+          <p id="loginError" class="form-error" role="alert" hidden></p>
+          <button id="loginButton" class="primary-button" type="submit">Log in</button>
+        </form>
+      </section>
+
+      <p class="security-note">Secure session · Your eBay connection remains separate.</p>
+    </main>
+    {% include "web_ui_scripts.html" %}
+    <script src="{{ url_for('static', filename='web_login.js') }}" defer></script>
+  </body>
+</html>

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://w3line.pro/contracts/ebay-listing/category-response.schema.json",
+  "title": "eBay listing category LLM response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["selected_category_id", "reason", "evidence", "refined_query"],
+  "properties": {
+    "selected_category_id": {"type": "string", "minLength": 1},
+    "reason": {"type": "string", "minLength": 1},
+    "evidence": {"type": "string", "minLength": 1},
+    "refined_query": {
+      "type": ["string", "null"],
+      "minLength": 2,
+      "maxLength": 120
+    }
+  }
+}

@@ -1,0 +1,549 @@
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.services.ebay.accounts import get_shop_connection, get_valid_access_token
+from projects.seller_workspace.services.ebay.client import EbayApiError, EbayClient, EbayConfigurationError
+from projects.seller_workspace.services.ebay.config import load_ebay_config
+from projects.seller_workspace.services.ebay.discovered_listings import get_discovered_listing
+from projects.seller_workspace.services.ebay.listing.description_engine import (
+    coerce_description_template,
+    supplier_description_template_for_source,
+)
+from projects.seller_workspace.services.ebay.listing.ebay_offer_service import public_listing_url
+from projects.seller_workspace.services.ebay.listing.models import ListingContractError, ListingPreparationRequest, SUPPORTED_MARKETPLACES
+from projects.seller_workspace.services.ebay.listing.publisher import PublicationDryRun
+from projects.seller_workspace.services.ebay.listing.repository import canonical_product_from_stored, get_product_source
+from projects.seller_workspace.services.ebay.listing.schema import initialize_listing_regeneration_log_schema
+from projects.seller_workspace.services.ebay.listing.url_identity import parse_ebay_listing_url
+from projects.seller_workspace.services.ebay.listing_routes import get_listing_routes
+from projects.seller_workspace.services.ebay.service import get_ebay_marketplace_site_id
+from projects.seller_workspace.services.ebay.taxonomy.resolver import LazyTaxonomyResolver
+
+MAX_OLDEST_REGENERABLE = 50
+
+
+@dataclass(frozen=True)
+class RegenerableListing:
+    shop_id: int
+    ebay_id: str
+    marketplace_id: str
+    listing_title: str
+    listing_url: str
+    category_id: str
+    category_name: str
+    product_id: int
+    source_url: str
+    source_title: str
+    source_reference: str
+    api_model: str
+    sku: str | None
+    offer_id: str | None
+    current: dict
+
+    def to_dict(self) -> dict:
+        return {
+            "shopId": self.shop_id,
+            "ebayId": self.ebay_id,
+            "marketplaceId": self.marketplace_id,
+            "listingTitle": self.listing_title,
+            "listingUrl": self.listing_url,
+            "categoryId": self.category_id,
+            "categoryName": self.category_name,
+            "productId": self.product_id,
+            "sourceUrl": self.source_url,
+            "sourceTitle": self.source_title,
+            "sourceReference": self.source_reference,
+            "apiModel": self.api_model,
+            "sku": self.sku,
+            "offerId": self.offer_id,
+            "currentListing": dict(self.current),
+        }
+
+
+def parse_listing_identity(value: object) -> tuple[str | None, str]:
+    """Accept an eBay listing URL or a numeric Item ID."""
+
+    raw = str(value or "").strip()
+    if not raw:
+        raise ListingContractError("listingUrl or ebayId is required")
+    parsed = parse_ebay_listing_url(raw)
+    if parsed is not None:
+        return parsed
+    item_id = raw if raw.isdigit() else ""
+    if not item_id:
+        raise ListingContractError("not a recognized eBay listing URL or Item ID")
+    return None, item_id
+
+
+def peek_listing_for_regeneration(
+    shop_id: int,
+    listing_ref: object,
+    *,
+    database: str | Path = DATABASE,
+) -> dict | None:
+    """Return a lightweight ownership check without calling the live eBay API."""
+
+    if shop_id <= 0:
+        raise ListingContractError("shop_id must be greater than zero")
+    try:
+        inferred_marketplace, ebay_id = parse_listing_identity(listing_ref)
+    except ListingContractError:
+        return None
+    try:
+        supplier = _first_attached_supplier(shop_id, ebay_id, database=database)
+    except ListingContractError:
+        return None
+    if supplier is None:
+        return None
+    discovered = get_discovered_listing(shop_id, ebay_id, database=database)
+    try:
+        routes = get_listing_routes(shop_id, [ebay_id], database=database)
+    except sqlite3.OperationalError:
+        routes = {}
+    route = routes.get(ebay_id)
+    marketplace_id = (
+        (route.marketplace_id if route else "")
+        or (discovered.marketplace_id if discovered else "")
+        or inferred_marketplace
+        or ""
+    )
+    if marketplace_id and marketplace_id not in SUPPORTED_MARKETPLACES:
+        return None
+    listing_url = (
+        public_listing_url(marketplace_id, ebay_id)
+        if marketplace_id
+        else f"https://www.ebay.com/itm/{ebay_id}"
+    )
+    return {
+        "ebayId": ebay_id,
+        "marketplaceId": marketplace_id,
+        "listingUrl": listing_url,
+        "listingTitle": (discovered.title if discovered else "") or "",
+        "sourceUrl": supplier[1],
+        "sourceTitle": supplier[2],
+    }
+
+
+def resolve_listing_for_regeneration(
+    shop_id: int,
+    listing_ref: object,
+    *,
+    database: str | Path = DATABASE,
+    trading_client=None,
+) -> RegenerableListing:
+    """Resolve one shop listing and its first attached supplier product."""
+
+    if shop_id <= 0:
+        raise ListingContractError("shop_id must be greater than zero")
+    inferred_marketplace, ebay_id = parse_listing_identity(listing_ref)
+    supplier = _first_attached_supplier(shop_id, ebay_id, database=database)
+    if supplier is None:
+        raise ListingContractError(
+            "this eBay listing has no attached supplier product; associate a source first"
+        )
+    discovered = get_discovered_listing(shop_id, ebay_id, database=database)
+    try:
+        routes = get_listing_routes(shop_id, [ebay_id], database=database)
+    except sqlite3.OperationalError:
+        routes = {}
+    route = routes.get(ebay_id)
+    marketplace_id = (
+        (route.marketplace_id if route else "")
+        or (discovered.marketplace_id if discovered else "")
+        or inferred_marketplace
+        or ""
+    )
+    if not marketplace_id:
+        raise ListingContractError("unable to determine the listing marketplace")
+    if marketplace_id not in SUPPORTED_MARKETPLACES:
+        raise ListingContractError(
+            f"regeneration currently supports EBAY_FR, EBAY_DE, EBAY_GB and EBAY_US, not {marketplace_id}"
+        )
+    current = {
+        "title": (discovered.title if discovered else "") or "",
+        "description": "",
+        "images": [],
+        "aspects": [],
+        "category_id": (discovered.category_id if discovered else "") or "",
+        "category_name": (discovered.category_name if discovered else "") or "",
+    }
+    live = None
+    client = trading_client or _trading_client(shop_id, marketplace_id, database=database)
+    if client is not None:
+        try:
+            live = client.get_listing_content(ebay_id)
+        except (EbayApiError, EbayConfigurationError):
+            live = None
+    if live is not None:
+        current = {
+            "title": live.title,
+            "description": live.description_text,
+            "images": list(live.images),
+            "aspects": [{"name": name, "value": value} for name, value in live.aspects],
+            "category_id": live.category_id or current["category_id"],
+            "category_name": live.category_name or current["category_name"],
+        }
+        marketplace_id = marketplace_id
+    category_id = str(current.get("category_id") or "")
+    if not category_id:
+        raise ListingContractError("the live listing category is missing; cannot regenerate")
+    return RegenerableListing(
+        shop_id=shop_id,
+        ebay_id=ebay_id,
+        marketplace_id=marketplace_id,
+        listing_title=str(current.get("title") or (discovered.title if discovered else "") or ""),
+        listing_url=public_listing_url(marketplace_id, ebay_id),
+        category_id=category_id,
+        category_name=str(current.get("category_name") or ""),
+        product_id=supplier[0],
+        source_url=supplier[1],
+        source_title=supplier[2],
+        source_reference=supplier[3],
+        api_model=(route.api_model if route else "trading"),
+        sku=route.sku if route else None,
+        offer_id=route.offer_id if route else None,
+        current=current,
+    )
+
+
+def build_regeneration_listing_request(
+    product_draft_id: int,
+    regenerable: RegenerableListing,
+    taxonomy: LazyTaxonomyResolver,
+    *,
+    selected_category_id: str | None = None,
+    description_template: str = "none",
+    database: str | Path = DATABASE,
+) -> ListingPreparationRequest:
+    """Use the selected category and attach the current listing for comparison."""
+
+    product_source = get_product_source(product_draft_id, database=database)
+    if product_source is None:
+        raise ListingContractError(f"product draft does not exist: {product_draft_id}")
+    source = canonical_product_from_stored(product_source)
+    template = supplier_description_template_for_source(source.source_type)
+    if template is None:
+        template = coerce_description_template(description_template)
+    category = taxonomy.confirm_category_leaf(
+        regenerable.marketplace_id,
+        selected_category_id or regenerable.category_id,
+    )
+    aspects = taxonomy.get_or_refresh_category_aspects(
+        regenerable.marketplace_id, category.category_id
+    )
+    return ListingPreparationRequest(
+        regenerable.marketplace_id,
+        source,
+        category,
+        aspects,
+        description_template=template,
+        existing_listing=dict(regenerable.current),
+    )
+
+
+def list_oldest_regenerable_listings(
+    shop_id: int,
+    *,
+    limit: int,
+    marketplace_id: str | None = None,
+    database: str | Path = DATABASE,
+) -> list[dict]:
+    """Return shop listings with a supplier URL, oldest created/regenerated first."""
+
+    if shop_id <= 0:
+        raise ListingContractError("shop_id must be greater than zero")
+    try:
+        count = int(limit)
+    except (TypeError, ValueError) as exc:
+        raise ListingContractError("limit must be an integer") from exc
+    if count < 1 or count > MAX_OLDEST_REGENERABLE:
+        raise ListingContractError(f"limit must be between 1 and {MAX_OLDEST_REGENERABLE}")
+    selected = str(marketplace_id or "").strip().upper()
+    if selected and selected not in SUPPORTED_MARKETPLACES:
+        raise ListingContractError(f"unsupported marketplace_id: {selected}")
+    initialize_listing_regeneration_log_schema(database=database)
+    supported = ", ".join(f"'{marketplace}'" for marketplace in SUPPORTED_MARKETPLACES)
+    where = [
+        "listing.shopId = ?",
+        "listing.ebayId IS NOT NULL",
+        "CAST(listing.ebayId AS TEXT) != ''",
+        "TRIM(COALESCE(product.url, '')) != ''",
+        "discovered.remoteState IN ('active', 'unknown')",
+        "discovered.linkStatus != 'ignored'",
+        f"discovered.marketplaceId IN ({supported})",
+    ]
+    params: list[object] = [shop_id]
+    if selected:
+        where.append("discovered.marketplaceId = ?")
+        params.append(selected)
+    params.append(count)
+    with sqlite3.connect(database) as conn:
+        try:
+            rows = conn.execute(
+                f"""
+                SELECT
+                    CAST(listing.ebayId AS TEXT),
+                    product.url,
+                    COALESCE(product.title, ''),
+                    discovered.marketplaceId,
+                    COALESCE(discovered.title, product.title, ''),
+                    COALESCE(regen.regeneratedAt, discovered.created, 0),
+                    regen.regeneratedAt,
+                    discovered.created
+                FROM listings listing
+                JOIN products product ON product.id = listing.productId
+                JOIN ebayDiscoveredListings discovered
+                    ON discovered.shopId = listing.shopId
+                    AND CAST(discovered.ebayId AS TEXT) = CAST(listing.ebayId AS TEXT)
+                LEFT JOIN ebayListingRegenerations regen
+                    ON regen.shopId = listing.shopId
+                    AND regen.ebayId = CAST(listing.ebayId AS TEXT)
+                WHERE {' AND '.join(where)}
+                ORDER BY COALESCE(regen.regeneratedAt, discovered.created, 0) ASC,
+                         CAST(listing.ebayId AS TEXT) ASC
+                LIMIT ?
+                """,
+                params,
+            ).fetchall()
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc).lower():
+                return []
+            raise
+    values = []
+    for ebay_id, source_url, source_title, marketplace, listing_title, age_at, regenerated_at, created_at in rows:
+        market = str(marketplace or selected or "")
+        values.append(
+            {
+                "ebayId": str(ebay_id),
+                "listingUrl": public_listing_url(market, str(ebay_id)) if market else "",
+                "listingTitle": str(listing_title or ""),
+                "sourceUrl": str(source_url or "").strip(),
+                "sourceTitle": str(source_title or ""),
+                "marketplaceId": market or None,
+                "ageAt": int(age_at or 0),
+                "lastRegeneratedAt": int(regenerated_at) if regenerated_at else None,
+                "createdAt": int(created_at) if created_at else None,
+            }
+        )
+    return values
+
+
+def record_listing_regeneration(
+    shop_id: int,
+    ebay_id: str,
+    *,
+    category_id: str | None = None,
+    category_name: str | None = None,
+    database: str | Path = DATABASE,
+) -> None:
+    """Mark a listing regenerated and keep its locally discovered category current."""
+
+    if shop_id <= 0 or not str(ebay_id or "").strip():
+        return
+    initialize_listing_regeneration_log_schema(database=database)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            """
+            INSERT INTO ebayListingRegenerations (shopId, ebayId, regeneratedAt)
+            VALUES (?, ?, strftime('%s', 'now'))
+            ON CONFLICT(shopId, ebayId) DO UPDATE SET regeneratedAt = excluded.regeneratedAt
+            """,
+            (shop_id, str(ebay_id).strip()),
+        )
+        normalized_category_id = str(category_id or "").strip()
+        if normalized_category_id:
+            conn.execute(
+                """
+                UPDATE ebayDiscoveredListings
+                SET categoryId = ?, categoryName = ?, updated = strftime('%s', 'now')
+                WHERE shopId = ? AND ebayId = ?
+                """,
+                (
+                    normalized_category_id,
+                    str(category_name or "").strip(),
+                    shop_id,
+                    str(ebay_id).strip(),
+                ),
+            )
+
+
+def merge_inventory_revision(existing_item: dict, existing_offer: dict, dry_run: PublicationDryRun) -> tuple[dict, dict]:
+    """Replace listing content while preserving live price, quantity and policies."""
+
+    item = dict(existing_item) if isinstance(existing_item, dict) else {}
+    incoming_item = dict(dry_run.inventory_item_payload)
+    if isinstance(item.get("availability"), dict):
+        incoming_item["availability"] = item["availability"]
+    offer = dict(existing_offer) if isinstance(existing_offer, dict) else {}
+    incoming_offer = dict(dry_run.offer_payload)
+    for key in (
+        "availableQuantity",
+        "pricingSummary",
+        "listingPolicies",
+        "listingDuration",
+        "format",
+        "marketplaceId",
+        "sku",
+    ):
+        if key in offer:
+            incoming_offer[key] = offer[key]
+    incoming_offer["listingDescription"] = dry_run.offer_payload.get("listingDescription")
+    incoming_offer["sku"] = dry_run.sku
+    for key in ("offerId", "status", "listing", "listingStartDate", "listingId"):
+        incoming_offer.pop(key, None)
+    return incoming_item, incoming_offer
+
+
+def _category_transition_item(
+    existing_item: dict,
+    final_item: dict,
+    current_listing_aspects=(),
+) -> dict:
+    """Keep old-category aspects until eBay has accepted the new offer category."""
+
+    transitional = copy.deepcopy(final_item)
+    existing_product = existing_item.get("product") if isinstance(existing_item, dict) else None
+    final_product = transitional.get("product")
+    if not isinstance(existing_product, dict) or not isinstance(final_product, dict):
+        return transitional
+    existing_aspects = existing_product.get("aspects")
+    final_aspects = final_product.get("aspects")
+    merged_aspects = (
+        copy.deepcopy(existing_aspects) if isinstance(existing_aspects, dict) else {}
+    )
+    for aspect in current_listing_aspects or ():
+        if isinstance(aspect, dict):
+            name = str(aspect.get("name") or "").strip()
+            value = str(aspect.get("value") or "").strip()
+        elif isinstance(aspect, (list, tuple)) and len(aspect) >= 2:
+            name = str(aspect[0] or "").strip()
+            value = str(aspect[1] or "").strip()
+        else:
+            continue
+        if name and value and name not in merged_aspects:
+            merged_aspects[name] = [value]
+    if isinstance(final_aspects, dict):
+        merged_aspects.update(copy.deepcopy(final_aspects))
+    if merged_aspects:
+        final_product["aspects"] = merged_aspects
+    return transitional
+
+
+def apply_listing_content_revision(
+    *,
+    api_model: str,
+    ebay_id: str,
+    marketplace_id: str,
+    sku: str | None,
+    offer_id: str | None,
+    dry_run: PublicationDryRun,
+    inventory_client=None,
+    trading_client=None,
+    item_location: dict | None = None,
+    current_listing_aspects=(),
+) -> None:
+    """Write regenerated category, title, description, images and aspects onto the live listing."""
+
+    if api_model == "inventory":
+        if inventory_client is None or not sku or not offer_id:
+            raise ListingContractError("inventory regeneration requires sku, offerId and Inventory client")
+        existing_item = inventory_client.get_inventory_item(sku, marketplace_id)
+        existing_offer = inventory_client.get_offer_document(offer_id, marketplace_id)
+        item_payload, offer_payload = merge_inventory_revision(existing_item, existing_offer, dry_run)
+        current_category = str(existing_offer.get("categoryId") or "").strip()
+        target_category = str(offer_payload.get("categoryId") or "").strip()
+        category_changes = bool(
+            current_category and target_category and current_category != target_category
+        )
+        first_item_payload = (
+            _category_transition_item(
+                existing_item, item_payload, current_listing_aspects
+            )
+            if category_changes
+            else item_payload
+        )
+        inventory_client.create_or_replace_inventory_item(
+            sku, first_item_payload, marketplace_id
+        )
+        inventory_client.update_offer(offer_id, offer_payload, marketplace_id)
+        if category_changes:
+            inventory_client.create_or_replace_inventory_item(
+                sku, item_payload, marketplace_id
+            )
+        return
+    if trading_client is None:
+        raise ListingContractError("trading regeneration requires a Trading client")
+    product = dry_run.inventory_item_payload.get("product") or {}
+    aspects = []
+    raw_aspects = product.get("aspects") if isinstance(product, dict) else {}
+    if isinstance(raw_aspects, dict):
+        for name, values in raw_aspects.items():
+            if isinstance(values, list) and values:
+                aspects.append((str(name), str(values[0])))
+    trading_client.revise_fixed_price_content(
+        ebay_id,
+        category_id=str(dry_run.offer_payload.get("categoryId") or ""),
+        title=str(product.get("title") or ""),
+        description=str(dry_run.offer_payload.get("listingDescription") or ""),
+        image_urls=tuple(product.get("imageUrls") or ()),
+        aspects=tuple(aspects),
+        item_location=item_location,
+    )
+
+
+def _first_attached_supplier(
+    shop_id: int, ebay_id: str, *, database: str | Path
+) -> tuple[int, str, str, str] | None:
+    with sqlite3.connect(database) as conn:
+        try:
+            row = conn.execute(
+                """
+                SELECT product.id, product.url, COALESCE(product.title, ''),
+                       COALESCE(product.reference, '')
+                FROM listings listing
+                JOIN products product ON product.id = listing.productId
+                WHERE listing.shopId = ? AND CAST(listing.ebayId AS TEXT) = ?
+                ORDER BY listing.productId ASC
+                LIMIT 1
+                """,
+                (shop_id, ebay_id),
+            ).fetchone()
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc).lower():
+                return None
+            raise
+    if row is None:
+        return None
+    source_url = str(row[1] or "").strip()
+    if not source_url:
+        raise ListingContractError("the attached supplier product has no URL")
+    return int(row[0]), source_url, str(row[2]), str(row[3])
+
+
+def _trading_client(shop_id: int, marketplace_id: str, *, database: str | Path):
+    try:
+        connection = get_shop_connection(shop_id, database=str(database))
+    except sqlite3.OperationalError:
+        return None
+    if connection is None:
+        return None
+    try:
+        site_id = get_ebay_marketplace_site_id(marketplace_id)
+    except EbayConfigurationError:
+        return None
+    config = load_ebay_config(shop_id, site_id)
+
+    def token_provider(force_refresh: bool = False) -> str:
+        return get_valid_access_token(shop_id, force_refresh=force_refresh, database=str(database))
+
+    return EbayClient(config, token_provider=token_provider)
+
+
+def replace_dry_run_sku(dry_run: PublicationDryRun, sku: str) -> PublicationDryRun:
+    offer = dict(dry_run.offer_payload)
+    offer["sku"] = sku
+    return replace(dry_run, sku=sku, offer_payload=offer)

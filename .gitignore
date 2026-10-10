@@ -1,0 +1,15 @@
+__pycache__/
+.pytest_cache/
+.coverage
+coverage.xml
+*.pyc
+*.zip
+*.bak
+*.backup
+*.tmp
+
+data/
+runtime/
+var/
+examples/ebay_listing_dev/*.json
+tests/fixtures/supplier-monitor/**/*.raw.html

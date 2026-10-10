@@ -1,0 +1,16 @@
+# Cron actifs du projet.
+
+# Crawl global volontairement en pause. La sauvegarde reste indépendante du scraping.
+30 */12 * * * cd /home/frederic/project && .venv/bin/python -m projects.seller_workspace.scripts.maintenance.backup_project >> /home/frederic/project/projects/seller_workspace/runtime/logs/maintenance.log 2>&1
+0 */12 * * * cd /home/frederic/project && .venv/bin/python -m projects.seller_workspace.scripts.maintenance.refresh_aliexpress_token >> /home/frederic/project/projects/seller_workspace/runtime/logs/refresh_token.log 2>&1
+0 8 5 * * cd /home/frederic/project && .venv/bin/python -m projects.seller_workspace.scripts.maintenance.billing_dispatch >> /home/frederic/project/projects/seller_workspace/runtime/logs/billing_dispatch.log 2>&1
+0 * * * * /usr/bin/flock -n /tmp/project-healthcheck.lock /home/frederic/project/.venv/bin/python /home/frederic/project/projects/seller_workspace/scripts/maintenance/hourly_healthcheck.py >> /home/frederic/project/projects/seller_workspace/runtime/logs/healthcheck.log 2>&1
+15 12 * * * /usr/bin/flock -n /tmp/project-healthcheck.lock /home/frederic/project/.venv/bin/python /home/frederic/project/projects/seller_workspace/scripts/maintenance/hourly_healthcheck.py --notify-ok >> /home/frederic/project/projects/seller_workspace/runtime/logs/healthcheck.log 2>&1
+30 9 * * * /usr/bin/flock -n /tmp/project-cert-reminder.lock /home/frederic/project/.venv/bin/python /home/frederic/project/projects/seller_workspace/scripts/maintenance/certificate_renewal_reminder.py >> /home/frederic/project/projects/seller_workspace/runtime/logs/certificate-renewal.log 2>&1
+*/5 * * * * /usr/bin/flock -n /tmp/project-ebay-sync-dispatcher.lock /home/frederic/project/.venv/bin/python /home/frederic/project/projects/seller_workspace/scripts/maintenance/ebay_sync_dispatcher.py >> /home/frederic/project/projects/seller_workspace/runtime/logs/ebay-sync-dispatcher.log 2>&1
+* * * * * cd /home/frederic/project && /usr/bin/flock -n /tmp/project-supplier-monitor-observations.lock /home/frederic/project/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.process_supplier_monitor_observations --limit 100 >> /home/frederic/project/projects/seller_workspace/runtime/logs/supplier-monitor.log 2>&1
+# GSheet refresh disabled: it overwrote Settings default price multiplier.
+# 10 */3 * * * /usr/bin/flock -n /tmp/project-refresh-active-shop-sheets.lock /home/frederic/project/.venv/bin/python /home/frederic/project/projects/seller_workspace/scripts/maintenance/refresh_active_shop_sheets.py >> /home/frederic/project/projects/seller_workspace/runtime/logs/refresh-active-shop-sheets.log 2>&1
+*/30 * * * * /usr/bin/flock -n /tmp/project-restock-alert.lock /home/frederic/project/.venv/bin/python /home/frederic/project/projects/seller_workspace/scripts/app_actions/alertRestock.py >> /home/frederic/project/projects/seller_workspace/runtime/logs/restock-alert.log 2>&1
+0 */3 * * * /home/frederic/scripts/cleanup.sh >/dev/null 2>&1
+5 * * * * /usr/bin/flock -n /tmp/project-ebay-selling-limits.lock /home/frederic/project/.venv/bin/python /home/frederic/project/projects/seller_workspace/scripts/maintenance/refresh_ebay_selling_limits.py >> /home/frederic/project/projects/seller_workspace/runtime/logs/ebay-selling-limits.log 2>&1

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Supplier Monitor</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <p class="eyebrow">W3Line</p>
+          <h1>Supplier Monitor</h1>
+        </div>
+        <span id="statusBadge" class="badge">Chargement</span>
+      </header>
+
+      <section class="summary">
+        <div><strong id="queueCount">0</strong><span>queue locale</span></div>
+        <div><strong id="serverQueueCount">—</strong><span>queue serveur</span></div>
+        <div><strong>7</strong><span>sites</span></div>
+        <div><strong>5</strong><span>maximum</span></div>
+      </section>
+
+      <p id="message" class="message" hidden></p>
+
+      <section class="actions">
+        <button id="pauseButton" type="button">Mettre en pause</button>
+        <button id="refreshButton" type="button" class="secondary">Actualiser la queue</button>
+      </section>
+
+      <section>
+        <div class="section-title">
+          <h2>Queue</h2>
+          <span>Un seul onglet traité à la fois</span>
+        </div>
+        <ol id="jobs" class="jobs"></ol>
+        <p id="emptyState" class="empty">Aucun produit fournisseur à vérifier.</p>
+      </section>
+
+      <details>
+        <summary>Configuration</summary>
+        <label for="amazonCountry">Pays Amazon de cette extension</label>
+        <select id="amazonCountry">
+          <option value="GB">Royaume-Uni — amazon.co.uk</option>
+        </select>
+        <p class="hint">Une installation traite un seul pays Amazon. Amazon DE sera ajouté ultérieurement.</p>
+        <label for="serverUrl">Serveur</label>
+        <div class="server-row">
+          <input id="serverUrl" type="url" value="https://w3line.pro:2590">
+          <button id="saveServer" type="button" class="secondary">Enregistrer</button>
+        </div>
+        <p class="hint">Aucun compte ni token n’est enregistré dans cette extension.</p>
+      </details>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow"><title>Access denied · Seller Workspace</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='web_auth.css') }}">
+    {% include "web_ui_boot.html" %}
+  </head>
+  <body class="dashboard-page">
+    <main class="forbidden-card">
+      <h1>Shop access denied</h1>
+      <p>This shop is not assigned to {{ user.email }}.</p>
+      <a class="listing-link" href="{{ url_for('web_auth_api.dashboard_page') }}">Return to your shops</a>
+    </main>
+    {% include "web_ui_scripts.html" %}
+  </body>
+</html>

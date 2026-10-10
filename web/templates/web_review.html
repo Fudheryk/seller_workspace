@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <title>Review · eBay Seller Workspace</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='web_auth.css') }}">
+    {% include "web_ui_boot.html" %}
+  </head>
+  <body class="dashboard-page" data-shop-id="{{ shop_id }}" data-shop-name="{{ shop_name }}">
+    <header class="app-header">
+      <a class="wordmark compact" href="{{ url_for('web_auth_api.dashboard_page') }}">
+        <span class="shield" aria-hidden="true">◆</span><span>Seller Workspace</span>
+      </a>
+      <div class="account-actions">
+        <span class="account-email">{{ user.email }}</span>
+        <button id="logoutButton" class="secondary-button" type="button">Log out</button>
+      </div>
+    </header>
+    <div class="workspace-shell">
+      <nav class="workspace-nav" aria-label="Main navigation">
+        <a href="{{ url_for('web_auth_api.shop_overview_page', shop_id=shop_id) }}">Overview</a>
+        <a href="{{ url_for('web_auth_api.listings_page', shop_id=shop_id) }}">Listings</a>
+        <a href="{{ url_for('web_auth_api.review_page', shop_id=shop_id) }}" aria-current="page">Review</a>
+        <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}">Aspects</a>
+        <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}">Audit</a>
+        <a href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}">Settings</a>
+      </nav>
+      <main class="workspace-main">
+        <div class="page-heading">
+          <div><h1>Review</h1><p id="reviewCount">Loading items for shop #{{ shop_id }}…</p></div>
+          <select id="reviewStatus" aria-label="Review status">
+            <option value="open">Open</option>
+            <option value="resolved">Resolved</option>
+            <option value="dismissed">Dismissed</option>
+          </select>
+        </div>
+
+        <section id="draftSection" class="review-section" hidden>
+          <div class="section-heading"><h2>Awaiting approval</h2><span id="draftCount" class="count-badge"></span></div>
+          <p>Internal drafts to reread, complete required eBay fields, then publish. If eBay rejects, the draft stays here with the error.</p>
+          <div id="draftItems" class="review-list"></div>
+        </section>
+
+        <section class="review-section">
+          <div class="section-heading"><h2>Needs attention</h2><span id="findingCount" class="count-badge warning"></span></div>
+          <div class="listing-tabs" role="tablist" aria-label="Severity">
+            <button class="listing-tab" data-severity="" role="tab" aria-selected="true">All</button>
+            <button class="listing-tab" data-severity="blocking" role="tab" aria-selected="false">Blocking</button>
+            <button class="listing-tab" data-severity="warning" role="tab" aria-selected="false">Warnings</button>
+          </div>
+          <div id="reviewItems" class="review-list"></div>
+          <p id="reviewEmpty" class="empty-state" hidden>No review items match this filter.</p>
+          <div class="pagination">
+            <span id="paginationSummary"></span>
+            <div class="pagination-buttons">
+              <button id="previousPage" type="button" aria-label="Previous page">←</button>
+              <button id="nextPage" type="button" aria-label="Next page">→</button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+    <div id="reviewDetailBackdrop" class="detail-backdrop" hidden></div>
+    <aside id="reviewDetail" class="listing-detail" aria-labelledby="reviewDetailTitle" aria-hidden="true">
+      <div class="detail-header">
+        <div><p class="detail-eyebrow">Draft review</p><h2 id="reviewDetailTitle">Draft</h2></div>
+        <button id="closeReviewDetail" class="detail-close" type="button" aria-label="Close draft review">×</button>
+      </div>
+      <p id="reviewDetailError" class="protection-notice" hidden></p>
+      <div id="reviewGallery" class="review-gallery"></div>
+      <dl class="detail-facts">
+        <div><dt>Marketplace</dt><dd id="reviewDetailMarketplace">—</dd></div>
+        <div><dt>Source</dt><dd id="reviewDetailSource">—</dd></div>
+        <div><dt>Supplier cost</dt><dd id="reviewDetailCost">—</dd></div>
+        <div><dt>eBay price</dt><dd id="reviewDetailPrice">—</dd></div>
+      </dl>
+      <p id="reviewDetailDescription" class="review-description muted-copy"></p>
+      <p id="reviewSourceMissing" class="protection-notice" hidden>Supplier source URL is required before publication.</p>
+      <div class="detail-actions review-detail-actions">
+        <a id="reviewSourceLink" class="secondary-button inline-button" target="_blank" rel="noopener noreferrer" hidden>Open supplier source</a>
+      </div>
+      <section id="reviewFilledAspects" class="detail-section" hidden>
+        <h3>Filled aspects</h3>
+        <dl id="reviewFilledAspectList" class="review-details"></dl>
+      </section>
+      <section id="reviewMissingAspects" class="detail-section" hidden>
+        <h3>Required fields to complete</h3>
+        <p class="muted-copy">Every required eBay aspect for this category. Values already found on the supplier page are prefilled. Confirm or correct them, then complete the rest before publishing.</p>
+        <form id="reviewMissingForm"></form>
+        <p id="reviewMissingFeedback" class="form-feedback" aria-live="polite"></p>
+        <button id="saveReviewCorrections" class="secondary-button" type="button">Save corrections</button>
+      </section>
+      <div class="detail-actions review-detail-actions">
+        <button id="publishReviewDraft" class="primary-button" type="button">Publish</button>
+        <button id="rejectReviewDraft" class="danger-button" type="button">Reject</button>
+      </div>
+    </aside>
+    {% include "web_ui_scripts.html" %}
+    <script src="{{ url_for('static', filename='web_review.js') }}" defer></script>
+  </body>
+</html>

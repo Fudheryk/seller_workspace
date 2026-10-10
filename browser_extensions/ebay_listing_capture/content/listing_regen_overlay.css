@@ -1,0 +1,54 @@
+.w3line-regen-host {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 2147483646;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  pointer-events: none;
+  isolation: isolate;
+}
+
+.w3line-regen-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: #e8572a;
+  color: #fff;
+  font: 700 13px/1.1 system-ui, sans-serif;
+  letter-spacing: 0.01em;
+  box-shadow: 0 2px 10px rgba(40, 16, 8, 0.34);
+  cursor: pointer;
+}
+
+.w3line-regen-btn:hover {
+  background: #d4481f;
+}
+
+.w3line-regen-btn[data-state="busy"],
+.w3line-regen-btn[data-state="running"] {
+  background: #2563eb;
+  cursor: wait;
+}
+
+.w3line-regen-btn[data-state="error"] {
+  background: #b42318;
+  cursor: pointer;
+}
+
+.w3line-regen-meta {
+  pointer-events: none;
+  max-width: 280px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.78);
+  color: #e2e8f0;
+  font: 600 11px/1.2 system-ui, sans-serif;
+}

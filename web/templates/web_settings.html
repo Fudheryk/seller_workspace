@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Settings · Seller Workspace</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='web_auth.css') }}">
+  {% include "web_ui_boot.html" %}
+</head>
+<body class="dashboard-page" data-shop-id="{{ shop_id }}" data-shop-name="{{ shop_name }}">
+  <header class="app-header">
+    <a class="wordmark compact" href="{{ url_for('web_auth_api.dashboard_page') }}"><span class="shield">◆</span><span>Seller Workspace</span></a>
+    <div class="account-actions"><span class="account-email">{{ user.email }}</span><button id="logoutButton" class="secondary-button">Log out</button></div>
+  </header>
+  <div class="workspace-shell">
+    <nav class="workspace-nav">
+      <a href="{{ url_for('web_auth_api.shop_overview_page', shop_id=shop_id) }}">Overview</a>
+      <a href="{{ url_for('web_auth_api.listings_page', shop_id=shop_id) }}">Listings</a>
+      <a href="{{ url_for('web_auth_api.review_page', shop_id=shop_id) }}">Review</a>
+      <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}">Aspects</a>
+      <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}">Audit</a>
+      <a href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}" aria-current="page">Settings</a>
+    </nav>
+    <main class="workspace-main settings-page">
+      <div class="page-heading"><div><h1>Settings</h1><p>Configure the store once, then adjust only what differs by marketplace.</p></div></div>
+      <form id="settingsForm" class="settings-grid">
+        <section class="overview-panel settings-store-card">
+          <div class="settings-card-heading"><div><p class="settings-eyebrow">Account</p><h2>Store connection</h2></div><span class="settings-status" id="connectionStatus">Loading…</span></div>
+          <label class="settings-shop-name"><span>Shop name</span><input id="shopName" type="text" maxlength="80" autocomplete="organization" placeholder="Example: UK main store" required></label>
+          <dl id="connectionDetails" class="health-list"></dl>
+          <a class="shop-button compact-action" href="{{ url_for('web_auth_api.onboarding_page', shop_id=shop_id) }}">Manage connection</a>
+        </section>
+
+        <section class="overview-panel settings-wide-card">
+          <div class="settings-card-heading"><div><p class="settings-eyebrow">Defaults</p><h2>Price and inventory</h2></div></div>
+          <div class="settings-field-grid settings-field-grid-main">
+            <label><span>Price rule</span><select id="defaultPricingMode"><option value="percent">Percentage</option><option value="amount">Fixed</option><option value="managed">Managed</option></select></label>
+            <div id="percentPricingFields"><label><span>Default price multiplier</span><input id="defaultMargin" type="number" min="1.01" step="0.01" required></label></div>
+            <div id="amountPricingFields" hidden><label><span>Fixed markup</span><input id="defaultAmount" type="number" min="0.01" step="0.01"></label></div>
+            <label><span>Currency</span><select id="currencyCode"><option>EUR</option><option>GBP</option><option>USD</option></select></label>
+            <label><span>Default quantity</span><input id="defaultQuantity" type="number" readonly aria-describedby="defaultQuantityHint"></label>
+          </div>
+          <p id="defaultQuantityHint" class="settings-inline-hint">Managed by the shop inventory configuration and shown here for reference.</p>
+          <p id="pricingHint" class="settings-inline-hint">Supplier cost × multiplier. This is not a percentage.</p>
+        </section>
+
+        <section class="overview-panel settings-wide-card selling-limit-card">
+          <div class="settings-card-heading">
+            <div><p class="settings-eyebrow">Safety</p><h2>Global eBay selling limit</h2><p class="muted-copy">Account-wide monthly limits and actual usage reported by eBay. Price and stock increases are blocked before they exceed the operational ceiling.</p></div>
+            <button id="refreshSellingLimit" class="secondary-button compact-action" type="button" data-local-action>Refresh from eBay</button>
+          </div>
+          <div class="selling-limit-control">
+            <label for="sellingLimitGuard">Operational ceiling</label>
+            <output id="sellingLimitGuardValue" for="sellingLimitGuard">—</output>
+            <input id="sellingLimitGuard" type="range" min="500" max="100000" step="500">
+          </div>
+          <div id="sellingLimitSummary" class="selling-limit-summary" aria-live="polite"></div>
+          <p id="sellingLimitError" class="form-error" hidden></p>
+        </section>
+
+        <section class="overview-panel settings-wide-card location-card">
+          <div class="settings-card-heading"><div><p class="settings-eyebrow">Marketplace overrides</p><h2>Locations and pricing</h2><p class="muted-copy">Select a marketplace. Open only the section you need to change.</p></div></div>
+          <div id="itemLocationTabs" class="marketplace-tabs" role="tablist" aria-label="eBay marketplaces"></div>
+          <div id="itemLocations"></div>
+        </section>
+
+        <div class="settings-savebar">
+          <div><p id="settingsError" class="form-error" hidden></p><p id="settingsSuccess" class="success-message" hidden>Settings saved and sent to eBay.</p></div>
+          <button class="primary-button" type="submit">Save changes</button>
+        </div>
+      </form>
+    </main>
+  </div>
+  {% include "web_ui_scripts.html" %}
+  <script src="{{ url_for('static', filename='web_settings.js') }}" defer></script>
+</body>
+</html>

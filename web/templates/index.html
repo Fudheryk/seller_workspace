@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>System Monitor</title>
+<style>
+    body { background-color: black; color: white; font-family: monospace; font-size: 24px; }
+    #cpu, #ram, #swap, #disk { margin: 20px 0; }
+    .bar { height: 30px; width: 100%; background-color: grey; }  /* Couleur de fond de la barre */
+    #cpu > div { background-color: green; }  /* Couleur du CPU */
+    #ram > div { background-color: blue; }   /* Couleur de la RAM */
+    #swap > div { background-color: red; }   /* Couleur du SWAP */
+    #disk > div { background-color: yellow; }  /* Couleur du DISK */
+    .bar div { height: 100%; transition: width 0.5s ease; }
+</style>
+
+</head>
+<body>
+    <h1>System Monitor</h1>
+    <div id="cpu">CPU: <div class="bar"><div style="background: green; width: 0;"></div></div></div>
+    <div id="ram">RAM: <div class="bar"><div style="background: blue; width: 0;"></div></div></div>
+    <div id="swap">SWAP: <div class="bar"><div style="background: red; width: 0;"></div></div></div>
+    <div id="disk">DISK: <div class="bar"><div style="background: yellow; width: 0;"></div></div></div>
+
+    <script>
+        function updateBars() {
+            fetch('/data')
+                .then(response => response.json())
+                .then(data => {
+                    const cpuAvg = data.cpu.reduce((a, b) => a + b) / data.cpu.length;
+                    document.querySelector('#cpu > div').style.width = cpuAvg + '%';
+                    document.querySelector('#ram > div').style.width = data.ram + '%';
+                    document.querySelector('#swap > div').style.width = data.swap + '%';
+                    document.querySelector('#disk > div').style.width = data.disk + '%';
+                })
+                .catch(error => console.error('Error fetching data:', error));
+        }
+
+        setInterval(updateBars, 1000);
+        updateBars();
+    </script>
+</body>
+</html>

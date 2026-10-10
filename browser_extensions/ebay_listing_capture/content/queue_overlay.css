@@ -1,0 +1,78 @@
+.w3line-queue-host {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: auto;
+  z-index: 2147483646;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: auto;
+  pointer-events: none;
+  isolation: isolate;
+}
+.w3line-queue-host--product {
+  top: 12px;
+  left: 12px;
+}
+
+.w3line-queue-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  margin: 0;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: #e8572a;
+  color: #fff;
+  font: 700 13px/1.1 system-ui, sans-serif;
+  letter-spacing: 0.01em;
+  box-shadow: 0 2px 8px rgba(40, 16, 8, 0.32);
+  cursor: pointer;
+}
+
+.w3line-queue-btn:hover {
+  background: #d4481f;
+}
+
+.w3line-queue-btn[data-state="added"],
+.w3line-queue-btn[data-state="queued"] {
+  background: #1f9d57;
+  cursor: default;
+}
+
+.w3line-queue-btn[data-state="added"]:hover,
+.w3line-queue-btn[data-state="queued"]:hover {
+  background: #1a874b;
+}
+
+.w3line-queue-btn[data-state="shop"] {
+  background: #2563eb;
+  cursor: default;
+}
+
+.w3line-queue-btn[data-state="shop"]:hover {
+  background: #1d4ed8;
+}
+
+.w3line-queue-icon {
+  display: inline-flex;
+  width: 14px;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.w3line-queue-elsewhere {
+  pointer-events: none;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #e2e8f0;
+  font: 600 10px/1.2 system-ui, sans-serif;
+  letter-spacing: 0.02em;
+}

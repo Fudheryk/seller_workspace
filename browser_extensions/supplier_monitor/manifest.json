@@ -1,0 +1,61 @@
+{
+  "manifest_version": 3,
+  "name": "W3Line Supplier Monitor",
+  "description": "Vérifie prix et disponibilité Amazon UK, VEVOR, AOSOM UK et TBTrade UK.",
+  "version": "0.3.1",
+  "permissions": [
+    "alarms",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://w3line.pro/*",
+    "https://w3line.pro:2590/*",
+    "https://amazon.co.uk/*",
+    "https://*.amazon.co.uk/*",
+    "https://vevor.de/*",
+    "https://*.vevor.de/*",
+    "https://vevor.fr/*",
+    "https://*.vevor.fr/*",
+    "https://vevor.com/*",
+    "https://*.vevor.com/*",
+    "https://vevor.co.uk/*",
+    "https://*.vevor.co.uk/*",
+    "https://aosom.co.uk/*",
+    "https://*.aosom.co.uk/*",
+    "https://tbtrade.co.uk/*",
+    "https://*.tbtrade.co.uk/*",
+    "https://pop-eu-prod.s3.eu-central-1.amazonaws.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Monitoring fournisseurs W3Line",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://amazon.co.uk/*",
+        "https://*.amazon.co.uk/*"
+      ],
+      "js": ["amazon_page.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://vevor.de/*",
+        "https://*.vevor.de/*",
+        "https://vevor.fr/*",
+        "https://*.vevor.fr/*",
+        "https://vevor.com/*",
+        "https://*.vevor.com/*",
+        "https://vevor.co.uk/*",
+        "https://*.vevor.co.uk/*"
+      ],
+      "js": ["vevor_parser.js", "vevor_page.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

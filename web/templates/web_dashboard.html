@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <title>Overview · eBay Seller Workspace</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='web_auth.css') }}">
+    {% include "web_ui_boot.html" %}
+  </head>
+  <body class="dashboard-page">
+    <header class="app-header">
+      <a class="wordmark compact" href="{{ url_for('web_auth_api.dashboard_page') }}">
+        <span class="shield" aria-hidden="true">◆</span>
+        <span>Seller Workspace</span>
+      </a>
+      <div class="account-actions">
+        <span class="account-email">{{ user.email }}</span>
+        <button id="logoutButton" class="secondary-button" type="button">Log out</button>
+      </div>
+    </header>
+
+    <main class="dashboard-content">
+      <h1>Overview</h1>
+      <p class="lead">Choose a shop to continue.</p>
+      <section class="shop-grid" aria-label="Authorized shops">
+        {% for shop_id in user.shop_ids %}
+          <article class="shop-card">
+            <span>eBay shop</span>
+            <strong>#{{ shop_id }}{% if shop_names.get(shop_id) %} · {{ shop_names.get(shop_id) }}{% endif %}</strong>
+            <a class="shop-button" href="{{ url_for('web_auth_api.shop_overview_page', shop_id=shop_id) }}">
+              Open shop
+            </a>
+          </article>
+        {% else %}
+          <p>No shop is assigned to this account.</p>
+        {% endfor %}
+      </section>
+    </main>
+    {% include "web_ui_scripts.html" %}
+    <script src="{{ url_for('static', filename='web_dashboard.js') }}" defer></script>
+  </body>
+</html>

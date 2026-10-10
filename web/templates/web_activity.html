@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow"><title>Audit · eBay Seller Workspace</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='web_auth.css') }}">
+    {% include "web_ui_boot.html" %}
+  </head>
+  <body class="dashboard-page" data-shop-id="{{ shop_id }}" data-shop-name="{{ shop_name }}">
+    <header class="app-header">
+      <a class="wordmark compact" href="{{ url_for('web_auth_api.dashboard_page') }}"><span class="shield" aria-hidden="true">◆</span><span>Seller Workspace</span></a>
+      <div class="account-actions"><span class="account-email">{{ user.email }}</span><button id="logoutButton" class="secondary-button" type="button">Log out</button></div>
+    </header>
+    <div class="workspace-shell">
+      <nav class="workspace-nav" aria-label="Main navigation">
+        <a href="{{ url_for('web_auth_api.shop_overview_page', shop_id=shop_id) }}">Overview</a>
+        <a href="{{ url_for('web_auth_api.listings_page', shop_id=shop_id) }}">Listings</a>
+        <a href="{{ url_for('web_auth_api.review_page', shop_id=shop_id) }}">Review</a>
+        <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}">Aspects</a>
+        <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}" aria-current="page">Audit</a>
+        <a href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}">Settings</a>
+      </nav>
+      <main class="workspace-main">
+        <div class="page-heading"><div><h1>Journal d’audit</h1><p id="activityCount">Chargement du shop #{{ shop_id }}…</p><p class="muted-copy">Synchronisations, publications, compliance et erreurs fournisseur conservées pendant un an.</p></div></div>
+        <div class="audit-metrics" aria-label="Mesures d’audit sur un an">
+          <button id="captchaMetric" type="button" data-local-action>CAPTCHA : —</button>
+          <button id="httpErrorMetric" type="button" data-local-action>Erreurs HTTP : —</button>
+          <button id="unconfirmedMetric" type="button" data-local-action>Non confirmés : —</button>
+          <button id="syncMetric" type="button" data-local-action>Synchronisations : —</button>
+        </div>
+        <div class="activity-tools">
+          <input id="activitySearch" type="search" placeholder="Rechercher produit, Item ID, URL, HTTP 404…" aria-label="Rechercher dans l’audit">
+          <select id="activityView" aria-label="Niveau de détail"><option value="important">Événements essentiels</option><option value="all">Tous, y compris techniques</option></select>
+          <select id="activityCategory" aria-label="Catégorie d’audit">
+            <option value="">Tous les événements</option><option value="listing">Annonces</option>
+            <option value="price">Prix</option><option value="stock">Stock</option>
+            <option value="import">Imports</option><option value="review">Validations</option>
+            <option value="sync">Synchronisations</option><option value="error">Erreurs</option>
+          </select>
+          <select id="activityNature" aria-label="Nature de l’événement">
+            <option value="">Toutes les natures</option>
+            <option value="captcha">CAPTCHA</option>
+            <option value="http_error">Erreurs HTTP / 404</option>
+            <option value="unconfirmed">Non confirmés</option>
+            <option value="sync">Synchronisation prix / stock</option>
+            <option value="compliance">Compliance</option>
+            <option value="publication">Publication eBay</option>
+            <option value="operator">Actions opérateur</option>
+          </select>
+          <button id="resetActivityFilters" class="secondary-button" type="button" data-local-action>Réinitialiser</button>
+          <button id="refreshActivity" class="secondary-button" type="button" data-local-action>Actualiser</button>
+        </div>
+        <div id="activityItems" class="activity-list"></div>
+        <p id="activityEmpty" class="empty-state" hidden>Aucun événement ne correspond à ces filtres.</p>
+        <div class="pagination"><span id="paginationSummary"></span><div class="pagination-buttons"><button id="previousPage" type="button" data-local-action>←</button><button id="nextPage" type="button" data-local-action>→</button></div></div>
+      </main>
+    </div>
+    <dialog id="activityDetailDialog" class="activity-detail-dialog">
+      <div class="activity-detail-heading"><div><p class="detail-eyebrow">Événement d’audit</p><h2 id="activityDetailTitle">Détail</h2><p id="activityDetailMeta" class="muted-copy"></p></div><button id="closeActivityDetail" class="detail-close" type="button" aria-label="Fermer" data-local-action>×</button></div>
+      <div id="activityDetailContent" class="activity-detail-content"></div>
+      <div class="dialog-actions"><button id="copyActivityDetail" class="secondary-button" type="button" data-local-action>Copier le JSON</button><button id="doneActivityDetail" class="primary-button" type="button" data-local-action>Fermer</button></div>
+    </dialog>
+    {% include "web_ui_scripts.html" %}
+    <script src="{{ url_for('static', filename='web_activity.js') }}" defer></script>
+  </body>
+</html>

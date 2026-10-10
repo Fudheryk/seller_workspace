@@ -1,0 +1,189 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.services.ebay.accounts import get_shop_connection, get_valid_access_token
+from projects.seller_workspace.services.ebay.activity import record_activity_event
+from projects.seller_workspace.services.ebay.client import EbayApiError, EbayClient, EbayConfigurationError
+from projects.seller_workspace.services.ebay.config import load_ebay_config
+from projects.seller_workspace.services.ebay.discovered_listings import purge_ended_listing_references
+from projects.seller_workspace.services.ebay.inventory_client import EbayInventoryClient
+from projects.seller_workspace.services.ebay.listing.models import ListingContractError
+from projects.seller_workspace.services.ebay.listing_history import archive_listing
+from projects.seller_workspace.services.ebay.listing_routes import get_listing_routes
+from projects.seller_workspace.services.ebay.service import get_ebay_marketplace_site_id
+
+ENDING_REASON_TO_EBAY = {
+    "NotAvailable": "NotAvailable",
+    "Ineffective": "OtherListingError",
+    "LowAvailability": "NotAvailable",
+    "CostTooHigh": "NotAvailable",
+    "OtherListingError": "OtherListingError",
+    "Incorrect": "Incorrect",
+    "LostOrBroken": "LostOrBroken",
+}
+ENDING_REASONS = set(ENDING_REASON_TO_EBAY)
+MAX_BULK_REMOVALS = 50
+
+
+@dataclass(frozen=True)
+class ListingRemovalResult:
+    ended_item_ids: tuple[str, ...]
+    errors: dict[str, str]
+    calls: int
+
+    def to_dict(self) -> dict:
+        return {
+            "endedItemIds": list(self.ended_item_ids),
+            "errors": self.errors,
+            "calls": self.calls,
+            "endedCount": len(self.ended_item_ids),
+        }
+
+
+def remove_shop_listings(
+    shop_id: int,
+    item_ids,
+    reason: str,
+    *,
+    database: str | Path = DATABASE,
+) -> ListingRemovalResult:
+    """End selected active listings through their authoritative API model."""
+
+    values = list(dict.fromkeys(str(value).strip() for value in item_ids))
+    if not values or len(values) > MAX_BULK_REMOVALS or any(not value.isdigit() for value in values):
+        raise ListingContractError("select between 1 and 50 numeric eBay Item IDs")
+    if reason not in ENDING_REASONS:
+        raise ListingContractError("unsupported eBay listing ending reason")
+    ebay_reason = ENDING_REASON_TO_EBAY[reason]
+    connection = get_shop_connection(shop_id, database=str(database))
+    if connection is None:
+        raise ListingContractError("this shop has no connected eBay account")
+
+    placeholders = ",".join("?" for _ in values)
+    with sqlite3.connect(database) as conn:
+        rows = conn.execute(
+            f"""
+            SELECT ebayId, marketplaceId, apiModel, remoteState, currency
+            FROM ebayDiscoveredListings
+            WHERE shopId=? AND ebayId IN ({placeholders})
+            """,
+            (shop_id, *values),
+        ).fetchall()
+    discovered = {str(row[0]): row for row in rows}
+    errors = {
+        item_id: "listing is not an active item in this shop"
+        for item_id in values
+        if item_id not in discovered or str(discovered[item_id][3]) != "active"
+    }
+    routes = get_listing_routes(shop_id, values, database=database)
+    trading: dict[str, list[str]] = {}
+    inventory = []
+    for item_id in values:
+        if item_id in errors:
+            continue
+        row = discovered[item_id]
+        marketplace_id = _removal_marketplace(str(row[1]), str(row[4] or ""))
+        route = routes.get(item_id)
+        api_model = route.api_model if route else str(row[2] or "unknown")
+        if route and route.ebay_account_id not in {None, connection.account_id}:
+            errors[item_id] = "listing belongs to another connected eBay account"
+        elif api_model == "inventory":
+            if not route or not route.offer_id:
+                errors[item_id] = "Inventory listing has no removable offer ID"
+            else:
+                inventory.append((item_id, marketplace_id, route.offer_id))
+        else:
+            trading.setdefault(marketplace_id, []).append(item_id)
+
+    def token_provider(force_refresh=False):
+        return get_valid_access_token(
+            shop_id, force_refresh=force_refresh, database=str(database)
+        )
+
+    ended = []
+    calls = 0
+    for marketplace_id, grouped_ids in trading.items():
+        try:
+            client = EbayClient(
+                load_ebay_config(shop_id, get_ebay_marketplace_site_id(marketplace_id)),
+                token_provider=token_provider,
+            )
+            partial = client.end_listings(grouped_ids, ebay_reason)
+        except (EbayApiError, EbayConfigurationError) as exc:
+            errors.update({item_id: str(exc) for item_id in grouped_ids})
+            continue
+        ended.extend(partial.ended_item_ids)
+        errors.update(partial.errors)
+        calls += partial.calls
+
+    inventory_client = EbayInventoryClient(token_provider)
+    for item_id, marketplace_id, offer_id in inventory:
+        try:
+            inventory_client.delete_offer(offer_id, marketplace_id)
+        except (EbayApiError, EbayConfigurationError) as exc:
+            errors[item_id] = str(exc)
+            continue
+        ended.append(item_id)
+        calls += 1
+
+    _record_local_removals(shop_id, ended, reason, database)
+    return ListingRemovalResult(tuple(ended), errors, calls)
+
+
+def _removal_marketplace(marketplace_id: str, currency: str) -> str:
+    """Recover only unambiguous legacy marketplace observations.
+
+    Older discovery runs did not recognize eBay Australia's ``Site`` value and
+    persisted those listings as EBAY_UNKNOWN. AUD uniquely identifies that
+    marketplace among the sites currently routed by this application.
+    """
+
+    if marketplace_id == "EBAY_UNKNOWN" and currency.strip().upper() == "AUD":
+        return "EBAY_AU"
+    return marketplace_id
+
+
+def _record_local_removals(shop_id: int, item_ids: list[str], reason: str, database) -> None:
+    for item_id in item_ids:
+        archive_listing(
+            shop_id,
+            item_id,
+            "manual_ended",
+            reason_code=reason,
+            reason_text={
+                "NotAvailable": "Items are no longer available",
+                "Ineffective": "Ineffective product (many impressions, no views)",
+                "LowAvailability": "Low availability (frequently unavailable)",
+                "CostTooHigh": "Cost too high",
+                "OtherListingError": "Duplicate or listing error",
+                "Incorrect": "Incorrect price or information",
+                "LostOrBroken": "Items are lost or broken",
+            }.get(reason, reason),
+            database=database,
+        )
+        cleanup = purge_ended_listing_references(shop_id, item_id, database=database)
+        history = {
+            "state": "manual_ended",
+            "reasonCode": reason,
+        }
+        record_activity_event(
+            shop_id,
+            "listing",
+            "listing_ended_by_seller",
+            "eBay listing ended by seller",
+            subject_type="ebay_listing",
+            subject_id=item_id,
+            source="seller_web",
+            actor="user",
+            after={"remoteState": "ended", "endingReason": reason},
+            details={
+                "destructive": True,
+                "cleanup": cleanup,
+                "ebayEndingReason": ENDING_REASON_TO_EBAY[reason],
+                "history": history,
+            },
+            database=database,
+        )

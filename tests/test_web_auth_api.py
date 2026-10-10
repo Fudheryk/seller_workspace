@@ -1,0 +1,163 @@
+import sqlite3
+from pathlib import Path
+
+from flask import Flask
+
+from projects.seller_workspace.services.web_auth import create_web_user
+from projects.seller_workspace.services.web_auth_api import init_app
+
+
+def _app(tmp_path):
+    database = tmp_path / "web-auth-api.db"
+    with sqlite3.connect(database) as conn:
+        conn.executescript("""
+            CREATE TABLE shops (id INTEGER PRIMARY KEY);
+            INSERT INTO shops VALUES (1), (11);
+            """)
+    create_web_user("seller@example.com", "a-long-test-password", [1, 11], database=database)
+    project_root = (
+        Path(__file__).resolve().parents[3]
+        / "projects"
+        / "seller_workspace"
+        / "web"
+    )
+    app = Flask(
+        __name__,
+        template_folder=str(project_root / "templates"),
+        static_folder=str(project_root / "static"),
+    )
+    app.config.update(
+        TESTING=True,
+        WEB_AUTH_DATABASE=str(database),
+        WEB_AUTH_SECURE_COOKIE=True,
+        WEB_AUTH_SESSION_TTL_SECONDS=600,
+    )
+    init_app(app)
+    return app, database
+
+
+def test_login_session_and_logout_are_cookie_based_and_revocable(tmp_path):
+    app, database = _app(tmp_path)
+    client = app.test_client()
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "seller@example.com", "password": "a-long-test-password"},
+        base_url="https://w3line.pro",
+    )
+
+    assert login.status_code == 200
+    assert login.get_json()["user"]["shopIds"] == [1, 11]
+    cookie = login.headers["Set-Cookie"]
+    assert "HttpOnly" in cookie
+    assert "Secure" in cookie
+    assert "SameSite=Lax" in cookie
+    current = client.get("/api/auth/session", base_url="https://w3line.pro")
+    assert current.status_code == 200
+    assert current.get_json()["authenticated"] is True
+
+    logout = client.post("/api/auth/logout", base_url="https://w3line.pro")
+
+    assert logout.status_code == 200
+    assert logout.get_json() == {"authenticated": False, "ok": True}
+    assert client.get("/api/auth/session", base_url="https://w3line.pro").status_code == 401
+    with sqlite3.connect(database) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM webSessions WHERE revokedAt IS NOT NULL").fetchone()[0] == 1
+
+
+def test_login_uses_one_generic_error_for_bad_credentials(tmp_path):
+    app, _ = _app(tmp_path)
+    client = app.test_client()
+
+    wrong_password = client.post(
+        "/api/auth/login",
+        json={"email": "seller@example.com", "password": "wrong"},
+        base_url="https://w3line.pro",
+    )
+    unknown_user = client.post(
+        "/api/auth/login",
+        json={"email": "unknown@example.com", "password": "wrong"},
+        base_url="https://w3line.pro",
+    )
+
+    assert wrong_password.status_code == unknown_user.status_code == 401
+    assert wrong_password.get_json()["error"] == unknown_user.get_json()["error"]
+
+
+def test_logout_is_idempotent_without_an_existing_session(tmp_path):
+    app, _ = _app(tmp_path)
+    response = app.test_client().post("/api/auth/logout", base_url="https://w3line.pro")
+    assert response.status_code == 200
+
+
+def test_login_and_dashboard_pages_follow_session_state(tmp_path):
+    app, _ = _app(tmp_path)
+    client = app.test_client()
+
+    assert client.get("/login", base_url="https://w3line.pro").status_code == 200
+    anonymous_dashboard = client.get("/dashboard", base_url="https://w3line.pro")
+    assert anonymous_dashboard.status_code == 302
+    assert anonymous_dashboard.headers["Location"].endswith("/login")
+
+    client.post(
+        "/api/auth/login",
+        json={"email": "seller@example.com", "password": "a-long-test-password"},
+        base_url="https://w3line.pro",
+    )
+    dashboard = client.get("/dashboard", base_url="https://w3line.pro")
+
+    assert dashboard.status_code == 200
+    assert b"seller@example.com" in dashboard.data
+    assert b"Log out" in dashboard.data
+    assert b"#1" in dashboard.data
+    assert b"#11" in dashboard.data
+
+    listings = client.get("/shops/1/listings", base_url="https://w3line.pro")
+    assert listings.status_code == 200
+    assert b"Listings" in listings.data
+    assert b'data-shop-id="1"' in listings.data
+    review = client.get("/shops/1/review", base_url="https://w3line.pro")
+    assert review.status_code == 200
+    assert b"Needs attention" in review.data
+    activity = client.get("/shops/1/activity", base_url="https://w3line.pro")
+    assert activity.status_code == 200
+    assert b"Every change" not in activity.data
+    assert b"Audit" in activity.data
+    aspects = client.get("/shops/1/aspects", base_url="https://w3line.pro")
+    assert aspects.status_code == 200
+    assert "Transmission des aspects eBay".encode() in aspects.data
+    overview = client.get("/shops/1/overview", base_url="https://w3line.pro")
+    assert overview.status_code == 200
+    assert b"Connection and automation" in overview.data
+    settings = client.get("/shops/1/settings", base_url="https://w3line.pro")
+    assert settings.status_code == 200
+    assert b"Default price multiplier" in settings.data
+    onboarding = client.get("/shops/1/onboarding", base_url="https://w3line.pro")
+    assert onboarding.status_code == 200
+    assert b"Bring in your eBay shop" in onboarding.data
+    assert b"Log out" in onboarding.data
+
+
+def test_listings_page_rejects_a_shop_outside_the_session(tmp_path):
+    app, _ = _app(tmp_path)
+    client = app.test_client()
+    client.post(
+        "/api/auth/login",
+        json={"email": "seller@example.com", "password": "a-long-test-password"},
+        base_url="https://w3line.pro",
+    )
+
+    response = client.get("/shops/99/listings", base_url="https://w3line.pro")
+    review_response = client.get("/shops/99/review", base_url="https://w3line.pro")
+    activity_response = client.get("/shops/99/activity", base_url="https://w3line.pro")
+    overview_response = client.get("/shops/99/overview", base_url="https://w3line.pro")
+    settings_response = client.get("/shops/99/settings", base_url="https://w3line.pro")
+    onboarding_response = client.get("/shops/99/onboarding", base_url="https://w3line.pro")
+
+    assert response.status_code == 403
+    assert b"Shop access denied" in response.data
+    assert review_response.status_code == 403
+    assert activity_response.status_code == 403
+    assert overview_response.status_code == 403
+    assert settings_response.status_code == 403
+    assert onboarding_response.status_code == 403

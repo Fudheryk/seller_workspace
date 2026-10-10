@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://w3line.pro/schemas/ebay-listing/review-feedback.schema.json",
+  "title": "eBay draft human review feedback",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "decision",
+    "reviewer",
+    "comment",
+    "resulting_status",
+    "proposed_snapshot",
+    "final_snapshot",
+    "changes"
+  ],
+  "properties": {
+    "decision": { "enum": ["ACCEPT", "CORRECT", "REJECT"] },
+    "reviewer": { "type": "string", "minLength": 1 },
+    "comment": { "type": ["string", "null"] },
+    "resulting_status": {
+      "enum": ["VALIDATED_DRAFT", "NEEDS_REVALIDATION", "REJECTED"]
+    },
+    "proposed_snapshot": { "type": "object" },
+    "final_snapshot": { "type": ["object", "null"] },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["field_path", "operation", "proposed_value", "final_value"],
+        "properties": {
+          "field_path": { "type": "string", "minLength": 1 },
+          "operation": { "enum": ["ADD", "REMOVE", "REPLACE"] },
+          "proposed_value": {},
+          "final_value": {}
+        }
+      }
+    }
+  }
+}

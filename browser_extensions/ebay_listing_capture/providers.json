@@ -1,0 +1,19 @@
+{
+  "providers": [
+    {
+      "id": "amazon",
+      "label": "Amazon",
+      "host_suffixes": ["amazon.co.uk", "amazon.fr", "amazon.de", "amazon.com"]
+    },
+    {
+      "id": "vevor",
+      "label": "VEVOR",
+      "host_suffixes": ["vevor.co.uk", "vevor.fr", "vevor.de", "vevor.com"]
+    },
+    {
+      "id": "aliexpress",
+      "label": "AliExpress",
+      "host_suffixes": ["aliexpress.com"]
+    }
+  ]
+}

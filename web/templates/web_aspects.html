@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <title>Aspects eBay · Seller Workspace</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='web_auth.css') }}">
+    {% include "web_ui_boot.html" %}
+  </head>
+  <body class="dashboard-page aspects-page" data-shop-id="{{ shop_id }}" data-shop-name="{{ shop_name }}">
+    <header class="app-header">
+      <a class="wordmark compact" href="{{ url_for('web_auth_api.dashboard_page') }}"><span class="shield" aria-hidden="true">◆</span><span>Seller Workspace</span></a>
+      <div class="account-actions"><span class="account-email">{{ user.email }}</span><button id="logoutButton" class="secondary-button" type="button">Log out</button></div>
+    </header>
+    <div class="workspace-shell">
+      <nav class="workspace-nav" aria-label="Main navigation">
+        <a href="{{ url_for('web_auth_api.shop_overview_page', shop_id=shop_id) }}">Overview</a>
+        <a href="{{ url_for('web_auth_api.listings_page', shop_id=shop_id) }}">Listings</a>
+        <a href="{{ url_for('web_auth_api.review_page', shop_id=shop_id) }}">Review</a>
+        <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}" aria-current="page">Aspects</a>
+        <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}">Audit</a>
+        <a href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}">Settings</a>
+      </nav>
+      <main class="workspace-main">
+        <div class="page-heading"><div><h1>Transmission des aspects eBay</h1><p id="aspectPageStatus">Chargement des 30 derniers jours · Shop #{{ shop_id }}…</p></div><button id="refreshAspects" class="secondary-button" type="button" data-local-action>Actualiser</button></div>
+        <section class="aspect-metrics" aria-labelledby="aspectMetricsTitle">
+          <div class="aspect-heading"><div><h2 id="aspectMetricsTitle">Qualité de transmission</h2><p class="muted-copy">Résolution Taxonomy des 30 derniers jours. Les anomalies sont prioritaires ; le détail complet reste disponible.</p></div><span id="aspectGlobalRate" class="aspect-rate">—</span></div>
+          <div id="aspectMarketplaceSummary" class="aspect-marketplace-summary"></div>
+          <details id="aspectIssues" class="aspect-issues" hidden><summary>À surveiller</summary><div class="table-scroll"><table><thead><tr><th>Marketplace</th><th>Catégorie</th><th>Concept</th><th>Transmis</th></tr></thead><tbody id="aspectIssueRows"></tbody></table></div></details>
+          <details id="aspectExplorer" class="aspect-explorer">
+            <summary id="aspectExplorerSummary">Explorer le détail</summary>
+            <div class="aspect-explorer-tools"><input id="aspectSearch" type="search" placeholder="Filtrer catégorie ou concept…" aria-label="Filtrer les aspects"><select id="aspectMarketplace" aria-label="Filtrer la marketplace"><option value="">Toutes les marketplaces</option></select></div>
+            <div class="table-scroll aspect-detail-scroll"><table><thead><tr><th>Marketplace</th><th>Catégorie</th><th>Concept</th><th>Transmis</th></tr></thead><tbody id="aspectMetricRows"></tbody></table></div>
+            <p id="aspectFilterCount" class="muted-copy"></p>
+          </details>
+          <p id="aspectMetricEmpty" class="muted-copy">Aucune résolution d’aspect enregistrée.</p>
+        </section>
+      </main>
+    </div>
+    {% include "web_ui_scripts.html" %}
+    <script src="{{ url_for('static', filename='web_aspects.js') }}" defer></script>
+  </body>
+</html>

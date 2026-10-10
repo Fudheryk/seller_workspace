@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <title>Listings · eBay Seller Workspace</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='web_auth.css') }}">
+    {% include "web_ui_boot.html" %}
+  </head>
+  <body class="dashboard-page" data-shop-id="{{ shop_id }}" data-shop-name="{{ shop_name }}">
+    <header class="app-header">
+      <a class="wordmark compact" href="{{ url_for('web_auth_api.dashboard_page') }}">
+        <span class="shield" aria-hidden="true">◆</span><span>Seller Workspace</span>
+      </a>
+      <div class="account-actions">
+        <span class="account-email">{{ user.email }}</span>
+        <button id="logoutButton" class="secondary-button" type="button">Log out</button>
+      </div>
+    </header>
+    <div class="workspace-shell">
+      <nav class="workspace-nav" aria-label="Main navigation">
+        <a href="{{ url_for('web_auth_api.shop_overview_page', shop_id=shop_id) }}">Overview</a>
+        <a href="{{ url_for('web_auth_api.listings_page', shop_id=shop_id) }}" aria-current="page">Listings</a>
+        <a href="{{ url_for('web_auth_api.review_page', shop_id=shop_id) }}">Review</a>
+        <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}">Aspects</a>
+        <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}">Audit</a>
+        <a href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}">Settings</a>
+      </nav>
+      <main class="workspace-main">
+        <div class="page-heading">
+          <div><h1>Listings</h1><p id="listingCount">Loading shop #{{ shop_id }}…</p></div>
+          <div class="listing-refresh-control">
+            <div class="listing-sync-buttons">
+              <button id="refreshListings" class="secondary-button" type="button">Actualiser depuis eBay</button>
+              <button id="syncAllListings" class="primary-button" type="button">Tout synchroniser (prix et stock)</button>
+            </div>
+            <p id="refreshListingsStatus" class="form-feedback" aria-live="polite"></p>
+          </div>
+        </div>
+        <div class="listing-tools">
+          <div id="listingIdentifierSearch" class="listing-identifier-search">
+            <div id="listingSearchTags" class="listing-search-tags" aria-live="polite"></div>
+            <input id="listingSearch" type="search" placeholder="Search or paste IDs…" aria-label="Search listings or paste SKU and eBay IDs" autocomplete="off">
+          </div>
+          <select id="supplierFilter" aria-label="Supplier">
+            <option value="">All suppliers</option>
+          </select>
+          <select id="availabilityFilter" aria-label="Disponibilité">
+            <option value="all">Tous</option>
+            <option value="available">Disponible</option>
+            <option value="unavailable">Indispo</option>
+          </select>
+          <select id="stockStrategyFilter" aria-label="Stratégie de stock">
+            <option value="">Toutes les stratégies</option>
+            <option value="Suiveur">Suiveur</option>
+            <option value="Auto">Auto</option>
+            <option value="Toujours">Toujours</option>
+          </select>
+          <select id="marketplaceFilter" aria-label="Marketplace">
+            <option value="">All marketplaces</option>
+            <option value="EBAY_FR">eBay FR</option>
+            <option value="EBAY_DE">eBay DE</option>
+            <option value="EBAY_GB">eBay UK</option>
+            <option value="EBAY_US">eBay US</option>
+            <option value="EBAY_AU">eBay Australia</option>
+          </select>
+        </div>
+        <div class="listing-tabs" role="tablist" aria-label="Listing status">
+          <button class="listing-tab" data-filter="all" role="tab" aria-selected="true">Active</button>
+          <button class="listing-tab" data-filter="issues" role="tab" aria-selected="false">Conflicts <span id="conflictCountBadge" class="listing-tab-count" hidden></span></button>
+          <button class="listing-tab" data-filter="untracked" role="tab" aria-selected="false">Unmonitored <span id="unmonitoredCountBadge" class="listing-tab-count" hidden></span></button>
+          <button class="listing-tab" data-filter="manual-ended" role="tab" aria-selected="false">Manual ended</button>
+          <button class="listing-tab" data-filter="restricted" role="tab" aria-selected="false">Restricted</button>
+        </div>
+        <div id="bulkListingActions" class="bulk-listing-actions" hidden>
+          <strong id="selectedListingCount">0 selected</strong>
+          <button id="clearBulkSelection" class="ghost-button" type="button">Clear</button>
+          <div id="bulkMarkupIdle" class="bulk-markup-idle">
+            <button id="syncSelectedListings" class="primary-button" type="button">Synchroniser la sélection</button>
+            <button id="openBulkMarkup" class="secondary-button" type="button">Set markup</button>
+            <button id="applyBulkManagedPrice" class="secondary-button" type="button">Apply auto price</button>
+            <label class="bulk-field-label" for="bulkStockMode">Stock</label>
+            <select id="bulkStockMode" aria-label="Stock strategy">
+              <option value="Suiveur">Suiveur</option>
+              <option value="Toujours">Toujours</option>
+              <option value="Auto">Auto</option>
+            </select>
+            <button id="applyBulkStockMode" class="secondary-button" type="button">Apply stock</button>
+            <div class="bulk-end-group">
+              <label class="bulk-field-label" for="bulkRemovalReason">Reason</label>
+              <select id="bulkRemovalReason" aria-label="End listing reason">
+                <option value="NotAvailable">Items are no longer available</option>
+                <option value="Ineffective">Ineffective product (many impressions, no views)</option>
+                <option value="LowAvailability">Low availability (frequently unavailable)</option>
+                <option value="CostTooHigh">Cost too high</option>
+                <option value="OtherListingError">Duplicate or listing error</option>
+                <option value="Incorrect">Incorrect price or information</option>
+                <option value="LostOrBroken">Items are lost or broken</option>
+              </select>
+              <button id="openBulkRemoval" class="danger-button" type="button">End on eBay</button>
+            </div>
+          </div>
+          <div id="bulkMarkupEditor" class="bulk-markup-editor" hidden>
+            <span>Markup</span>
+            <div id="bulkMarkupControl"></div>
+            <span id="bulkMarkupPreview" class="bulk-markup-preview"></span>
+            <button id="applyBulkMarkup" class="primary-button inline-apply" type="button">Apply</button>
+            <button id="cancelBulkMarkup" class="secondary-button" type="button">Cancel</button>
+          </div>
+        </div>
+        <p id="markupUndoBar" class="markup-undo" hidden>
+          <span id="markupUndoMessage"></span>
+          <button id="markupUndoButton" type="button">Undo</button>
+        </p>
+        <div id="listingTableCard" class="table-card">
+          <div id="listingTableLoading" class="listing-table-loading" role="status" aria-live="polite" hidden>
+            <span class="listing-table-spinner" aria-hidden="true"></span>
+            <span>Loading listings…</span>
+          </div>
+          <table id="activeListingsTable" class="listings-table">
+            <thead><tr><th class="selection"><input id="selectAllListings" type="checkbox" aria-label="Select all matching active listings"></th><th data-sort-key="product"><button class="listing-sort" type="button">Product<span aria-hidden="true"></span></button></th><th data-sort-key="marketplace"><button class="listing-sort" type="button">Marketplace<span aria-hidden="true"></span></button></th><th data-sort-key="cost"><button class="listing-sort" type="button">Cost<span aria-hidden="true"></span></button></th><th data-sort-key="markup" title="+50% means cost 100 → price 150"><button class="listing-sort" type="button">Markup<span aria-hidden="true"></span></button></th><th data-sort-key="price"><button class="listing-sort" type="button">eBay price<span aria-hidden="true"></span></button></th><th data-sort-key="profit"><button class="listing-sort" type="button">Estimated profit<span aria-hidden="true"></span></button></th><th data-sort-key="stock"><button class="listing-sort" type="button">Stock<span aria-hidden="true"></span></button></th><th data-sort-key="available" title="Days the supplier product has been available"><button class="listing-sort" type="button">Dispo<span aria-hidden="true"></span></button></th><th data-sort-key="unavailable" title="Days the supplier product has been unavailable"><button class="listing-sort" type="button">Indispo<span aria-hidden="true"></span></button></th><th data-sort-key="status"><button class="listing-sort" type="button">Status<span aria-hidden="true"></span></button></th><th data-sort-key="ebay_id"><button class="listing-sort" type="button">eBay<span aria-hidden="true"></span></button></th></tr></thead>
+            <tbody id="listingRows"></tbody>
+          </table>
+          <table id="historyListingsTable" class="listings-table listing-history-table" hidden>
+            <thead><tr><th>Product</th><th>Marketplace</th><th>Last supplier cost</th><th>Status</th><th>Supplier</th><th>eBay</th></tr></thead>
+            <tbody id="listingHistoryRows"></tbody>
+          </table>
+          <p id="listingEmpty" class="empty-state" hidden><span>No listings match these filters.</span><button id="showAllListings" class="empty-state-action" type="button">Show all listings</button></p>
+        </div>
+        <div class="pagination">
+          <span id="paginationSummary"></span>
+          <div class="pagination-settings">
+            <label for="listingPageSize">Par page</label>
+            <select id="listingPageSize" aria-label="Listings per page">
+              <option value="4">4</option>
+              <option value="10">10</option>
+              <option value="20">20</option>
+              <option value="50" selected>50</option>
+              <option value="100">100</option>
+              <option value="200">200</option>
+              <option value="all">Tous</option>
+            </select>
+            <label for="listingPageNumber">Page</label>
+            <select id="listingPageNumber" aria-label="Choose page"></select>
+          </div>
+          <div class="pagination-buttons">
+            <button id="previousPage" type="button" aria-label="Previous page">←</button>
+            <button id="nextPage" type="button" aria-label="Next page">→</button>
+          </div>
+        </div>
+      </main>
+    </div>
+    <div id="listingDetailBackdrop" class="detail-backdrop" hidden></div>
+    <aside id="listingDetail" class="listing-detail" aria-labelledby="detailTitle" aria-hidden="true">
+      <div class="detail-header">
+        <div><p class="detail-eyebrow">Listing details</p><h2 id="detailTitle">Listing</h2></div>
+        <button id="closeListingDetail" class="detail-close" type="button" aria-label="Close listing details">×</button>
+      </div>
+      <div id="listingProtection" class="protection-notice" hidden></div>
+      <img id="detailImage" class="detail-listing-image" alt="" hidden>
+      <dl class="detail-facts">
+        <div><dt>Item ID</dt><dd id="detailItemId">—</dd></div>
+        <div><dt>Marketplace</dt><dd id="detailMarketplace">—</dd></div>
+        <div><dt>Price</dt><dd id="detailPrice">—</dd></div>
+        <div><dt>Price rule</dt><dd id="detailPriceRule">—</dd></div>
+        <div><dt>Supplier cost</dt><dd id="detailCost">—</dd></div>
+        <div><dt>Estimated profit</dt><dd id="detailProfit">—</dd></div>
+        <div><dt>Advertising</dt><dd id="detailAdvertising">—</dd></div>
+        <div><dt>eBay sale fees</dt><dd id="detailEbayFees">—</dd></div>
+        <div><dt>Available stock</dt><dd id="detailStock">—</dd></div>
+        <div><dt>Last supplier check</dt><dd id="detailSupplierCheck">—</dd></div>
+        <div><dt>Last price / quantity update</dt><dd id="detailListingUpdated">—</dd></div>
+        <div><dt>Last compliance</dt><dd id="detailComplianceUpdated">—</dd></div>
+        <div><dt>Last regeneration</dt><dd id="detailListingRegenerated">—</dd></div>
+        <div><dt>Listing created</dt><dd id="detailListingCreated">—</dd></div>
+      </dl>
+      <p id="waitingStockNote" class="muted-copy" hidden>
+        Publication awaiting review: eBay stock stays at 0 until a stock strategy is selected.
+      </p>
+      <section id="stockStrategySection" class="detail-section">
+        <h3>Stock strategy</h3>
+        <div class="listing-control-row">
+          <label for="detailStockMode">Strategy</label>
+          <select id="detailStockMode" data-local-action>
+            <option value="Suiveur">Suiveur · supplier quantity</option>
+            <option value="Toujours">Toujours · default quantity</option>
+            <option value="Auto">Auto · predicted restock</option>
+          </select>
+          <button id="saveStockMode" class="secondary-button" type="button">Save</button>
+        </div>
+        <p id="stockModeFeedback" class="form-feedback" aria-live="polite"></p>
+      </section>
+      <section id="restockAlertSection" class="detail-section restock-alert-section">
+        <h3>Restock email alert</h3>
+        <label class="restock-alert-control" for="restockAlertEnabled">
+          <input id="restockAlertEnabled" type="checkbox" data-local-action>
+          <span><strong>Notify me when the supplier restocks this product</strong><small id="restockAlertHint">Available only for an out-of-stock tracked product.</small></span>
+        </label>
+        <p id="restockAlertFeedback" class="form-feedback" aria-live="polite"></p>
+      </section>
+      <div class="detail-actions"><a id="detailEbayLink" class="primary-button" target="_blank" rel="noopener noreferrer">Open on eBay</a></div>
+      <section id="warrantySection" class="detail-section">
+        <h3>Manufacturer warranty</h3>
+        <p id="warrantyManagedNote" class="muted-copy" hidden>Managed automatically for VEVOR. The one-year value is read-only and replaces any manual value.</p>
+        <div class="listing-control-row">
+          <label for="warrantyDuration">Duration</label>
+          <input id="warrantyDuration" type="number" min="1" max="120" inputmode="numeric">
+          <label for="warrantyUnit">Unit</label>
+          <select id="warrantyUnit">
+            <option value="YEAR">Year(s)</option>
+            <option value="MONTH">Month(s)</option>
+          </select>
+          <button id="saveWarranty" class="secondary-button" type="button">Save and apply</button>
+        </div>
+        <p id="warrantyAppliedValue" class="muted-copy"></p>
+        <p id="warrantyFeedback" class="form-feedback" aria-live="polite"></p>
+      </section>
+      <section id="linkedSourceSection" class="detail-section" hidden>
+        <h3>Tracked supplier product</h3>
+        <p id="linkedSourceIdentity" class="source-identity"></p>
+        <p id="linkedSourceTitle" class="muted-copy"></p>
+        <a id="linkedSourceLink" class="secondary-button inline-button" target="_blank" rel="noopener noreferrer">Open supplier source</a>
+        <p id="sourceCheckStatus" class="source-check-status" hidden></p>
+        <div class="listing-control-row">
+          <button id="changeSourceButton" class="secondary-button" type="button">Change source</button>
+          <button id="pauseListingButton" class="secondary-button" type="button">Pause monitoring</button>
+          <button id="resumeListingButton" class="secondary-button" type="button" hidden>Resume monitoring</button>
+        </div>
+      </section>
+      <section id="associationSection" class="detail-section" hidden>
+        <h3>Associate an existing product</h3>
+        <p class="muted-copy">Select a product already in this shop catalog. This only saves the local association; it does not update eBay.</p>
+        <p id="inferredProvider" class="provider-hint" hidden></p>
+        <label for="candidateSearch">Search by reference, title or supplier</label>
+        <input id="candidateSearch" type="search" placeholder="Example: VEVOR or PVU020974">
+        <label for="candidateSelect">Existing shop product</label>
+        <select id="candidateSelect"><option value="">Select a product…</option></select>
+        <p id="associationFeedback" class="form-feedback" aria-live="polite"></p>
+        <button id="confirmAssociation" class="primary-button" type="button" disabled>Confirm association</button>
+        <button id="cancelSourceChange" class="secondary-button" type="button" hidden>Cancel source change</button>
+      </section>
+      <section id="untrackedActions" class="detail-section" hidden>
+        <button id="ignoreListingButton" class="secondary-button danger-outline" type="button">Ignore this listing</button>
+        <p class="muted-copy">Ignored listings remain visible but are excluded from monitoring and updates.</p>
+      </section>
+      <section id="ignoredActions" class="detail-section" hidden>
+        <button id="restoreListingButton" class="secondary-button" type="button">Restore as unmonitored</button>
+      </section>
+    </aside>
+    <dialog id="bulkRemovalDialog" class="confirmation-dialog">
+      <form method="dialog">
+        <h2>End selected eBay listings</h2>
+        <p id="bulkRemovalSummary"></p>
+        <p>Trading listings will be ended and Inventory offers will be deleted. They disappear from the active shop, but eBay may retain transaction and listing history. This cannot be undone by this tool.</p>
+        <label for="bulkRemovalConfirmation">Type <strong>DELETE</strong> to confirm</label>
+        <input id="bulkRemovalConfirmation" type="text" autocomplete="off">
+        <p id="bulkRemovalFeedback" class="form-feedback" aria-live="polite"></p>
+        <div class="dialog-actions">
+          <button value="cancel" class="secondary-button">Cancel</button>
+          <button id="confirmBulkRemoval" value="default" class="danger-button" type="button">End selected listings</button>
+        </div>
+      </form>
+    </dialog>
+    {% include "web_ui_scripts.html" %}
+    <script src="{{ url_for('static', filename='web_listings.js') }}" defer></script>
+  </body>
+</html>

@@ -1,0 +1,101 @@
+{
+  "manifest_version": 3,
+  "name": "W3Line eBay Listing Capture",
+  "description": "Capture une fiche fournisseur et prépare ou publie une annonce eBay.",
+  "version": "0.13.150",
+  "permissions": [
+    "activeTab",
+    "clipboardWrite",
+    "contextMenus",
+    "scripting",
+    "sidePanel",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://w3line.pro/*",
+    "https://w3line.pro:2590/*",
+    "https://chatgpt.com/*",
+    "https://chat.openai.com/*",
+    "https://auth.openai.com/*",
+    "https://m.media-amazon.com/*",
+    "https://*.media-amazon.com/*",
+    "https://images-na.ssl-images-amazon.com/*",
+    "https://*.ssl-images-amazon.com/*",
+    "https://*.vevorstatic.com/*",
+    "https://*.vevor.com/*",
+    "https://aliexpress.com/*",
+    "https://*.aliexpress.com/*",
+    "https://amazon.co.uk/*",
+    "https://*.amazon.co.uk/*",
+    "https://amazon.fr/*",
+    "https://*.amazon.fr/*",
+    "https://amazon.de/*",
+    "https://*.amazon.de/*",
+    "https://amazon.com/*",
+    "https://*.amazon.com/*",
+    "https://vevor.co.uk/*",
+    "https://*.vevor.co.uk/*",
+    "https://vevor.fr/*",
+    "https://*.vevor.fr/*",
+    "https://vevor.de/*",
+    "https://*.vevor.de/*",
+    "https://vevor.com/*",
+    "https://*.vevor.com/*",
+    "https://ebay.fr/*",
+    "https://*.ebay.fr/*",
+    "https://ebay.de/*",
+    "https://*.ebay.de/*",
+    "https://ebay.co.uk/*",
+    "https://*.ebay.co.uk/*",
+    "https://ebay.com/*",
+    "https://*.ebay.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Capturer pour eBay",
+    "default_popup": "popup.html"
+  },
+  "side_panel": {
+    "default_path": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.vevor.co.uk/*",
+        "*://*.vevor.fr/*",
+        "*://*.vevor.de/*",
+        "*://*.vevor.com/*",
+        "*://vevor.co.uk/*",
+        "*://vevor.fr/*",
+        "*://vevor.de/*",
+        "*://vevor.com/*"
+      ],
+      "css": ["content/queue_overlay.css"],
+      "js": ["content/queue_overlay.js", "content/sites/vevor.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.ebay.fr/*",
+        "*://ebay.fr/*",
+        "*://*.ebay.de/*",
+        "*://ebay.de/*",
+        "*://*.ebay.co.uk/*",
+        "*://ebay.co.uk/*",
+        "*://*.ebay.com/*",
+        "*://ebay.com/*"
+      ],
+      "css": ["content/listing_regen_overlay.css"],
+      "js": ["content/listing_regen_overlay.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "commands": {
+    "open-side-panel": {
+      "description": "Ouvrir Capture eBay en side panel (test, sans remplacer le popup)"
+    }
+  }
+}

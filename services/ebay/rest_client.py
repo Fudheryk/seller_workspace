@@ -1,0 +1,151 @@
+import os
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+import requests
+
+from projects.seller_workspace.services.ebay.client import EbayApiError, EbayConfigurationError
+
+PRODUCTION_REST_API_URL = "https://api.ebay.com"
+SANDBOX_REST_API_URL = "https://api.sandbox.ebay.com"
+TRANSIENT_REST_STATUSES = frozenset({500, 502, 503, 504})
+TRANSIENT_REST_ERROR_IDS = frozenset({"20500"})
+
+
+@dataclass(frozen=True)
+class EbayRestErrorDetail:
+    error_id: str
+    message: str
+
+
+class EbayRestApiError(EbayApiError):
+    def __init__(self, status_code: int, path: str, details: tuple[EbayRestErrorDetail, ...]):
+        self.status_code = status_code
+        self.path = path
+        self.details = details
+        summary = "; ".join(
+            f"{detail.error_id}: {detail.message}" if detail.error_id else detail.message for detail in details
+        )
+        super().__init__(f"eBay REST GET {path} failed with HTTP {status_code}: {summary or 'unknown error'}")
+
+
+def load_ebay_rest_api_url() -> str:
+    environment = os.getenv("EBAY_ENVIRONMENT", "production").strip().lower()
+    if environment not in {"production", "sandbox"}:
+        raise EbayConfigurationError(f"Unsupported EBAY_ENVIRONMENT: {environment}")
+    return SANDBOX_REST_API_URL if environment == "sandbox" else PRODUCTION_REST_API_URL
+
+
+class EbayRestClient:
+    """Small authenticated REST client; only GET is exposed during phase 1."""
+
+    def __init__(
+        self,
+        token_provider: Callable[[bool], str],
+        *,
+        base_url: str | None = None,
+        session=None,
+        timeout: float = 30.0,
+        retry_delay_seconds: float = 1.0,
+        transient_retries: int = 2,
+        sleeper: Callable[[float], None] = time.sleep,
+    ):
+        if timeout <= 0:
+            raise EbayConfigurationError("eBay REST timeout must be greater than zero")
+        if retry_delay_seconds < 0:
+            raise EbayConfigurationError("eBay REST retry delay must not be negative")
+        if transient_retries < 0:
+            raise EbayConfigurationError("eBay REST transient retries must not be negative")
+        self.token_provider = token_provider
+        self.base_url = (base_url or load_ebay_rest_api_url()).rstrip("/")
+        self.session = session or requests.Session()
+        self.timeout = timeout
+        self.retry_delay_seconds = retry_delay_seconds
+        self.transient_retries = transient_retries
+        self.sleeper = sleeper
+
+    def get_json(
+        self,
+        path: str,
+        *,
+        params: dict[str, object] | None = None,
+        marketplace_id: str | None = None,
+    ) -> dict:
+        """Perform one read-only eBay REST request, with 401 refresh and transient retries."""
+
+        if not path.startswith("/") or path.startswith("//"):
+            raise EbayConfigurationError("eBay REST path must start with one '/' character")
+        response = None
+        force_refresh = False
+        transient_attempts = 0
+        while True:
+            token = self.token_provider(force_refresh)
+            headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+            if marketplace_id:
+                headers["X-EBAY-C-MARKETPLACE-ID"] = marketplace_id
+            try:
+                response = self.session.get(
+                    f"{self.base_url}{path}",
+                    headers=headers,
+                    params=params,
+                    timeout=self.timeout,
+                )
+            except requests.RequestException as exc:
+                if transient_attempts < self.transient_retries:
+                    transient_attempts += 1
+                    self.sleeper(self.retry_delay_seconds * transient_attempts)
+                    continue
+                raise EbayApiError(f"Unable to call eBay REST GET {path}") from exc
+            if response.status_code == 401 and not force_refresh:
+                force_refresh = True
+                continue
+            if (
+                _is_transient_rest_failure(response)
+                and transient_attempts < self.transient_retries
+            ):
+                transient_attempts += 1
+                self.sleeper(self.retry_delay_seconds * transient_attempts)
+                continue
+            break
+        if response is None:
+            raise EbayApiError(f"Unable to call eBay REST GET {path}")
+        if not 200 <= response.status_code < 300:
+            raise EbayRestApiError(response.status_code, path, _response_error_details(response))
+        if response.status_code == 204 or not response.content:
+            return {}
+        try:
+            payload = response.json()
+        except (TypeError, ValueError) as exc:
+            raise EbayApiError(f"eBay REST GET {path} returned invalid JSON") from exc
+        if not isinstance(payload, dict):
+            raise EbayApiError(f"eBay REST GET {path} returned a non-object JSON payload")
+        return payload
+
+
+def _response_error_details(response) -> tuple[EbayRestErrorDetail, ...]:
+    try:
+        payload = response.json()
+    except (AttributeError, TypeError, ValueError):
+        return ()
+    if not isinstance(payload, dict):
+        return ()
+    raw_errors = payload.get("errors")
+    if not isinstance(raw_errors, list):
+        return ()
+    details = []
+    for raw_error in raw_errors:
+        if not isinstance(raw_error, dict):
+            continue
+        error_id = str(raw_error.get("errorId") or raw_error.get("code") or "")
+        message = str(raw_error.get("longMessage") or raw_error.get("message") or "eBay REST error")
+        details.append(EbayRestErrorDetail(error_id=error_id, message=message))
+    return tuple(details)
+
+
+def _is_transient_rest_failure(response) -> bool:
+    if response is None:
+        return False
+    if response.status_code in TRANSIENT_REST_STATUSES:
+        return True
+    return any(detail.error_id in TRANSIENT_REST_ERROR_IDS for detail in _response_error_details(response))

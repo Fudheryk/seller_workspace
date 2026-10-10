@@ -1,0 +1,9 @@
+[
+  {"concept":"manufacturer_warranty","marketplaceId":"EBAY_FR","alias":"Garantie fabricant","priority":10},
+  {"concept":"manufacturer_warranty","marketplaceId":"EBAY_FR","alias":"Garantie constructeur","priority":20},
+  {"concept":"manufacturer_warranty","marketplaceId":"EBAY_DE","alias":"Herstellergarantie","priority":10},
+  {"concept":"manufacturer_warranty","marketplaceId":"EBAY_GB","alias":"Manufacturer Warranty","priority":10},
+  {"concept":"manufacturer_warranty","marketplaceId":"EBAY_GB","alias":"Warranty","priority":20},
+  {"concept":"manufacturer_warranty","marketplaceId":"EBAY_US","alias":"Manufacturer Warranty","priority":10},
+  {"concept":"manufacturer_warranty","marketplaceId":"EBAY_US","alias":"Warranty","priority":20}
+]
