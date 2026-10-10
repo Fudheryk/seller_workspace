@@ -5,7 +5,8 @@ Ce programme est distinct de la roadmap produit active
 Il décrit la suite : mesurer les annonces publiées, juger un retrait,
 qualifier un candidat, puis chercher des opportunités.
 
-Le backlog filtrable est `EBAY_PERFORMANCE_TODO.csv`.
+L’avancement des checkpoints est dans la section du 10 octobre 2026.
+Le filtre des tâches est `EBAY_PERFORMANCE_TODO.csv`, aligné sur les cases de ce document.
 Les durées sont indicatives.
 
 ## Règles non négociables
@@ -20,37 +21,75 @@ Les durées sont indicatives.
 - Ne pas présenter une estimation de demande comme des ventes observées.
 
 ## Vision
-**V3 découvre → V2 qualifie → eBay publie → V1 mesure / conserve / optimise / propose le retrait → résultats pour améliorer V2/V3.**
+**V3 découvre → V2 qualifie → eBay publie → V1 observe, puis juge le maintien → résultats pour améliorer V2/V3.**
 
 ## Contexte retenu
 - Partir de la base Seller Workspace déjà en production. Ne pas recréer le catalogue.
 - 500 à 2 000 annonces eBay, produits neufs, catégories variées, dropshipping sans stock.
-- Publicité eBay au coût par vente (CPS), taux identique sur toutes les annonces.
-- Pas encore de série quotidienne fiable de trafic par annonce.
-- V1 : observation jusqu’à 90 jours glissants, collecte quotidienne si la granularité le permet.
+- Publicité eBay au coût par vente (CPS). Le taux est celui du shop, aujourd’hui 2 %, identique sur les annonces.
+- Le trafic par annonce et par jour est accessible. La série n’est pas encore complète : le quota quotidien bloque le rattrapage.
+- V1 : observation jusqu’à 90 jours glissants. Le relevé quotidien est en place, sa réussite du matin reste à confirmer après la réinitialisation du quota.
+
+## Avancement au 10 octobre 2026
+
+Cinq checkpoints sont tenus. Le contrôle de quota est écrit et le quota réel a été lu. Il n’est pas validé tant qu’une journée réelle n’a pas réussi après la réinitialisation du 11 octobre à 9 h 00. Le diagnostic d’observation peut commencer sans les frais publicitaires. La marge nette et les propositions de retrait attendent ces frais et un contrôle économique distinct.
+
+**Tenus**
+
+- CP01 — SQLite de production, historique des annonces et coûts fournisseur. Remise en service de Flask et du cron documentée dans l’infra.
+- CP02 — Huit scopes OAuth, dont Analytics et Fulfillment. Lectures de trafic et de commandes effectives.
+- CP03 — Impressions, vues et ventes par annonce et par jour. Les appels suivent les annonces du shop. Seul le shop 1 a un compte eBay actif : Allemagne, France et États-Unis, soit 6 appels. Le shop 11 n’a ni compte eBay ni annonce, donc 0 appel. Une absence Analytics reste absente.
+- CP04 — Prix, titre et catégorie historisés. Coûts et livraison fournisseur suivis. La disponibilité reste dans `trackings`.
+- CP05 — Taux du shop à 2 %. Les 15 annonces à 13,2 % et les 53 sans taux ont été réalignées. L’extension ne choisit plus le taux.
+
+**En cours**
+
+- CP10 — Quota `sell.analytics.traffic_report` lu par `getRateLimits` avec le jeton d’application. Le 10 octobre au soir : limite 100, utilisés 100, restants 0, fenêtre de 24 h, réinitialisation le 11 octobre 2026 à 9 h 00, heure de Paris. Ce quota est celui de l’application, partagé par toutes les boutiques qui utilisent ces identifiants. Il n’y a pas un quota de 100 par boutique. La réserve est le plus élevé entre 20 appels et le coût quotidien de toutes les boutiques actives. Aujourd’hui ce coût est 6, donc la réserve reste 20. Le relevé de 6 h 20 consomme cette réserve. Le rattrapage utilise le même calcul et ne part que s’il reste la journée plus cette réserve. Un HTTP 429 suspend la journée sans consommer les quatre essais techniques. Validation reportée au test réel après 9 h 00.
+- CP06 — Cron root à 6 h 20 et dispatcher toutes les cinq minutes. Le relevé du 11 octobre à 6 h 20 part avant la réinitialisation : il sera refusé, puis repris après 9 h 00, sans zéro inventé.
+- CP07 — La file SQLite contient 29 journées, du 10 septembre au 8 octobre inclus, sans trou. Le 10 septembre est partiel, 841 lignes d’impressions, et reste dans la file. Du 11 septembre au 8 octobre, 28 journées n’ont aucune ligne d’impressions. Le 9 octobre est complet, 910 lignes, et n’est pas dans la file. Une journée traitée n’est complète que si les annonces qui existaient ce jour-là sont couvertes.
+
+**Ensuite, sans attendre les frais publicitaires**
+
+- CP11a — Diagnostic d’observation : impressions, vues, ventes, prix, coût fournisseur, disponibilité et qualité des données. La marge affichée ici est prévisionnelle et le dit. Pas de retrait.
+
+**Après des montants eBay observés**
+
+- CP08 — Aucun montant publicitaire renvoyé par eBay. Le taux de 2 % n’est pas une dépense.
+- CP09 — Marge nette par vente, seulement avec les frais réellement renvoyés.
+- CP11b — Diagnostic économique complet, distinct de CP11a.
+
+**Avant toute proposition de retrait**
+
+- CP12 — Une annonce qui fonctionne mal n’est pas encore une annonce à retirer. Le statut intermédiaire est `REVIEW_CANDIDATE`. `REMOVE_CANDIDATE` vient ensuite, après le coût de maintien, le risque fournisseur ou de conformité, et une validation humaine.
+
+**Reporté**
+
+- CP13 — Prix concurrents et photos.
+
+L’ordre est : confirmer CP10 après 9 h 00 le 11 octobre, puis CP11a, puis les frais et la marge nette, puis seulement les retraits. Ni V2 ni V3 avant une V1 d’observation exploitable. Les horizons de 5 à 10 semaines sont une estimation de développement, pas un critère de validation.
 
 ## Principes de décision
 1. Priorité aux données observables et à leur qualité ; MISSING ≠ 0.
-2. Impressions d’abord pour le diagnostic, mais retrait conditionné au coût marginal, au risque et au potentiel.
-3. Règles explicables V1 avant score pondéré arbitraire.
+2. Le diagnostic dit si une annonce est vue et si elle vend. Le retrait est une décision séparée, jamais fondée sur les seules faibles impressions.
+3. Règles explicables avant tout score. CP11a observe sans frais publicitaires réels. CP11b attend les montants eBay pour la marge nette.
 4. Une vente rentable récente peut protéger une annonce à faible fréquence.
 5. Conformité dropshipping eBay et fiabilité fournisseur comme conditions bloquantes.
 6. V3 distingue fréquence, marge unitaire et profit attendu avec incertitude.
 
 ## Planning indicatif et dépendances
-| Jalon | Horizon | Dépendance | Livrable |
-|---|---|---|---|
-| J00 — Cadrage et demarrage collecte | Semaine 1 | Aucune | Lancer un premier relevé sans attendre la finalisation de l architecture |
-| J01 — Audit API et faisabilite | Semaines 1-2 | J00 démarré | Valider les dimensions reellement accessibles avant tout modele de trafic |
-| J02 — SQLite et collecte industrialisee | Semaines 2-6 | J01 partiellement validé | Produire une base historique fiable et un collecteur idempotent |
-| J03 — V1 diagnostic explicable | Semaines 5-10 | J02 opérationnel | Diagnostiquer sans suppression automatique ni score arbitraire |
-| J04 — Evaluation economique du retrait | Apres 30-90 jours de collecte | J03 + historique et frais boutique | Determiner si supprimer apporte une valeur economique |
-| J05 — V2 onboarding | Apres stabilisation du collecteur et du diagnostic | J02 + sources concurrence | Qualifier un candidat avant publication |
-| J06 — V3 recherche opportunites | Apres validation des sources et V2 | J05 + audit sources demande | Decouvrir candidats REGULAR, HIGH_MARGIN et BALANCED |
-| J07 — Integration et pilotage | Apres V1/V2/V3 fonctionnels | J04/J05/J06 | Boucle complete et suivi des resultats |
+| Jalon | Horizon | Dépendance | Livrable | État au 10 oct. 2026 |
+|---|---|---|---|---|
+| J00 — Cadrage et demarrage collecte | Semaine 1 | Aucune | Lancer un premier relevé sans attendre la finalisation de l architecture | Tenu |
+| J01 — Audit API et faisabilite | Semaines 1-2 | J00 démarré | Valider les dimensions reellement accessibles avant tout modele de trafic | Tenu pour le trafic et les ventes. Publicité et retours non prouvés |
+| J02 — SQLite et collecte industrialisee | Semaines 2-6 | J01 partiellement validé | Produire une base historique fiable et un collecteur idempotent | Partiel : collecteur en place, historique incomplet |
+| J03 — V1 diagnostic explicable | Semaines 5-10 | Séries déjà collectées pour CP11a. CP11b attend les frais observés | D’abord l’observation, ensuite le diagnostic économique | Pas commencé |
+| J04 — Evaluation economique du retrait | Apres 30-90 jours de collecte | J03 + coût de maintien | `REVIEW_CANDIDATE`, puis `REMOVE_CANDIDATE` après validation humaine | Pas commencé |
+| J05 — V2 onboarding | Apres stabilisation du collecteur et du diagnostic | J02 + sources concurrence | Qualifier un candidat avant publication | Après la V1 |
+| J06 — V3 recherche opportunites | Apres validation des sources et V2 | J05 + audit sources demande | Decouvrir candidats REGULAR, HIGH_MARGIN et BALANCED | Après la V1 |
+| J07 — Integration et pilotage | Apres V1/V2/V3 fonctionnels | J04/J05/J06 | Boucle complete et suivi des resultats | Après la V1 |
 
 ## Découpage pragmatique
-**Livraison 1 (prioritaire) :** J00 à J03, puis collecte en continu. Un premier outil utile peut être obtenu en ~5–10 semaines selon les API et la disponibilité du développeur.
+**Livraison 1 (prioritaire) :** J00 à J03, puis collecte en continu. CP11a peut démarrer avec les séries déjà en base. Les 5 à 10 semaines sont une estimation de développement, pas un critère de clôture. Un jalon se ferme sur un résultat mesurable : collecte quotidienne réussie, couverture connue, marge dont le statut est explicite, diagnostic lisible, aucun retrait automatique.
 
 **Période d’observation :** J04 après accumulation d’un historique suffisant (30 jours pour diagnostic préliminaire, jusqu’à 90 jours pour décisions mieux fondées).
 
@@ -61,8 +100,8 @@ Les durées sont indicatives.
 ## Gates / décisions GO-NO GO
 - **G1 API :** une matrice de granularité prouvée par des tests sur 20 annonces, avec plan B.
 - **G2 Collecte :** imports idempotents, logs, sauvegarde restaurable, taux de complétude mesuré.
-- **G3 V1 :** diagnostics compréhensibles, marges correctes, aucune clôture automatique.
-- **G4 Retrait :** coût marginal de maintien chiffré, critères et validation humaine.
+- **G3 V1 :** CP11a compréhensible sans frais publicitaires réels. CP11b seulement quand la marge nette s’appuie sur des montants observés. Aucune clôture automatique.
+- **G4 Retrait :** `REVIEW_CANDIDATE` avant `REMOVE_CANDIDATE`. Coût de maintien, risque fournisseur ou conformité, et validation humaine.
 - **G5 V2 :** comparables fiables, conformité, marge et fournisseur vérifiés.
 - **G6 V3 :** source de demande clairement qualifiée (observée/proxy/estimée).
 
@@ -70,18 +109,18 @@ Les durées sont indicatives.
 
 La base existe. On complète des séries datées. On ne crée une table que lorsqu’aucune table actuelle ne porte déjà la donnée.
 
-| Priorité | Données | Fréquence | Déjà en base | À collecter |
+| Priorité | Données | Fréquence | Déjà en base | Reste à faire |
 |---|---|---|---|---|
-| P0 | Impressions par annonce | Quotidienne | Non | `ebayListingMetricDays.impressions`, script `collect_listing_performance` |
-| P0 | Vues par annonce | Quotidienne | Non | `ebayListingMetricDays.views`, même script |
-| P0 | Prix de vente eBay | À chaque changement + relevé quotidien | Dernier prix seulement : `ebayDiscoveredListings.currentPrice` | Changement dans `ebayListingFieldChanges.sale_price`, relevé du jour dans `ebayListingMetricDays.sale_price` |
-| P0 | Disponibilité fournisseur | Quotidienne + changements | Oui : `trackings` (`available`, `created`) et `products.quantity` / `online`. Observations dans `supplierMonitorObservations` | Rien à créer ; garder le relevé quotidien |
-| P0 | Ventes et quantités vendues | Synchronisation quotidienne | Non. `listingCounters` est un compteur de shop, pas des ventes par annonce | `ebayListingMetricDays.units_sold` et `sales_amount` |
-| P1 | Coût fournisseur et livraison | Quotidienne ou à chaque changement | Prix courant dans `products.price`. Détail `itemPrice` / `shippingPrice` dans `supplierMonitorObservations` quand le moniteur passe | Changement seulement : `supplierOfferChanges` |
-| P1 | Dépenses et données publicitaires | Quotidienne si disponibles | Taux courant dans `ebayListingAdvertisingRates.advertisingRate` | Emplacement `ebayListingMetricDays.ad_spend` ; pas de collecte tant que l’API ne donne pas la dépense |
-| P1 | Prix concurrents comparables | Périodique | Non | `ebayComparableOffers` reçoit un relevé ; pas encore de source périodique |
-| P1 | Titre, catégorie, caractéristiques | Initialement + changements | Dernier état : `ebayDiscoveredListings.title`, `categoryId`, `categoryName`. Titre fournisseur dans `products.title`. Aspects sur les brouillons, pas sur l’annonce en ligne | `ebayListingFieldChanges` : `title`, `category_id`, `category_name`, `aspects` |
-| P2 | Photo principale et historique des optimisations | À chaque changement | Photo courante : `ebayDiscoveredListings.imageUrl` | Non retenu : ne pas enregistrer les photos |
+| P0 | Impressions par annonce | Quotidienne | Partiel : `ebayListingMetricDays.impressions`. Le 10 septembre a 841 lignes et reste en file. Du 11 septembre au 8 octobre, aucune ligne | Reprendre ces journées sans traiter une journée partielle comme close |
+| P0 | Vues par annonce | Quotidienne | Même couverture que les impressions, métrique `views` | Même rattrapage |
+| P0 | Prix de vente eBay | À chaque changement + relevé quotidien | Changements dans `ebayListingFieldChanges.sale_price`. Un relevé du prix courant, pas quarante jours | Poursuivre le relevé quotidien |
+| P0 | Disponibilité fournisseur | Quotidienne + changements | Oui : `trackings` et `products.quantity` / `online` | Rien à créer |
+| P0 | Ventes et quantités vendues | Synchronisation quotidienne | Oui, du 1er septembre au 9 octobre : `units_sold` et `sales_amount`. Un échec de lecture n’écrit pas de zéro | Poursuivre le relevé quotidien |
+| P1 | Coût fournisseur et livraison | Quotidienne ou à chaque changement | Changements dans `supplierOfferChanges` | Les relier à chaque vente au moment de la marge |
+| P1 | Dépenses et données publicitaires | Quotidienne si disponibles | Taux du shop à 2 %, réécrit par la conformité. Aucune dépense eBay | Relever `ad_spend` seulement quand eBay renvoie un montant |
+| P1 | Prix concurrents comparables | Mis de côté | Non | Pas de collecte. `ebayComparableOffers` reste sans source |
+| P1 | Titre, catégorie, caractéristiques | Initialement + changements | Changements `title`, `category_id`, `category_name` | Poursuivre. Les aspects seulement s’ils sont observés |
+| P2 | Photo principale et historique des optimisations | À chaque changement | Photo courante seulement : `ebayDiscoveredListings.imageUrl` | Non retenu |
 
 Les annonces, SKU, prix courant, titre et catégorie sont déjà dans `ebayDiscoveredListings`, reliées à `listings` et `products` quand une source fournisseur existe. L’OAuth eBay est déjà en place dans `ebayAccounts`.
 
@@ -94,11 +133,11 @@ Pour V2/V3 seulement, et après cette collecte : `product_candidates`, `competit
 - V3 : qualité des correspondances, fréquence estimée, marge, profit attendu et précision ex post.
 
 ## Risques et points à vérifier
-- La granularité eBay Analytics par annonce et par jour est incertaine : ne pas la présumer.
+- Le trafic par annonce et par jour est prouvé. La limite effective de `traffic_report` est lue, pas codée en dur : 100 appels par 24 h le 10 octobre, partagés par l’application. Le shop 1 coûte 6 appels. Le shop 11 n’est pas connecté. La réserve effective est 20 tant que le coût quotidien des boutiques actives reste en dessous.
+- Une journée présente dans la file peut déjà contenir des lignes partielles. Le 10 septembre en est une : 841 lignes, statut toujours en attente.
 - Les ventes réalisées des concurrents ne sont pas forcément accessibles : tester avant V3.
-- Une annonce dormante peut être économiquement neutre : retirer seulement avec justification.
-- Vérifier le modèle de dropshipping autorisé par eBay et les délais de livraison.
-- Une même publicité CPS peut avoir des frais uniquement sur ventes attribuées : utiliser les frais réels en V1.
+- Une annonce peu vue peut coûter très peu à conserver. Une annonce apparemment rentable peut porter un risque fournisseur ou de conformité. Le diagnostic ne propose pas le retrait.
+- Une même publicité CPS peut avoir des frais uniquement sur ventes attribuées. La marge nette attend ces frais. La marge prévisionnelle doit être nommée comme telle.
 - SQLite : WAL, migrations, sauvegardes et tests de restauration.
 
 ## Ce qui est volontairement hors périmètre initial
@@ -114,27 +153,28 @@ Clôture automatique, prix dynamiques, optimisation automatique du taux publicit
 
 ## TODO détaillée
 
-- [ ] **J00-01 [P0]** Vérifier la couverture des annonces déjà présentes dans `ebayDiscoveredListings`, `listings` et `products`
-  - **Terminé quand :** Écart connu entre annonces eBay actives et lignes déjà en base
-- [ ] **J00-02 [P0]** Tenir le tableau de priorité ci-dessus comme dictionnaire : une série n’est créée que si la donnée est absente
+- [x] **J00-01 [P0]** Vérifier la couverture des annonces déjà présentes dans `ebayDiscoveredListings`, `listings` et `products`
+  - **Terminé quand :** 910 annonces actives et 3 terminées, toutes reliées à un produit. Les annonces ne sont pas supprimées pour combler un trou d’impressions
+- [x] **J00-02 [P0]** Tenir le tableau de priorité ci-dessus comme dictionnaire : une série n’est créée que si la donnée est absente
   - **Terminé quand :** Chaque ligne P0 a un emplacement existant ou une série à ouvrir
-- [ ] **J00-03 [P0]** Vérifier que les comptes OAuth existants ont les scopes Analytics nécessaires aux impressions et aux vues
-  - **Terminé quand :** Test de lecture sur 20 annonces, sans nouveau secret dans le dépôt
-- [ ] **J00-04 [P0]** Ouvrir les séries quotidiennes absentes : impressions, vues, historique du prix de vente eBay, ventes et quantités
-  - **Terminé quand :** Premier relevé horodaté en SQLite pour ces quatre séries. La disponibilité fournisseur reste dans `trackings`
-- [ ] **J00-05 [P0]** Noter hypotheses, inconnues et risques de conformite
-  - **Terminé quand :** Registre de risques versionne
+- [x] **J00-03 [P0]** Vérifier que les comptes OAuth existants ont les scopes Analytics nécessaires aux impressions et aux vues
+  - **Terminé quand :** Huit scopes en place, lectures de trafic et de commandes réussies, sans nouveau secret dans le dépôt
+- [x] **J00-04 [P0]** Ouvrir les séries quotidiennes absentes : impressions, vues, historique du prix de vente eBay, ventes et quantités
+  - **Terminé quand :** Relevés horodatés en SQLite. La disponibilité fournisseur reste dans `trackings`. Les jours manquants sont du rattrapage, pas une série à créer
+- [x] **J00-05 [P0]** Noter hypotheses, inconnues et risques de conformite
+  - **Terminé quand :** Risques ouverts notés ci-dessous et dans la section risques
 
 ## Critères de sortie du jalon
-- [ ] Tous les éléments P0 ont une preuve de réalisation.
-- [ ] Les limites et problèmes non résolus sont documentés.
+- [x] Tous les éléments P0 ont une preuve de réalisation.
+- [x] Les limites et problèmes non résolus sont documentés.
 - [ ] Les livrables sont versionnés et reproductibles.
-- [ ] Décision explicite : poursuivre, corriger ou reporter.
+- [x] Décision explicite : poursuivre, corriger ou reporter.
 
 ## Notes / décisions
-- Date de validation :
-- Responsable :
-- Risques ouverts :
+- Date de validation : 10 octobre 2026
+- Décision : poursuivre vers le rattrapage et le diagnostic. Photos et prix concurrents reportés.
+- Livrables encore non commités : quota, conformité du taux publicitaire, collecteur.
+- Risques ouverts : quota Analytics épuisé jusqu’au 11 octobre à 9 h 00 ; 29 journées en file, dont le 10 septembre déjà partiel.
 
 ## J01 — Audit API et faisabilite
 
@@ -144,31 +184,31 @@ Clôture automatique, prix dynamiques, optimisation automatique du taux publicit
 
 ## TODO détaillée
 
-- [ ] **J01-01 [P0]** Tester 20 annonces et rapports 1/7/30 jours pour impressions et vues
-  - **Terminé quand :** Matrice metrique x dimension x periode x API
-- [ ] **J01-02 [P0]** Verifier si LISTING x DAY est possible ou si seulement des agregats existent
-  - **Terminé quand :** Preuve par payloads et limites documentees
-- [ ] **J01-03 [P0]** Tester pagination, quotas, retards, retroactivite et dates marketplace
-  - **Terminé quand :** Journal de tests reproductible
+- [x] **J01-01 [P0]** Tester le relevé quotidien d’impressions et de vues par annonce
+  - **Terminé quand :** `getTrafficReport`, dimension `LISTING`, une journée. Les rapports 7 et 30 jours ne servent pas à fabriquer une série quotidienne
+- [x] **J01-02 [P0]** Verifier si LISTING x DAY est possible ou si seulement des agregats existent
+  - **Terminé quand :** Une journée et des lots d’annonces renvoient le détail. Une requête multi-jours n’est pas utilisée comme historique
+- [x] **J01-03 [P0]** Tester pagination, quotas, retards, retroactivite et dates marketplace
+  - **Terminé quand :** Lots de 200 annonces. Quota `traffic_report` lu : 100 appels / 24 h, 6 appels pour le shop 1. Rétrospection de deux ans. HTTP 429, erreur 2001. Journal `analytics-quota.log`
 - [ ] **J01-04 [P0]** Tester Fulfillment pour commandes, annulations et retours
-  - **Terminé quand :** Rapprochement ventes/listing fiable
+  - **Terminé quand :** Les commandes alimentent `units_sold` et `sales_amount`. Annulations et retours restent à rapprocher
 - [ ] **J01-05 [P1]** Tester rapports Marketing CPS : ventes attribuees, ad_fees, statut, impressions si disponibles
-  - **Terminé quand :** Schema de publicite fonde sur champs observes
-- [ ] **J01-06 [P0]** Definir plan B si trafic journalier par annonce indisponible
-  - **Terminé quand :** Strategie de snapshots periodiques sans inventer des valeurs quotidiennes
+  - **Terminé quand :** Un premier montant eBay observé. Aucun appel de rapport n’a encore abouti
+- [x] **J01-06 [P0]** Definir plan B si trafic journalier par annonce indisponible
+  - **Terminé quand :** Plan B non requis. Le relevé journalier par annonce fonctionne. Une absence reste `missing`
 - [ ] **J01-07 [P1]** Verifier possibilites et restrictions de recherche concurrentielle et de ventes observees
-  - **Terminé quand :** Matrice V2/V3 de sources et niveaux de confiance
+  - **Terminé quand :** Reporté avec CP13. Pas de matrice avant la V1
 
 ## Critères de sortie du jalon
 - [ ] Tous les éléments P0 ont une preuve de réalisation.
-- [ ] Les limites et problèmes non résolus sont documentés.
+- [x] Les limites et problèmes non résolus sont documentés.
 - [ ] Les livrables sont versionnés et reproductibles.
-- [ ] Décision explicite : poursuivre, corriger ou reporter.
+- [x] Décision explicite : poursuivre, corriger ou reporter.
 
 ## Notes / décisions
-- Date de validation :
-- Responsable :
-- Risques ouverts :
+- Date de validation : 10 octobre 2026 pour le trafic et les ventes
+- Décision : poursuivre la collecte. Reporter la recherche concurrentielle. La publicité réelle reste ouverte.
+- Risques ouverts : annulations et retours non rapprochés ; aucun `ad_fees` observé.
 
 ## J02 — SQLite et collecte industrialisee
 
@@ -180,35 +220,35 @@ Clôture automatique, prix dynamiques, optimisation automatique du taux publicit
 
 - [ ] **J02-01 [P0]** Activer WAL, foreign_keys, busy_timeout et migrations versionnees
   - **Terminé quand :** Base testable et migrations reversibles ou restaurees
-- [ ] **J02-02 [P0]** Creer ebay_listings, traffic_snapshots avec period_start/end/dimension/source
-  - **Terminé quand :** Aucune ventilation journaliere artificielle
-- [ ] **J02-03 [P0]** Creer orders/order_lines, listing_events, price_history, supplier_offer_history
-  - **Terminé quand :** Historique datable et jointures fiables
-- [ ] **J02-04 [P0]** Creer ad_rate_history global et ad_transactions avec frais reellement factures
-  - **Terminé quand :** Marge realisee distincte de marge projetee
-- [ ] **J02-05 [P0]** Implementer imports idempotents avec cle de deduplication
-  - **Terminé quand :** Deux executions identiques ne dupliquent rien
-- [ ] **J02-06 [P0]** Representer MISSING, ZERO, NOT_APPLICABLE, STALE distinctement
-  - **Terminé quand :** Qualite des donnees exploitable
+- [x] **J02-02 [P0]** Ranger le trafic dans `ebayListingMetricDays`, sans table parallèle
+  - **Terminé quand :** Impressions et vues par annonce et par jour. Aucune ventilation inventée à partir d’un total
+- [x] **J02-03 [P0]** Historiser prix, titre, catégorie et offres fournisseur sur les tables existantes
+  - **Terminé quand :** `ebayListingFieldChanges` et `supplierOfferChanges`. Les ventes du jour sont des métriques, pas encore des lignes de commande
+- [ ] **J02-04 [P0]** Distinguer le taux publicitaire du shop et la dépense réellement facturée
+  - **Terminé quand :** Taux à 2 % historisé. `ad_spend` seulement sur un montant eBay. Marge réelle encore absente
+- [x] **J02-05 [P0]** Implementer imports idempotents avec cle de deduplication
+  - **Terminé quand :** Deux exécutions d’une même journée ne dupliquent pas les métriques
+- [x] **J02-06 [P0]** Representer MISSING, ZERO, NOT_APPLICABLE, STALE distinctement
+  - **Terminé quand :** Qualité `observed`, `missing` ou `not_applicable`. Un zéro eBay est `observed`. Un trou n’est pas un zéro
 - [ ] **J02-07 [P0]** Gerer jetons, retry/backoff, limites API, logs, reprise et alertes
-  - **Terminé quand :** Echecs visibles et recuperables
+  - **Terminé quand :** Le quota est consulté et un HTTP 429 est reporté. La réserve couvre le coût quotidien de toutes les boutiques actives. Une journée historique récupérée après réinitialisation manque encore
 - [ ] **J02-08 [P0]** Planifier collecte quotidienne avec fuseau marketplace et UTC technique
-  - **Terminé quand :** Execution automatisee avec journal
+  - **Terminé quand :** Cron root à 6 h 20 pour la veille UTC. La réussite du 11 octobre est attendue après 9 h 00, pas à 6 h 20
 - [ ] **J02-09 [P0]** Tester sauvegarde et restauration SQLite
   - **Terminé quand :** Restauration integre et verifiee
 - [ ] **J02-10 [P1]** Mettre en place controle de couverture par metrique
-  - **Terminé quand :** Objectif >=95% sur donnees techniquement disponibles
+  - **Terminé quand :** Les 29 journées du 10 septembre au 8 octobre sont reprises, y compris le 10 septembre partiel. Une journée n’est complète que pour les annonces qui existaient ce jour-là
 
 ## Critères de sortie du jalon
 - [ ] Tous les éléments P0 ont une preuve de réalisation.
-- [ ] Les limites et problèmes non résolus sont documentés.
+- [x] Les limites et problèmes non résolus sont documentés.
 - [ ] Les livrables sont versionnés et reproductibles.
-- [ ] Décision explicite : poursuivre, corriger ou reporter.
+- [x] Décision explicite : poursuivre, corriger ou reporter.
 
 ## Notes / décisions
-- Date de validation :
-- Responsable :
-- Risques ouverts :
+- Date : 10 octobre 2026, jalon non clos
+- Décision : ne pas lancer les 29 journées tant que le quota est à 0. Après 9 h 00 le 11 octobre, une journée par passage.
+- Risques ouverts : le relevé de 6 h 20 partage la fenêtre déjà épuisée ; la couverture trafic reste incomplète.
 
 ## J03 — V1 diagnostic explicable
 
@@ -219,9 +259,9 @@ Clôture automatique, prix dynamiques, optimisation automatique du taux publicit
 ## TODO détaillée
 
 - [ ] **J03-01 [P0]** Calculer impressions par jour exploitable et vues sur periodes comparables
-  - **Terminé quand :** Metriques avec denominateurs et qualite explicites
+  - **Terminé quand :** CP11a. Jours observés, impressions, vues et qualité explicites, sans attendre les frais publicitaires
 - [ ] **J03-02 [P0]** Calculer ventes, marge contributive reelle et projetee
-  - **Terminé quand :** Frais CPS reels sur ventes attribuees et scenario global previsionnel
+  - **Terminé quand :** CP11b. La marge prévisionnelle est nommée comme telle. La marge nette attend un montant publicitaire eBay
 - [ ] **J03-03 [P0]** Historiser disponibilite fournisseur et changements de prix/contenu
   - **Terminé quand :** Periodes de transition et indisponibilite reconnues
 - [ ] **J03-04 [P0]** Implementer LOW_VISIBILITY, LOW_ATTRACTIVENESS, LOW_CONVERSION
@@ -233,7 +273,7 @@ Clôture automatique, prix dynamiques, optimisation automatique du taux publicit
 - [ ] **J03-07 [P1]** Comparer par categorie uniquement si cohortes suffisantes
   - **Terminé quand :** Pas de percentiles trompeurs
 - [ ] **J03-08 [P0]** Produire rapport CLI ou tableau minimal triable
-  - **Terminé quand :** Liste actionable et justification par annonce
+  - **Terminé quand :** CP11a. Annonce, marketplace, jours observés, impressions, vues, ventes, disponibilité et diagnostic provisoire. Aucun retrait
 - [ ] **J03-09 [P0]** Tester cas limites zero vs missing, listing jeune, fournisseur indisponible
   - **Terminé quand :** Tests unitaires des decisions
 
@@ -244,9 +284,10 @@ Clôture automatique, prix dynamiques, optimisation automatique du taux publicit
 - [ ] Décision explicite : poursuivre, corriger ou reporter.
 
 ## Notes / décisions
+- Pas commencé pour le rapport. Les séries d’observation existent déjà et suffisent pour CP11a. La marge nette et les retraits non.
 - Date de validation :
 - Responsable :
-- Risques ouverts :
+- Risques ouverts : une marge prévisionnelle ne doit pas être présentée comme une marge nette.
 
 ## J04 — Evaluation economique du retrait
 
@@ -261,9 +302,9 @@ Clôture automatique, prix dynamiques, optimisation automatique du taux publicit
 - [ ] **J04-02 [P0]** Evaluer limites catalogue, cout de maintenance, erreurs fournisseur, risque compte
   - **Terminé quand :** Cout d opportunite et risque operationnel qualifies
 - [ ] **J04-03 [P0]** Distinguer dormant sans cout, optimisable, a risque, deficitaire
-  - **Terminé quand :** Arbre de decision economique
+  - **Terminé quand :** Le diagnostic de fonctionnement reste distinct de la décision de retrait
 - [ ] **J04-04 [P0]** Definir gates de retrait : donnees, disponibilite, prix, ventes, modifications recentes
-  - **Terminé quand :** Regles versionnees et justifiables
+  - **Terminé quand :** `REVIEW_CANDIDATE` avant `REMOVE_CANDIDATE`. Validation humaine obligatoire. Aucun retrait sur les seules faibles impressions
 - [ ] **J04-05 [P0]** Definir 60 jours exploitables / 90 et 3 evaluations comme hypotheses a calibrer
   - **Terminé quand :** Seuils valides sur distributions reelles
 - [ ] **J04-06 [P0]** Construire workflow de validation humaine + reverification juste avant cloture
