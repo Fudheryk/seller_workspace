@@ -512,6 +512,26 @@ def upsert_discovered_listing(
                 timestamp,
             ),
         )
+    from projects.seller_workspace.services.ebay.performance_collection import record_listing_observation
+
+    record_listing_observation(
+        observation.shop_id,
+        observation.ebay_id,
+        {
+            "sale_price": values["price"],
+            "title": values["title"],
+            "category_id": values["category_id"],
+            "category_name": values["category_name"],
+            "aspects": (
+                json.dumps(observation.raw.get("aspects"), ensure_ascii=False, sort_keys=True)
+                if isinstance(observation.raw, dict) and observation.raw.get("aspects")
+                else None
+            ),
+        },
+        observed_at=timestamp,
+        source=observation.channel,
+        database=database,
+    )
     result = get_discovered_listing(observation.shop_id, observation.ebay_id, database=database)
     if result is None:  # pragma: no cover - guarded by the successful upsert
         raise RuntimeError("discovered listing was not persisted")

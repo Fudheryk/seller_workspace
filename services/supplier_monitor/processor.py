@@ -7,6 +7,7 @@ from projects.seller_workspace.core.database import DATABASE, connect_database
 from projects.seller_workspace.core.logging import LogLevel, console
 from projects.seller_workspace.product.crawl_history import record_observations
 from projects.seller_workspace.services.ebay.automatic_sync import request_product_delta_sync
+from projects.seller_workspace.services.ebay.performance_collection import record_supplier_offer
 from projects.seller_workspace.services.supplier_monitor.repository import initialize_schema
 
 
@@ -28,8 +29,8 @@ def process_pending_observations(
             """
             SELECT observation.id, observation.jobId, observation.productId,
                    observation.provider, observation.resultState,
-                   observation.price, observation.currency, observation.quantity,
-                   observation.title, observation.observedAt
+                   observation.price, observation.shippingPrice, observation.currency,
+                   observation.quantity, observation.title, observation.observedAt
             FROM supplierMonitorObservations observation
             WHERE observation.applyStatus='pending'
             ORDER BY observation.receivedAt, observation.id
@@ -45,6 +46,7 @@ def process_pending_observations(
                 provider,
                 result_state,
                 price,
+                shipping_price,
                 currency,
                 quantity,
                 title,
@@ -93,10 +95,7 @@ def process_pending_observations(
                 """,
                 (current, current, int(job_id)),
             )
-            commerce_changed = (
-                float(product[0] or 0) != next_price
-                or int(product[1] or 0) != next_quantity
-            )
+            commerce_changed = float(product[0] or 0) != next_price or int(product[1] or 0) != next_quantity
             applied.append(
                 (
                     int(product_id),
@@ -107,12 +106,28 @@ def process_pending_observations(
                     next_title,
                     int(observed_at),
                     str(currency or ""),
+                    shipping_price,
                     commerce_changed,
                 )
             )
 
+    for product_id, _provider, _state, price, _quantity, _title, observed_at, _currency, shipping, _changed in applied:
+        try:
+            record_supplier_offer(
+                product_id,
+                price=price,
+                shipping=shipping,
+                observed_at=observed_at,
+                source="supplier_monitor",
+                database=database,
+            )
+        except Exception as exc:
+            console(
+                LogLevel.ERROR,
+                f"Could not record supplier offer for product {product_id}: {exc}",
+            )
     if record_history:
-        for product_id, provider, state, price, quantity, title, observed_at, currency, _changed in applied:
+        for product_id, provider, state, price, quantity, title, observed_at, currency, _shipping, _changed in applied:
             try:
                 record_observations(
                     product_id=product_id,
@@ -143,9 +158,7 @@ def process_pending_observations(
     changed_product_ids = [row[0] for row in applied if row[-1]]
     if changed_product_ids:
         try:
-            request_product_delta_sync(
-                changed_product_ids, now=current, database=database
-            )
+            request_product_delta_sync(changed_product_ids, now=current, database=database)
         except Exception as exc:
             # Supplier observations are durable and must not be retried merely
             # because the downstream eBay scheduler is temporarily unavailable.
@@ -154,9 +167,7 @@ def process_pending_observations(
 
 
 def _update_tracking(conn, product_id: int, available: bool, verified_at: int) -> None:
-    if not conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='trackings'"
-    ).fetchone():
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trackings'").fetchone():
         return
     latest = conn.execute(
         "SELECT id, available FROM trackings WHERE productId=? ORDER BY id DESC LIMIT 1",

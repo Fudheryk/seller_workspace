@@ -376,6 +376,20 @@ dernieres sauvegardes Drive et y envoie la nouvelle archive. Sans argument.
 projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.backup_project
 ```
 
+### `projects/seller_workspace/scripts/maintenance/collect_listing_performance.py`
+
+Lit les impressions, les vues et les ventes pour chaque boutique eBay active.
+Sans date, la journee collectee est la veille. `--from` et `--to` reprennent
+une periode. Une valeur absente n'est pas enregistree comme zero. Un echec
+est audite puis repris a +5, +10, +15 et +30 minutes par le passage toutes
+les 5 minutes, un jour a la fois. Le prix de
+vente, le titre, la categorie et le cout fournisseur sont enregistres
+par les flux existants quand ils changent. **Ecriture en base.**
+
+```bash
+projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.collect_listing_performance
+```
+
 ### `projects/seller_workspace/scripts/maintenance/update_quantity.py`
 
 Force `quantity=0` pour tous les produits actuellement `online=0`. Sans
