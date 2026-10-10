@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PYTHON_BIN="${PYTHON_BIN:-.venv/bin/python}"
+PYTHON_BIN="${PYTHON_BIN:-projects/.venv/bin/python}"
 PATHS=(projects/gateway projects/seller_workspace projects/thai_english projects/breakout_ai_public)
 MYPY_PATHS=(projects/seller_workspace/core/conversions.py projects/seller_workspace/core/url_utils.py projects/seller_workspace/core/reference_codes.py projects/seller_workspace/providers/result.py projects/seller_workspace/shop/billing.py)
 

@@ -24,7 +24,7 @@ def load_env_file(path: Path) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
-load_env_file(PROJECT_ROOT / ".env")
+load_env_file(PROJECT_ROOT / "projects" / ".env")
 
 from projects.seller_workspace.services.ebay.active_inventory_report import (  # noqa: E402
     EbayActiveInventoryReportClient,

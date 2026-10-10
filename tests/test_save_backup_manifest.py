@@ -17,8 +17,8 @@ def test_backup_manifest_includes_required_project_files():
     assert "projects/gateway/pytest.ini" in files
     assert "projects/dev/.coveragerc" in files
     assert "projects/dev/.flake8" in files
-    assert ".gitignore" in files
-    assert ".env" in files
+    assert "projects/.gitignore" in files
+    assert "projects/.env" in files
     assert "projects/seller_workspace/data/aliexpress_tokens.json" in files
     assert "projects/seller_workspace/core/paths.py" in files
     assert "projects/seller_workspace/core/reference_codes.py" in files
@@ -76,6 +76,7 @@ def test_backup_manifest_excludes_runtime_and_large_generated_dirs():
     files = save.filesToSave()
 
     excluded_roots = {
+        ".git",
         ".venv",
         ".pytest_cache",
         "__pycache__",

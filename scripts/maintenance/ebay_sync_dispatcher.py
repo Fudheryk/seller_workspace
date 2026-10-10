@@ -21,7 +21,7 @@ def load_env_file(path: Path) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
-load_env_file(PROJECT_ROOT / ".env")
+load_env_file(PROJECT_ROOT / "projects" / ".env")
 
 from projects.seller_workspace.product.runner import scrape_selected_products  # noqa: E402
 from projects.seller_workspace.product.scrape_retry import fetch_due_scrape_retries  # noqa: E402

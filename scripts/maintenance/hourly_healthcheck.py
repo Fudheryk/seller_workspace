@@ -93,7 +93,7 @@ def run_command_check(name: str, command: list[str], timeout_seconds: int) -> Ch
 
 def run_billing_dispatch_check(timeout_seconds: int) -> CheckResult:
     cmd = [
-        str(PROJECT_ROOT / ".venv" / "bin" / "python"),
+        str(PROJECT_ROOT / "projects" / ".venv" / "bin" / "python"),
         str(PROJECT_ROOT / "scripts" / "maintenance" / "billing_dispatch.py"),
         "--dry-run",
     ]
@@ -159,7 +159,7 @@ def send_ok_email(recipient: str, checks: list[CheckResult]):
 
 
 def main(argv=None):
-    load_env_file(PROJECT_ROOT / ".env")
+    load_env_file(PROJECT_ROOT / "projects" / ".env")
     parser = argparse.ArgumentParser(description="Hourly healthcheck for Google Sheet endpoints and billing dispatch.")
     parser.add_argument("--base-url", default=os.getenv("HEALTHCHECK_BASE_URL", "http://127.0.0.1:5000"))
     parser.add_argument("--timeout", type=int, default=int(os.getenv("HEALTHCHECK_TIMEOUT", "120")))
@@ -174,7 +174,7 @@ def main(argv=None):
         run_command_check(
             "py_compile_actions",
             [
-                str(PROJECT_ROOT / ".venv" / "bin" / "python"),
+                str(PROJECT_ROOT / "projects" / ".venv" / "bin" / "python"),
                 "-m",
                 "py_compile",
                 str(PROJECT_ROOT / "scripts" / "app_actions" / "refreshProductsSheet.py"),

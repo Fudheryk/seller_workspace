@@ -21,7 +21,7 @@ def load_env_file(path: Path) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
-load_env_file(PROJECT_ROOT / ".env")
+load_env_file(PROJECT_ROOT / "projects" / ".env")
 
 from projects.seller_workspace.core.database import DATABASE, sqlite3  # noqa: E402
 from projects.seller_workspace.services.ebay.accounts import is_shop_api_enabled  # noqa: E402

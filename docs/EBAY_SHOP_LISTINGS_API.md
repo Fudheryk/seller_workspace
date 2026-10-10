@@ -97,7 +97,7 @@ et le dernier audit API persistant. Elle est idempotente et n'appelle jamais
 eBay:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/backfill_ebay_discovered_listings.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/backfill_ebay_discovered_listings.py \
   --shop-id 1
 ```
 

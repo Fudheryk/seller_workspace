@@ -21,7 +21,7 @@ def load_env_file(path: Path):
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
-load_env_file(PROJECT_ROOT / ".env")
+load_env_file(PROJECT_ROOT / "projects" / ".env")
 
 from projects.seller_workspace.core.logging import LogLevel, console  # noqa: E402
 from projects.seller_workspace.shop.billing_dispatch import dispatch_billing  # noqa: E402

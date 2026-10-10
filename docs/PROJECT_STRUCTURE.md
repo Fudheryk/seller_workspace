@@ -7,7 +7,7 @@ Product code is grouped under `projects/`:
 - `projects/thai_english`: Thai2English crawl and distributed job processing;
 - `projects/breakout_ai_public`: independent public static site deployment.
 
-The repository root only keeps Git, the virtualenv and `.env`. What still spans more than one product:
+`/home/frederic/project` only contains `projects/`. The infra checkout lives in that directory: gateway, dev tooling, `.env` and `.venv`. What still spans more than one product:
 
 - `projects/gateway`: Flask process that registers every product (`python -m projects.gateway.app`), plus its systemd unit
 - `projects/dev`: shared virtualenv requirements, lint and coverage settings

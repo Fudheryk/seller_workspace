@@ -15,8 +15,8 @@ BACKUP_KEEP_COUNT = 14
 
 ROOT_BACKUP_EXTENSIONS = (".py", ".sh")
 ROOT_BACKUP_FILES = [
-    ".env",
-    ".gitignore",
+    "projects/.env",
+    "projects/.gitignore",
     "projects/dev/.flake8",
     "projects/dev/.coveragerc",
     "projects/dev/pyproject.toml",
@@ -35,6 +35,7 @@ BACKUP_DIRECTORIES = [
 ]
 EXCLUDED_DIRECTORIES = {
     ".pytest_cache",
+    ".git",
     ".venv",
     "__pycache__",
     "backups",

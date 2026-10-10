@@ -226,8 +226,8 @@ fi
 
 section "Useful next commands"
 cat <<EOF
-.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --auth-url
-.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'CODE_OU_URL_DE_REDIRECTION'
-.venv/bin/python -m projects.seller_workspace.scripts.maintenance.refresh_aliexpress_token
+projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --auth-url
+projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'CODE_OU_URL_DE_REDIRECTION'
+projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.refresh_aliexpress_token
 projects/seller_workspace/scripts/diagnostics/diagnose_ae_token.sh $SINCE_DATE
 EOF

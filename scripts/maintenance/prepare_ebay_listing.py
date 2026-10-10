@@ -21,7 +21,7 @@ def load_env_file(path: Path) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
-load_env_file(PROJECT_ROOT / ".env")
+load_env_file(PROJECT_ROOT / "projects" / ".env")
 
 from projects.seller_workspace.services.ebay.listing.models import ListingContractError  # noqa: E402
 from projects.seller_workspace.services.ebay.listing.repository import create_listing_draft  # noqa: E402

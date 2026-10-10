@@ -37,7 +37,7 @@ def _print_human_steps() -> None:
     print("2. Se connecter au compte vendeur et autoriser l'application.")
     print("3. Copier l'URL finale de redirection, ou seulement le parametre code.")
     print("4. Lancer:")
-    print("   .venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'CODE_OU_URL_DE_REDIRECTION'")
+    print("   projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'CODE_OU_URL_DE_REDIRECTION'")
 
 
 def create_token(code: str) -> int:

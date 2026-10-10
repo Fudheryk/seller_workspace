@@ -13,7 +13,7 @@ reautoriser l'application avec le compte vendeur AliExpress.
 1. Afficher l'URL d'autorisation:
 
 ```bash
-.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --auth-url
+projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --auth-url
 ```
 
 2. Ouvrir l'URL dans un navigateur.
@@ -25,7 +25,7 @@ reautoriser l'application avec le compte vendeur AliExpress.
 5. Creer les nouveaux tokens:
 
 ```bash
-.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'CODE_OU_URL_DE_REDIRECTION'
+projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'CODE_OU_URL_DE_REDIRECTION'
 ```
 
 Le script met a jour `projects/seller_workspace/data/aliexpress_tokens.json` de facon atomique.
@@ -33,7 +33,7 @@ Le script met a jour `projects/seller_workspace/data/aliexpress_tokens.json` de 
 ## Verifier le refresh automatique
 
 ```bash
-.venv/bin/python -m projects.seller_workspace.scripts.maintenance.refresh_aliexpress_token
+projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.refresh_aliexpress_token
 ```
 
 Le log doit afficher:

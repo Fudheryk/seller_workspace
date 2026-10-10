@@ -27,7 +27,7 @@ Depuis `/home/frederic/project`:
 
 ```bash
 .venv/bin/pip install -r requirements.txt
-.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_schema.py
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_schema.py
 sudo systemctl restart project-flask.service
 ```
 
@@ -37,7 +37,7 @@ après un déploiement; ses créations de tables sont idempotentes.
 Vérifier la connexion OAuth du shop:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py \
   status --shop-id 1
 ```
 
@@ -45,21 +45,21 @@ Si le compte n'est pas connecté, générer un lien à usage unique, l'ouvrir et
 autoriser l'application avec le compte vendeur:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py \
   connect-url --shop-id 1
 ```
 
 Puis contrôler les scopes, policies et emplacements sans écriture eBay:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/check_ebay_seller_readiness.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/check_ebay_seller_readiness.py \
   --shop-id 1
 ```
 
 Enregistrer les identifiants réellement affichés par cette commande:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/configure_ebay_seller_marketplace.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/configure_ebay_seller_marketplace.py \
   --shop-id 1 \
   --payment-policy-id PAYMENT_POLICY_ID \
   --fulfillment-policy-id FULFILLMENT_POLICY_ID \
@@ -71,7 +71,7 @@ Enregistrer les identifiants réellement affichés par cette commande:
 Marquer l'intégration comme validée après le test eBay de bout en bout:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_shop.py configure \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_shop.py configure \
   --shop-id 1 \
   --integration-validated yes
 ```
@@ -148,7 +148,7 @@ avec la section suivante.
 Générer le prompt autonome:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/prepare_ebay_product_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/prepare_ebay_product_draft.py \
   --product-draft-id 2 \
   --marketplace EBAY_FR \
   --stage category-prompt \
@@ -177,7 +177,7 @@ Format attendu:
 Relire la syntaxe JSON:
 
 ```bash
-.venv/bin/python -m json.tool \
+projects/.venv/bin/python -m json.tool \
   projects/seller_workspace/var/ebay_listing_dev/product_2_category_response.json
 ```
 
@@ -187,7 +187,7 @@ feuille dans l'arbre eBay. Seule cette catégorie est ensuite chargée avec ses
 aspects:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/prepare_ebay_product_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/prepare_ebay_product_draft.py \
   --product-draft-id 2 \
   --marketplace EBAY_FR \
   --stage listing-prompt \
@@ -213,7 +213,7 @@ Enregistrer uniquement le JSON retourné:
 ```bash
 nano projects/seller_workspace/var/ebay_listing_dev/product_2_listing_response.json
 
-.venv/bin/python -m json.tool \
+projects/.venv/bin/python -m json.tool \
   projects/seller_workspace/var/ebay_listing_dev/product_2_listing_response.json
 ```
 
@@ -225,7 +225,7 @@ des liens Markdown.
 Valider les deux réponses et créer le brouillon interne:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/prepare_ebay_product_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/prepare_ebay_product_draft.py \
   --product-draft-id 2 \
   --shop-id 1 \
   --marketplace EBAY_FR \
@@ -245,14 +245,14 @@ il est distinct du `productDraftId`.
 Afficher le snapshot et l'historique:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
   show --draft-id 2
 ```
 
 Si tout est exact, valider. Le Validator Python est réexécuté avant l'écriture:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
   accept --draft-id 2 \
   --reviewer frederic \
   --comment "Checked against the captured product page"
@@ -262,13 +262,13 @@ Pour corriger, exporter, modifier uniquement le snapshot éditable, puis
 soumettre la correction avec sa preuve:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
   export --draft-id 2 \
   --output-json projects/seller_workspace/var/ebay_listing_dev/draft_2_review.json
 
 nano projects/seller_workspace/var/ebay_listing_dev/draft_2_review.json
 
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
   correct --draft-id 2 \
   --reviewer frederic \
   --comment "MPN checked on the physical product label" \
@@ -278,7 +278,7 @@ nano projects/seller_workspace/var/ebay_listing_dev/draft_2_review.json
 Contrôle final obligatoire:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
   show --draft-id 2
 ```
 
@@ -295,7 +295,7 @@ Après installation du schéma et un premier refresh du shop, vérifier le calcu
 et le payload sans aucune écriture eBay:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/create_ebay_item_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/create_ebay_item_draft.py \
   dry-run --draft-id 2 --condition NEW
 ```
 
@@ -319,7 +319,7 @@ La commande suivante crée un brouillon vendeur relisible dans le parcours eBay.
 Elle ne publie jamais l'annonce:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/create_ebay_item_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/create_ebay_item_draft.py \
   submit \
   --draft-id 2 \
   --condition NEW \
@@ -347,7 +347,7 @@ créer un doublon.
 Contrôler l'état local sans écriture eBay:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/create_ebay_item_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/create_ebay_item_draft.py \
   status --draft-id 2
 ```
 

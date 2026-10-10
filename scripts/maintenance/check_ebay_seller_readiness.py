@@ -21,7 +21,7 @@ def load_env_file(path: Path) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
-load_env_file(PROJECT_ROOT / ".env")
+load_env_file(PROJECT_ROOT / "projects" / ".env")
 
 from projects.seller_workspace.services.ebay.client import EbayApiError, EbayConfigurationError  # noqa: E402
 from projects.seller_workspace.services.ebay.listing.readiness import SellerReadinessReport, check_seller_readiness  # noqa: E402

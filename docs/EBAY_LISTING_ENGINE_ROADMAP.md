@@ -189,7 +189,7 @@ projects/seller_workspace/var/ebay_listing_dev/
 Une commande unique chargera ces fichiers:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/prepare_ebay_listing.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/prepare_ebay_listing.py \
   --shop-id 1 \
   --marketplace EBAY_GB \
   --input-json projects/seller_workspace/var/ebay_listing_dev/input.json \
@@ -437,7 +437,7 @@ generation et la review des brouillons internes.
 Diagnostic du compte test:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/check_ebay_seller_readiness.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/check_ebay_seller_readiness.py \
   --shop-id 1
 ```
 
@@ -451,7 +451,7 @@ puis enregistrer explicitement le choix (sans `--enable` pour le garder
 desactive):
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/configure_ebay_seller_marketplace.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/configure_ebay_seller_marketplace.py \
   --shop-id 1 \
   --payment-policy-id ID_PAIEMENT \
   --fulfillment-policy-id ID_EXPEDITION \
@@ -843,14 +843,14 @@ la publication pour ce shop.
 Consultation de la configuration interne (cette commande ne publie rien):
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_shop.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_shop.py \
   status --shop-id 11
 ```
 
 Exemple validant l'intégration eBay:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_shop.py configure \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_shop.py configure \
   --shop-id 11 \
   --integration-validated yes
 ```

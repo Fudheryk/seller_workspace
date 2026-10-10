@@ -27,7 +27,7 @@ def load_env_file(path: Path) -> None:
             os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
-load_env_file(PROJECT_ROOT / ".env")
+load_env_file(PROJECT_ROOT / "projects" / ".env")
 
 from projects.seller_workspace.core.database import DATABASE  # noqa: E402
 from projects.seller_workspace.services.ebay.accounts import get_shop_connection, get_valid_access_token  # noqa: E402

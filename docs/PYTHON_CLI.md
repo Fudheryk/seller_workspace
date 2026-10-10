@@ -9,7 +9,7 @@ virtualenv:
 
 ```bash
 cd /home/frederic/project
-.venv/bin/python chemin/commande.py --help
+projects/.venv/bin/python chemin/commande.py --help
 ```
 
 Les commandes marquees **ecriture externe** modifient une Google Sheet, eBay,
@@ -40,7 +40,7 @@ email. La commande synchronise la configuration du listing depuis Google Sheet,
 mais ne declenche ni scraping ni publication API eBay. **Ecriture externe.**
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/app_actions/generateExportShop.py --token SHOP_TOKEN
+projects/.venv/bin/python projects/seller_workspace/scripts/app_actions/generateExportShop.py --token SHOP_TOKEN
 ```
 
 Arguments communs: `--token` identifie le shop, `--test` active le mode test
@@ -53,7 +53,7 @@ puis reecrit les donnees calculees dans Google Sheet. Ne lance pas le dispatcher
 eBay. **Ecriture externe.**
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/app_actions/refreshProductsSheet.py --token SHOP_TOKEN
+projects/.venv/bin/python projects/seller_workspace/scripts/app_actions/refreshProductsSheet.py --token SHOP_TOKEN
 ```
 
 ### `projects/seller_workspace/scripts/app_actions/refreshCatalogsSheet.py`
@@ -61,7 +61,7 @@ eBay. **Ecriture externe.**
 Regenere l'onglet Catalogues d'un shop depuis SQLite. **Ecriture externe.**
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/app_actions/refreshCatalogsSheet.py --token SHOP_TOKEN
+projects/.venv/bin/python projects/seller_workspace/scripts/app_actions/refreshCatalogsSheet.py --token SHOP_TOKEN
 ```
 
 ### `projects/seller_workspace/scripts/app_actions/generateLinksSheet.py`
@@ -70,7 +70,7 @@ Genere les URL produit AliExpress depuis l'onglet dedie, puis les ecrit dans la
 Google Sheet. Utilise les tokens AliExpress enregistres. **Ecriture externe.**
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/app_actions/generateLinksSheet.py --token SHOP_TOKEN
+projects/.venv/bin/python projects/seller_workspace/scripts/app_actions/generateLinksSheet.py --token SHOP_TOKEN
 ```
 
 ### `projects/seller_workspace/scripts/app_actions/alertRestock.py`
@@ -80,7 +80,7 @@ envoie les alertes email et met a jour leur etat. Sans argument. **Ecriture
 externe.**
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/app_actions/alertRestock.py
+projects/.venv/bin/python projects/seller_workspace/scripts/app_actions/alertRestock.py
 ```
 
 ### `projects/seller_workspace/scripts/app_actions/crawl_website.py`
@@ -90,7 +90,7 @@ nouveaux produits trouves. Sans argument. Ce crawl est distinct du scraping
 prix/stock. **Ecriture en base.**
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/app_actions/crawl_website.py
+projects/.venv/bin/python projects/seller_workspace/scripts/app_actions/crawl_website.py
 ```
 
 ## Administration et synchronisation eBay
@@ -102,7 +102,7 @@ Installe de manière idempotente les comptes web, les associations utilisateur
 le statut actif des shops.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/init_web_auth_schema.py
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_web_auth_schema.py
 ```
 
 ### `projects/seller_workspace/scripts/maintenance/manage_web_users.py`
@@ -117,16 +117,16 @@ shops autorisés ni OAuth eBay.
 ```bash
 read -rsp 'Mot de passe initial: ' WEB_USER_PASSWORD && echo
 export WEB_USER_PASSWORD
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_web_users.py create \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_web_users.py create \
   --email vendeur@example.com --shop-id 1 --shop-id 11
 unset WEB_USER_PASSWORD
 
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_web_users.py show \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_web_users.py show \
   --email vendeur@example.com
 
 read -rsp 'Nouveau mot de passe: ' WEB_USER_PASSWORD && echo
 export WEB_USER_PASSWORD
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_web_users.py reset-password \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_web_users.py reset-password \
   --email vendeur@example.com
 unset WEB_USER_PASSWORD
 ```
@@ -143,7 +143,7 @@ longueur Taxonomy, invalide uniquement le cache derive des aspects; la
 categorie choisie sera rechargee paresseusement au prochain prompt.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_schema.py
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_schema.py
 ```
 
 ### `projects/seller_workspace/scripts/maintenance/init_ebay_automatic_sync_schema.py`
@@ -152,7 +152,7 @@ Installe les parametres de synchronisation automatique et la file persistante
 des retries CAPTCHA. Cree une sauvegarde SQLite avant la migration.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_automatic_sync_schema.py
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_automatic_sync_schema.py
 ```
 
 ### `projects/seller_workspace/scripts/maintenance/diagnose_ebay_taxonomy_cache.py`
@@ -163,7 +163,7 @@ La commande est en lecture seule; `--marketplace` filtre le rapport et `--json`
 produit une sortie exploitable par une machine.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/diagnose_ebay_taxonomy_cache.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/diagnose_ebay_taxonomy_cache.py \
   --marketplace EBAY_FR
 ```
 
@@ -180,8 +180,8 @@ Administre la connexion OAuth vendeur et le coupe-circuit API d'un shop.
 - `deactivate --shop-id ID`: coupe l'API et restaure le mode CSV.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py status --shop-id 11
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py status --shop-id 11
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py \
   schedule-discovery --shop-id 1
 ```
 
@@ -198,7 +198,7 @@ Administre l'interrupteur distinct de mise a jour prix/stock toutes les 12 h.
 - `disable --shop-id ID`: coupe l'automatisation sans toucher au CSV ni a OAuth.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py \
   enable --shop-id 11 --confirm ENABLE-AUTO-11
 ```
 
@@ -215,7 +215,7 @@ cron avec `flock`; il ne realise pas de crawl global. **Ecriture eBay uniquement
 pour les shops dont la synchronisation API est active.**
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/ebay_sync_dispatcher.py
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/ebay_sync_dispatcher.py
 ```
 
 ### `projects/seller_workspace/scripts/maintenance/refresh_active_shop_sheets.py`
@@ -227,8 +227,8 @@ permet de cibler un seul shop actif. Un refresh signale les changements au
 dispatcher, mais ne fait lui-meme aucun appel eBay. **Ecriture externe.**
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/refresh_active_shop_sheets.py
-.venv/bin/python projects/seller_workspace/scripts/maintenance/refresh_active_shop_sheets.py --shop-id 11
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/refresh_active_shop_sheets.py
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/refresh_active_shop_sheets.py --shop-id 11
 ```
 
 ### `projects/seller_workspace/scripts/maintenance/scheduled_ebay_sync.py`
@@ -238,7 +238,7 @@ manuel et envoie donc le CSV sans scraping. Elle n'est plus planifiee; utiliser
 le dispatcher pour la synchronisation API automatique.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/scheduled_ebay_sync.py --shop-id 11
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/scheduled_ebay_sync.py --shop-id 11
 ```
 
 ### `projects/seller_workspace/scripts/maintenance/check_ebay_seller_readiness.py`
@@ -249,8 +249,8 @@ une marketplace différente de la plateforme historique du shop. `--json`
 produit un rapport exploitable par une machine.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/check_ebay_seller_readiness.py --shop-id 1 --json
-.venv/bin/python projects/seller_workspace/scripts/maintenance/check_ebay_seller_readiness.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/check_ebay_seller_readiness.py --shop-id 1 --json
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/check_ebay_seller_readiness.py \
   --shop-id 1 --marketplace EBAY_DE --json
 ```
 
@@ -264,7 +264,7 @@ destiné à l'enrôlement et ne doit pas être appelé par le dispatcher réguli
 `--refresh` ignore uniquement le cache mémoire de quinze minutes.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/discover_ebay_seller_marketplaces.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/discover_ebay_seller_marketplaces.py \
   --shop-id 1
 ```
 
@@ -279,7 +279,7 @@ US; sinon la plateforme historique du shop est utilisée. **Lecture eBay et
 ecriture SQLite.**
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/configure_ebay_seller_marketplace.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/configure_ebay_seller_marketplace.py \
   --shop-id 1 --marketplace EBAY_DE \
   --payment-policy-id ID --fulfillment-policy-id ID \
   --return-policy-id ID --inventory-location-key KEY --enable
@@ -304,7 +304,7 @@ canonique; `--llm-mode mock|api` choisit le fournisseur. En mode mock,
 saisies par le developpeur. `--persist --shop-id ID` enregistre le brouillon.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/prepare_ebay_listing.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/prepare_ebay_listing.py \
   --input-json input.json --llm-mode mock \
   --category-response-json category.json \
   --listing-response-json listing.json --persist --shop-id 1
@@ -319,8 +319,8 @@ vendeur (`--code`) contre de nouveaux tokens, puis les sauvegarde. **Ecriture
 externe et locale.**
 
 ```bash
-.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --auth-url
-.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'CODE_OU_URL'
+projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --auth-url
+projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'CODE_OU_URL'
 ```
 
 ### `projects/seller_workspace/scripts/maintenance/refresh_aliexpress_token.py`
@@ -330,7 +330,7 @@ Options: `--tokens-path`, `--alert-path`, `--email-state-path`. Normalement lanc
 par cron. **Ecriture externe et locale.**
 
 ```bash
-.venv/bin/python -m projects.seller_workspace.scripts.maintenance.refresh_aliexpress_token
+projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.refresh_aliexpress_token
 ```
 
 ### `projects/seller_workspace/scripts/checks/ae_scrap_manual.py`
@@ -339,7 +339,7 @@ Diagnostic reel d'un produit AliExpress avec les tokens courants. Prend une URL
 produit positionnelle et ne modifie pas le catalogue.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/checks/ae_scrap_manual.py 'https://www.aliexpress.com/item/ID.html'
+projects/.venv/bin/python projects/seller_workspace/scripts/checks/ae_scrap_manual.py 'https://www.aliexpress.com/item/ID.html'
 ```
 
 ## Scraping, maintenance et supervision
@@ -352,8 +352,8 @@ puis les convertit vers `https://w3line.pro:2590/` et `w3line.pro`. Sans
 elle refuse les collisions, sauvegarde SQLite puis effectue la migration.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/migrate_internal_product_urls.py
-.venv/bin/python projects/seller_workspace/scripts/maintenance/migrate_internal_product_urls.py --apply
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/migrate_internal_product_urls.py
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/migrate_internal_product_urls.py --apply
 ```
 
 ### `projects/seller_workspace/scripts/maintenance/scrap_all_products.py`
@@ -363,7 +363,7 @@ reste disponible manuellement. `--test` limite le volume, `--product_type`
 selectionne un type et `-v/--verbose` ajuste les logs. **Ecriture en base.**
 
 ```bash
-.venv/bin/python -m projects.seller_workspace.scripts.maintenance.scrap_all_products --test
+projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.scrap_all_products --test
 ```
 
 ### `projects/seller_workspace/scripts/maintenance/backup_project.py`
@@ -373,7 +373,7 @@ dernieres sauvegardes Drive et y envoie la nouvelle archive. Sans argument.
 **Ecriture externe et locale.**
 
 ```bash
-.venv/bin/python -m projects.seller_workspace.scripts.maintenance.backup_project
+projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.backup_project
 ```
 
 ### `projects/seller_workspace/scripts/maintenance/update_quantity.py`
@@ -382,7 +382,7 @@ Force `quantity=0` pour tous les produits actuellement `online=0`. Sans
 argument. **Modification directe de la base de production.**
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/update_quantity.py
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/update_quantity.py
 ```
 
 ### `projects/seller_workspace/scripts/maintenance/hourly_healthcheck.py`
@@ -392,7 +392,7 @@ Arguments: `--base-url`, `--timeout`, `--alert-email`; `--notify-ok` envoie auss
 un email lorsque tout va bien. **Peut envoyer un email.**
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/hourly_healthcheck.py --notify-ok
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/hourly_healthcheck.py --notify-ok
 ```
 
 ### `projects/seller_workspace/scripts/maintenance/billing_dispatch.py`
@@ -404,7 +404,7 @@ envoye, `--dry-run-email ADRESSE` envoie un apercu et
 externe en dehors du dry-run.**
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/billing_dispatch.py --date 2026-08-05 --dry-run
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/billing_dispatch.py --date 2026-08-05 --dry-run
 ```
 
 ### `projects/seller_workspace/scripts/maintenance/certificate_renewal_reminder.py`
@@ -414,7 +414,7 @@ Controle l'expiration du certificat et envoie les rappels echelonnes. Arguments:
 `--dry-run` affiche l'etat sans email.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/certificate_renewal_reminder.py --dry-run
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/certificate_renewal_reminder.py --dry-run
 ```
 
 ### `projects/seller_workspace/scripts/checks/analyze_crawl_history.py`
@@ -423,7 +423,7 @@ Produit un rapport JSON de fiabilite des observations. `--days` definit la
 fenetre et `--product-id` limite l'analyse a un produit.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/checks/analyze_crawl_history.py --days 31 --product-id 42
+projects/.venv/bin/python projects/seller_workspace/scripts/checks/analyze_crawl_history.py --days 31 --product-id 42
 ```
 
 ### `projects/seller_workspace/scripts/checks/manage_amazon_unconfirmed_sources.py`
@@ -436,9 +436,9 @@ et la limite disque de 250 Mio. Lecture locale, sauf `cleanup` qui peut supprime
 les captures expirees ou les plus anciennes.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/checks/manage_amazon_unconfirmed_sources.py list
-.venv/bin/python projects/seller_workspace/scripts/checks/manage_amazon_unconfirmed_sources.py list --product-id 54526 --limit 5
-.venv/bin/python projects/seller_workspace/scripts/checks/manage_amazon_unconfirmed_sources.py cleanup
+projects/.venv/bin/python projects/seller_workspace/scripts/checks/manage_amazon_unconfirmed_sources.py list
+projects/.venv/bin/python projects/seller_workspace/scripts/checks/manage_amazon_unconfirmed_sources.py list --product-id 54526 --limit 5
+projects/.venv/bin/python projects/seller_workspace/scripts/checks/manage_amazon_unconfirmed_sources.py cleanup
 gzip -dc data/amazon_unconfirmed/AAAAMMJJ/CAPTURE/attempt-1.html.gz > /tmp/amazon-attempt-1.html
 ```
 
@@ -453,7 +453,7 @@ puis l'importe comme base de migration en lecture seule. La commande ne modifie
 aucune annonce eBay.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/import_ebay_active_inventory_baseline.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/import_ebay_active_inventory_baseline.py \
   --shop-id 1 --timeout-seconds 180
 ```
 
@@ -463,7 +463,7 @@ Scrape une URL Amazon et affiche prix, stock et geolocalisation. Retourne un cod
 non nul si prix/stock ne sont pas confirmes. Effectue une requete reelle.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/checks/check_amazon.py 'https://www.amazon.co.uk/dp/ASIN'
+projects/.venv/bin/python projects/seller_workspace/scripts/checks/check_amazon.py 'https://www.amazon.co.uk/dp/ASIN'
 ```
 
 ### `projects/seller_workspace/scripts/maintenance/capture_ebay_amazon_sources.py`
@@ -482,9 +482,9 @@ appels; il est limite a 3. `--output-json` conserve un rapport sans HTML brut.
 Initialisation unique du schema, puis validation des cinq produits de reference:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_schema.py
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_schema.py
 
-.venv/bin/python projects/seller_workspace/scripts/maintenance/capture_ebay_amazon_sources.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/capture_ebay_amazon_sources.py \
   --urls-file projects/seller_workspace/examples/ebay_listing_dev/amazon_validation_urls.txt \
   --persist \
   --output-json projects/seller_workspace/var/ebay_listing_dev/amazon_validation_report.json
@@ -493,7 +493,7 @@ Initialisation unique du schema, puis validation des cinq produits de reference:
 Une fiche unique peut etre testee sans ecriture en base:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/capture_ebay_amazon_sources.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/capture_ebay_amazon_sources.py \
   --url 'https://www.amazon.co.uk/dp/B0FXG8GV2B'
 ```
 
@@ -530,7 +530,7 @@ est restaure uniquement s'il correspond a une image candidate capturee.
 Generation du premier prompt:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/prepare_ebay_product_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/prepare_ebay_product_draft.py \
   --product-draft-id 1 --marketplace EBAY_GB \
   --stage category-prompt \
   --output-prompt projects/seller_workspace/var/ebay_listing_dev/category_prompt.txt
@@ -549,7 +549,7 @@ Reponse attendue dans `category_response.json`:
 Generation du second prompt:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/prepare_ebay_product_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/prepare_ebay_product_draft.py \
   --product-draft-id 1 --marketplace EBAY_GB \
   --stage listing-prompt --llm-mode mock \
   --category-response-json projects/seller_workspace/var/ebay_listing_dev/category_response.json \
@@ -561,7 +561,7 @@ Le second JSON contient `title`, une `description` en texte brut, tous les
 `primary_image`. Enfin:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/prepare_ebay_product_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/prepare_ebay_product_draft.py \
   --product-draft-id 1 --shop-id 1 --marketplace EBAY_GB \
   --stage draft --llm-mode mock \
   --category-response-json projects/seller_workspace/var/ebay_listing_dev/category_response.json \
@@ -591,7 +591,7 @@ ni annonce. `validate` confirme d'abord que la catégorie est une feuille de
 l'arbre Taxonomy courant, puis ajoute une validation humaine:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_category_mapping.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_category_mapping.py \
   validate \
   --source-type amazon \
   --source-product-type 'tapis de course' \
@@ -604,7 +604,7 @@ réutilisable. Une catégorie différente ou une nouvelle version de l'arbre
 remet sa confiance à une validation. Pour consulter les compteurs:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_category_mapping.py list
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_category_mapping.py list
 ```
 
 `--database /chemin/base.db` se place avant la sous-commande. Dans l'extension,
@@ -621,10 +621,10 @@ publie jamais sur eBay. `show` affiche l'etat et l'historique immuable;
 `export` produit le snapshot JSON editable.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
   show --draft-id 2
 
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
   export --draft-id 2 \
   --output-json projects/seller_workspace/var/ebay_listing_dev/draft_2_review.json
 ```
@@ -632,7 +632,7 @@ publie jamais sur eBay. `show` affiche l'etat et l'historique immuable;
 Approuver sans correction declenche d'abord le Validator strict:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
   accept --draft-id 2 --reviewer frederic \
   --comment "Checked against the captured source"
 ```
@@ -643,7 +643,7 @@ uniquement pour l'aspect effectivement corrige et doit etre expliquee par le
 commentaire du reviewer:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
   correct --draft-id 2 --reviewer frederic \
   --comment "MPN checked on the physical product label" \
   --input-json projects/seller_workspace/var/ebay_listing_dev/draft_2_review.json
@@ -652,7 +652,7 @@ commentaire du reviewer:
 Rejeter conserve egalement un evenement immuable:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_draft.py \
   reject --draft-id 2 --reviewer frederic \
   --comment "Wrong product"
 ```
@@ -673,16 +673,16 @@ client ne fournit aucune operation `publishOffer`. **Ecriture externe** pour
 `submit` uniquement.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/submit_ebay_listing_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/submit_ebay_listing_draft.py \
   dry-run --draft-id 2 --quantity 1 --condition NEW \
   --price 199.90 --currency EUR
 
-.venv/bin/python projects/seller_workspace/scripts/maintenance/submit_ebay_listing_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/submit_ebay_listing_draft.py \
   submit --draft-id 2 --quantity 1 --condition NEW \
   --price 199.90 --currency EUR \
   --confirm CREATE-EBAY-DRAFT-2 --confirm-image-rights
 
-.venv/bin/python projects/seller_workspace/scripts/maintenance/submit_ebay_listing_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/submit_ebay_listing_draft.py \
   status --draft-id 2
 ```
 
@@ -703,14 +703,14 @@ la marge par defaut GSheet du shop et affiche le payload sans ecriture.
 publication n'existe dans ce client. **Ecriture externe** pour `submit`.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/create_ebay_item_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/create_ebay_item_draft.py \
   dry-run --draft-id 2 --condition NEW
 
-.venv/bin/python projects/seller_workspace/scripts/maintenance/create_ebay_item_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/create_ebay_item_draft.py \
   submit --draft-id 2 --condition NEW \
   --confirm CREATE-EBAY-ITEM-DRAFT-2 --confirm-image-rights
 
-.venv/bin/python projects/seller_workspace/scripts/maintenance/create_ebay_item_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/create_ebay_item_draft.py \
   status --draft-id 2
 ```
 
@@ -740,22 +740,22 @@ fournisseur et de la marge/devise GSheet du shop. Sous-commandes:
 - `reject`: supprime l'Offer non publiée ou retire l'annonce publiée.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
   dry-run --draft-id 2
 
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
   create --draft-id 2 --confirm CREATE-PENDING-OFFER-2 \
   --confirm-image-rights
 
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
   publish --offer-id OFFER_ID \
   --confirm PUBLISH-OUT-OF-STOCK-OFFER_ID
 
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
   activate --offer-id OFFER_ID --quantity 3 \
   --confirm ACTIVATE-OFFER-OFFER_ID
 
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
   reject --offer-id OFFER_ID --confirm REJECT-OFFER-OFFER_ID
 ```
 
@@ -793,21 +793,21 @@ Toutes les sous-commandes liées au vendeur acceptent
 la plateforme historique du shop.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
   status --shop-id 1
 
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
   templates --marketplace EBAY_FR > seller_onboarding.json
 
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
   opt-in --shop-id 1 --confirm OPT-IN-BUSINESS-POLICIES-1
 
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
   create-policy --shop-id 1 --marketplace EBAY_FR --type fulfillment \
   --input-json fulfillment_policy.json --confirm-seller-terms \
   --confirm CREATE-FULFILLMENT-POLICY-1
 
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
   create-location --shop-id 1 --marketplace EBAY_FR \
   --input-json warehouse.json \
   --confirm CREATE-INVENTORY-LOCATION-main_fr
@@ -832,7 +832,7 @@ certaines promotions; le flux extension utilise donc Inventory
 Il est soumis aux limites d'appels Add de Trading.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/verify_ebay_trading_draft.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/verify_ebay_trading_draft.py \
   --draft-id 6 --quantity 1 --confirm VERIFY-TRADING-6 \
   --output-json projects/seller_workspace/var/ebay_listing_dev/draft_6_trading_verification.json
 ```
@@ -847,7 +847,7 @@ Affiche les signaux HTML expliquant la geolocalisation et le stock Amazon.
 Effectue une requete reelle, sans ecriture en base.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/checks/debug_geolock.py 'https://www.amazon.co.uk/dp/ASIN'
+projects/.venv/bin/python projects/seller_workspace/scripts/checks/debug_geolock.py 'https://www.amazon.co.uk/dp/ASIN'
 ```
 
 ### `projects/seller_workspace/scripts/checks/check_prod_amazon_expectations.py`
@@ -856,7 +856,7 @@ Compare un export TSV Amazon de production avec un TSV d'attentes. Le second
 fichier est facultatif et vaut `.tmp_validation.txt` par defaut.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/checks/check_prod_amazon_expectations.py prod.tsv validation.tsv
+projects/.venv/bin/python projects/seller_workspace/scripts/checks/check_prod_amazon_expectations.py prod.tsv validation.tsv
 ```
 
 ### `projects/seller_workspace/scripts/checks/update_product_real_db_manual.py`
@@ -866,7 +866,7 @@ ecrase prix, quantite, titre et etat dans la vraie base. **Dangereux: modifier l
 fichier et verifier la cible avant toute execution.**
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/checks/update_product_real_db_manual.py
+projects/.venv/bin/python projects/seller_workspace/scripts/checks/update_product_real_db_manual.py
 ```
 
 ### `projects/seller_workspace/scripts/quality/check_provider_sizes.py`
@@ -875,7 +875,7 @@ Controle la taille des modules fournisseurs. `--providers-dir` choisit le
 dossier et `--max-lines` la limite autorisee. Lecture seule.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/quality/check_provider_sizes.py --max-lines 300
+projects/.venv/bin/python projects/seller_workspace/scripts/quality/check_provider_sizes.py --max-lines 300
 ```
 
 ## Routage et migration des annonces eBay
@@ -891,7 +891,7 @@ eBay ni SQLite et ne suppose jamais qu'une annonce inconnue est Trading ou
 Inventory à partir de son seul SKU.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/audit_ebay_seller_listings.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/audit_ebay_seller_listings.py \
   --shop-id 1 \
   --output-json projects/seller_workspace/var/ebay_listing_dev/shop_1_seller_audit.json
 ```
@@ -908,7 +908,7 @@ déduit les autres annonces historiques depuis la plateforme du shop et reprend
 automatiquement les `offerId`/SKU déjà créés par l'extension.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_routes_schema.py
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_routes_schema.py
 ```
 
 ### `projects/seller_workspace/scripts/maintenance/migrate_ebay_listings_to_inventory.py`
@@ -916,8 +916,8 @@ automatiquement les `offerId`/SKU déjà créés par l'extension.
 Affiche d'abord les annonces Trading encore candidates, sans appeler eBay :
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/migrate_ebay_listings_to_inventory.py --shop-id 1
-.venv/bin/python projects/seller_workspace/scripts/maintenance/migrate_ebay_listings_to_inventory.py --shop-id 11
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/migrate_ebay_listings_to_inventory.py --shop-id 1
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/migrate_ebay_listings_to_inventory.py --shop-id 11
 ```
 
 `--listing-id ITEM_ID` limite l'aperçu et l'exécution à une annonce. L'option
@@ -926,7 +926,7 @@ inconnu, déjà Inventory ou n'appartenant pas au shop est refusé avant tout
 appel eBay.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/migrate_ebay_listings_to_inventory.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/migrate_ebay_listings_to_inventory.py \
   --shop-id 1 --listing-id 395678373177
 ```
 
@@ -936,7 +936,7 @@ adresse ou durée/type compatible. Seules les réponses eBay réussies basculent
 le routage interne vers Inventory; les échecs restent gérables par Trading.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/migrate_ebay_listings_to_inventory.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/migrate_ebay_listings_to_inventory.py \
   --shop-id 1 --listing-id 395678373177 \
   --execute --confirm MIGRATE-INVENTORY-1
 ```
@@ -950,10 +950,10 @@ précéder une migration généralisée.
 Le point d'entrée est `projects/seller_workspace/scripts/maintenance/manage_ebay_shop_mode.py`.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_shop_mode.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_shop_mode.py \
   status --shop-id 1
 
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_shop_mode.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_shop_mode.py \
   configure --shop-id 1 --mode manual_csv \
   --confirm SET-EBAY-MODE-1-MANUAL-CSV
 ```
@@ -970,7 +970,7 @@ Le point d'entrée est
 `projects/seller_workspace/scripts/maintenance/backfill_ebay_discovered_listings.py`.
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/backfill_ebay_discovered_listings.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/backfill_ebay_discovered_listings.py \
   --shop-id 1
 ```
 
@@ -986,7 +986,7 @@ La baseline peut être obtenue automatiquement, sans session Seller Hub, via
 le rapport officiel eBay Sell Feed `LMS_ACTIVE_INVENTORY_REPORT`:
 
 ```bash
-.venv/bin/python projects/seller_workspace/scripts/maintenance/import_ebay_active_inventory_baseline.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/import_ebay_active_inventory_baseline.py \
   --shop-id 1
 ```
 
@@ -997,32 +997,32 @@ de repli pour les comptes sans OAuth ou en cas d'indisponibilité de Feed API.
 
 ```bash
 # Lire l'état local
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_api_migration.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_api_migration.py \
   status --shop-id 1
 
 # Figer la baseline CSV récente et démarrer la préparation
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_api_migration.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_api_migration.py \
   start --shop-id 1 --confirm START-API-MIGRATION-1
 
 # Après OAuth et la découverte API, rapprocher les observations locales
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_api_migration.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_api_migration.py \
   evaluate --shop-id 1
 
 # Prévisualiser la bascule sur une seule annonce, sans aucune écriture
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_api_migration.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_api_migration.py \
   plan --shop-id 1 --pilot-ebay-id 395678373177
 
 # Appliquer uniquement la bascule locale après validation du plan
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_api_migration.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_api_migration.py \
   cutover --shop-id 1 --pilot-ebay-id 395678373177 \
   --confirm CUTOVER-SHOP-1-ITEM-395678373177
 
 # Après le premier succès API, relire et vérifier exactement le pilote
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_api_migration.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_api_migration.py \
   verify --shop-id 1
 
 # Revenir au writer CSV si le pilote doit être abandonné
-.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_api_migration.py \
+projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_api_migration.py \
   rollback --shop-id 1 \
   --confirm ROLLBACK-SHOP-1-ITEM-395678373177
 ```
