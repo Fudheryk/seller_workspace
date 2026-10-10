@@ -23,8 +23,8 @@ Les durées sont indicatives.
 **V3 découvre → V2 qualifie → eBay publie → V1 mesure / conserve / optimise / propose le retrait → résultats pour améliorer V2/V3.**
 
 ## Contexte retenu
+- Partir de la base Seller Workspace déjà en production. Ne pas recréer le catalogue.
 - 500 à 2 000 annonces eBay, produits neufs, catégories variées, dropshipping sans stock.
-- SQLite + Python ; coûts fournisseur et règles de frais eBay déjà disponibles.
 - Publicité eBay au coût par vente (CPS), taux identique sur toutes les annonces.
 - Pas encore de série quotidienne fiable de trafic par annonce.
 - V1 : observation jusqu’à 90 jours glissants, collecte quotidienne si la granularité le permet.
@@ -66,10 +66,26 @@ Les durées sont indicatives.
 - **G5 V2 :** comparables fiables, conformité, marge et fournisseur vérifiés.
 - **G6 V3 :** source de demande clairement qualifiée (observée/proxy/estimée).
 
-## Architecture de données minimale
-`ebay_listings`, `ebay_traffic_snapshots(period_start,period_end,dimension,source,quality)`, `ebay_orders`, `ebay_order_lines`, `ebay_listing_events`, `ebay_price_history`, `supplier_offers`, `supplier_offer_history`, `ebay_ad_rate_history`, `ebay_ad_transactions`, `collection_runs`, `scoring_config`.
+## Données à récolter en priorité
 
-Pour V2/V3 : `product_candidates`, `competitor_offers`, `onboarding_snapshots`, `onboarding_decisions`, `discovery_runs`, `discovery_candidates`, `candidate_listing_links`, `outcome_evaluations`.
+La base existe. On complète des séries datées. On ne crée une table que lorsqu’aucune table actuelle ne porte déjà la donnée.
+
+| Priorité | Données | Fréquence | Déjà en base | À collecter |
+|---|---|---|---|---|
+| P0 | Impressions par annonce | Quotidienne | Non | `ebayListingMetricDays.impressions`, script `collect_listing_performance` |
+| P0 | Vues par annonce | Quotidienne | Non | `ebayListingMetricDays.views`, même script |
+| P0 | Prix de vente eBay | À chaque changement + relevé quotidien | Dernier prix seulement : `ebayDiscoveredListings.currentPrice` | Changement dans `ebayListingFieldChanges.sale_price`, relevé du jour dans `ebayListingMetricDays.sale_price` |
+| P0 | Disponibilité fournisseur | Quotidienne + changements | Oui : `trackings` (`available`, `created`) et `products.quantity` / `online`. Observations dans `supplierMonitorObservations` | Rien à créer ; garder le relevé quotidien |
+| P0 | Ventes et quantités vendues | Synchronisation quotidienne | Non. `listingCounters` est un compteur de shop, pas des ventes par annonce | `ebayListingMetricDays.units_sold` et `sales_amount` |
+| P1 | Coût fournisseur et livraison | Quotidienne ou à chaque changement | Prix courant dans `products.price`. Détail `itemPrice` / `shippingPrice` dans `supplierMonitorObservations` quand le moniteur passe | Changement seulement : `supplierOfferChanges` |
+| P1 | Dépenses et données publicitaires | Quotidienne si disponibles | Taux courant dans `ebayListingAdvertisingRates.advertisingRate` | Emplacement `ebayListingMetricDays.ad_spend` ; pas de collecte tant que l’API ne donne pas la dépense |
+| P1 | Prix concurrents comparables | Périodique | Non | `ebayComparableOffers` reçoit un relevé ; pas encore de source périodique |
+| P1 | Titre, catégorie, caractéristiques | Initialement + changements | Dernier état : `ebayDiscoveredListings.title`, `categoryId`, `categoryName`. Titre fournisseur dans `products.title`. Aspects sur les brouillons, pas sur l’annonce en ligne | `ebayListingFieldChanges` : `title`, `category_id`, `category_name`, `aspects` |
+| P2 | Photo principale et historique des optimisations | À chaque changement | Photo courante : `ebayDiscoveredListings.imageUrl` | Non retenu : ne pas enregistrer les photos |
+
+Les annonces, SKU, prix courant, titre et catégorie sont déjà dans `ebayDiscoveredListings`, reliées à `listings` et `products` quand une source fournisseur existe. L’OAuth eBay est déjà en place dans `ebayAccounts`.
+
+Pour V2/V3 seulement, et après cette collecte : `product_candidates`, `competitor_offers`, `onboarding_snapshots`, `onboarding_decisions`, `discovery_runs`, `discovery_candidates`, `candidate_listing_links`, `outcome_evaluations`.
 
 ## Indicateurs de pilotage
 - Collecte : annonces couvertes, complétude, retard, erreurs et taux de reprise.
@@ -94,18 +110,18 @@ Clôture automatique, prix dynamiques, optimisation automatique du taux publicit
 
 **Horizon :** Semaine 1  
 **Priorité du jalon :** P0  
-**Objectif :** Lancer un premier relevé sans attendre la finalisation de l architecture
+**Objectif :** Démarrer les séries P0 manquantes sur la base actuelle, sans recréer le catalogue
 
 ## TODO détaillée
 
-- [ ] **J00-01 [P0]** Inventorier 500 a 2000 annonces : listing_id, SKU, statut, creation, categorie, prix
-  - **Terminé quand :** Export exhaustif, rapprochement SKU et identifiants
-- [ ] **J00-02 [P0]** Cartographier les tables existantes cout fournisseur, livraison, frais eBay
-  - **Terminé quand :** Dictionnaire de donnees et champs manquants
-- [ ] **J00-03 [P0]** Creer credentials OAuth et verifier scopes et acces API
-  - **Terminé quand :** Test de connexion reussi sans secret dans le depot
-- [ ] **J00-04 [P0]** Capturer un premier instantane annonces, commandes et trafic accessible
-  - **Terminé quand :** Donnees horodatees en SQLite des la semaine 1
+- [ ] **J00-01 [P0]** Vérifier la couverture des annonces déjà présentes dans `ebayDiscoveredListings`, `listings` et `products`
+  - **Terminé quand :** Écart connu entre annonces eBay actives et lignes déjà en base
+- [ ] **J00-02 [P0]** Tenir le tableau de priorité ci-dessus comme dictionnaire : une série n’est créée que si la donnée est absente
+  - **Terminé quand :** Chaque ligne P0 a un emplacement existant ou une série à ouvrir
+- [ ] **J00-03 [P0]** Vérifier que les comptes OAuth existants ont les scopes Analytics nécessaires aux impressions et aux vues
+  - **Terminé quand :** Test de lecture sur 20 annonces, sans nouveau secret dans le dépôt
+- [ ] **J00-04 [P0]** Ouvrir les séries quotidiennes absentes : impressions, vues, historique du prix de vente eBay, ventes et quantités
+  - **Terminé quand :** Premier relevé horodaté en SQLite pour ces quatre séries. La disponibilité fournisseur reste dans `trackings`
 - [ ] **J00-05 [P0]** Noter hypotheses, inconnues et risques de conformite
   - **Terminé quand :** Registre de risques versionne
 
@@ -158,7 +174,7 @@ Clôture automatique, prix dynamiques, optimisation automatique du taux publicit
 
 **Horizon :** Semaines 2-6  
 **Priorité du jalon :** P0  
-**Objectif :** Produire une base historique fiable et un collecteur idempotent
+**Objectif :** Étendre la base existante avec les séries P0 manquantes et un collecteur idempotent
 
 ## TODO détaillée
 

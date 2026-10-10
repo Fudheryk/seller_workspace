@@ -1,8 +1,8 @@
 ﻿jalon,nom_jalon,id,priorite,tache,critere_acceptation,statut,responsable,date_cible
-J00,Cadrage et demarrage collecte,J00-01,P0,"Inventorier 500 a 2000 annonces : listing_id, SKU, statut, creation, categorie, prix","Export exhaustif, rapprochement SKU et identifiants",A_FAIRE,,
-J00,Cadrage et demarrage collecte,J00-02,P0,"Cartographier les tables existantes cout fournisseur, livraison, frais eBay",Dictionnaire de donnees et champs manquants,A_FAIRE,,
-J00,Cadrage et demarrage collecte,J00-03,P0,Creer credentials OAuth et verifier scopes et acces API,Test de connexion reussi sans secret dans le depot,A_FAIRE,,
-J00,Cadrage et demarrage collecte,J00-04,P0,"Capturer un premier instantane annonces, commandes et trafic accessible",Donnees horodatees en SQLite des la semaine 1,A_FAIRE,,
+J00,Cadrage et demarrage collecte,J00-01,P0,"Verifier la couverture des annonces deja dans ebayDiscoveredListings, listings et products",Ecart connu entre annonces eBay actives et lignes deja en base,A_FAIRE,,
+J00,Cadrage et demarrage collecte,J00-02,P0,Tenir le tableau de priorite comme dictionnaire et ne creer une serie que si la donnee est absente,Chaque ligne P0 a un emplacement existant ou une serie a ouvrir,A_FAIRE,,
+J00,Cadrage et demarrage collecte,J00-03,P0,Verifier les scopes Analytics des comptes OAuth existants pour impressions et vues,Test de lecture sur 20 annonces sans nouveau secret dans le depot,A_FAIRE,,
+J00,Cadrage et demarrage collecte,J00-04,P0,"Ouvrir les series quotidiennes absentes : impressions, vues, historique du prix de vente eBay, ventes",Premier releve horodate en SQLite pour ces quatre series,A_FAIRE,,
 J00,Cadrage et demarrage collecte,J00-05,P0,"Noter hypotheses, inconnues et risques de conformite",Registre de risques versionne,A_FAIRE,,
 J01,Audit API et faisabilite,J01-01,P0,Tester 20 annonces et rapports 1/7/30 jours pour impressions et vues,Matrice metrique x dimension x periode x API,A_FAIRE,,
 J01,Audit API et faisabilite,J01-02,P0,Verifier si LISTING x DAY est possible ou si seulement des agregats existent,Preuve par payloads et limites documentees,A_FAIRE,,
