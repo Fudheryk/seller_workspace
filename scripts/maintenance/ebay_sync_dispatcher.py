@@ -100,32 +100,38 @@ def _run_enrollment_discovery(shop_id: int, current_time: int) -> bool:
         )
         return True
     except Exception as exc:
-        finish_shop_enrollment_discovery(
-            shop_id, success=False, error=str(exc), now=current_time
-        )
+        finish_shop_enrollment_discovery(shop_id, success=False, error=str(exc), now=current_time)
         print(f"Shop {shop_id}: enrollment discovery failed: {exc}", file=sys.stderr)
         return False
 
 
 def run_dispatch(now: int | None = None) -> int:
     current_time = int(time.time()) if now is None else int(now)
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        run_due_performance_retry,
+    )
+
+    try:
+        performance_retry = run_due_performance_retry(now=current_time)
+    except Exception as exc:
+        performance_retry = None
+        print(f"Listing performance retry failed: {exc}", file=sys.stderr)
+    if performance_retry is not None:
+        print(
+            f"Shop {performance_retry['shopId']}: listing performance {performance_retry['day']} "
+            f"{performance_retry['status']}"
+        )
     # Historical CAPTCHA retries must not reintroduce Amazon into the server
     # scraper now that all Amazon storefronts are browser-only.
     due_retries = [
-        retry for retry in fetch_due_scrape_retries(now=current_time)
-        if str(retry.provider).casefold() != "amazon"
+        retry for retry in fetch_due_scrape_retries(now=current_time) if str(retry.provider).casefold() != "amazon"
     ]
     due_product_ids = get_due_active_listing_product_ids(now=current_time)
     initial_scrapes = claim_due_initial_scrapes(now=current_time)
-    due_product_ids = sorted(
-        set(due_product_ids) | {request.product_id for request in initial_scrapes}
-    )
+    due_product_ids = sorted(set(due_product_ids) | {request.product_id for request in initial_scrapes})
     due_shop_ids = claim_due_shop_ids(now=current_time)
     enrollment_shop_ids = claim_due_shop_enrollment_discoveries(now=current_time)
-    failed = any(
-        not _run_enrollment_discovery(shop_id, current_time)
-        for shop_id in enrollment_shop_ids
-    )
+    failed = any(not _run_enrollment_discovery(shop_id, current_time) for shop_id in enrollment_shop_ids)
     if not due_retries and not due_product_ids and not due_shop_ids:
         if enrollment_shop_ids:
             return int(failed)
@@ -152,9 +158,7 @@ def run_dispatch(now: int | None = None) -> int:
         captcha_product_ids=getattr(scrape_result, "captcha_product_ids", ()),
         now=current_time,
     )
-    refresh_retrying_initial_scrapes(
-        getattr(scrape_result, "captcha_product_ids", ()), now=current_time
-    )
+    refresh_retrying_initial_scrapes(getattr(scrape_result, "captcha_product_ids", ()), now=current_time)
 
     for shop_id in due_shop_ids:
         try:
