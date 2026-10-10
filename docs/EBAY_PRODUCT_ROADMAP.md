@@ -5,6 +5,8 @@ Date de référence: 1er septembre 2026.
 Ce document est la roadmap active du produit. La roadmap historique
 `projects/seller_workspace/docs/EBAY_LISTING_ENGINE_ROADMAP.md` reste disponible pour les décisions
 techniques, les migrations et les travaux déjà réalisés.
+Le programme ultérieur de mesure, de retrait et de découverte est
+`EBAY_PERFORMANCE_ROADMAP.md`. Il ne remplace pas les priorités de ce document.
 
 ## 1. Promesse produit
 
