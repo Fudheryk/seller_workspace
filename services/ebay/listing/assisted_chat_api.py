@@ -9,7 +9,11 @@ from flask import Blueprint, current_app, jsonify, request
 from projects.seller_workspace.core.database import DATABASE, sqlite3
 from projects.seller_workspace.services.ebay.client import EbayApiError, EbayConfigurationError
 from projects.seller_workspace.services.ebay.inventory_client import EbayInventoryRequestError
-from projects.seller_workspace.services.ebay.accounts import get_connected_shop_marketplace, get_shop_connection, get_valid_access_token
+from projects.seller_workspace.services.ebay.accounts import (
+    get_connected_shop_marketplace,
+    get_shop_connection,
+    get_valid_access_token,
+)
 from projects.seller_workspace.services.ebay.listing.capture_api import _bearer_token, _shop_token_matches
 from projects.seller_workspace.services.ebay.listing.assisted_publication_repository import (
     AssistedPublicationRepository,
@@ -23,7 +27,10 @@ from projects.seller_workspace.services.ebay.listing.assisted_publication_servic
     prepare_assisted_publication,
 )
 from projects.seller_workspace.services.ebay.listing.config import require_listing_creation_enabled
-from projects.seller_workspace.services.ebay.listing.item_draft import build_item_draft_preparation, require_item_draft_scope
+from projects.seller_workspace.services.ebay.listing.item_draft import (
+    build_item_draft_preparation,
+    require_item_draft_scope,
+)
 from projects.seller_workspace.services.ebay.listing.item_draft_client import EbayItemDraftClient
 from projects.seller_workspace.services.ebay.listing.item_draft_repository import ItemDraftSubmissionRepository
 from projects.seller_workspace.services.ebay.listing.item_draft_submission import submit_item_draft
@@ -66,11 +73,7 @@ from projects.seller_workspace.services.ebay.listing.workflow import (
     prepare_persisted_listing_draft,
     prepare_regenerated_listing_draft,
 )
-from projects.seller_workspace.services.ebay.listing_economics import (
-    coerce_advertising_rate,
-    get_product_draft_advertising_rate,
-    save_product_draft_advertising_rate,
-)
+from projects.seller_workspace.services.ebay.listing_economics import shop_advertising_rate
 from projects.seller_workspace.services.ebay.llm.mock_provider import ManualChatListingLlmProvider
 from projects.seller_workspace.services.ebay.llm.base import ListingLlmCallMetadata
 from projects.seller_workspace.services.ebay.llm.prompt_contracts import (
@@ -157,11 +160,7 @@ def _authenticated_request_payload():
     marketplace_id = payload.get("marketplaceId")
     if isinstance(shop_id, bool) or not isinstance(shop_id, int) or shop_id <= 0:
         raise ListingContractError("shopId must be a positive integer")
-    if (
-        isinstance(product_draft_id, bool)
-        or not isinstance(product_draft_id, int)
-        or product_draft_id <= 0
-    ):
+    if isinstance(product_draft_id, bool) or not isinstance(product_draft_id, int) or product_draft_id <= 0:
         raise ListingContractError("productDraftId must be a positive integer")
     if marketplace_id not in SUPPORTED_MARKETPLACES:
         raise ListingContractError(f"unsupported marketplaceId: {marketplace_id}")
@@ -202,9 +201,7 @@ def seller_marketplaces():
                 {
                     "ok": True,
                     "marketplaces": [value.to_dict() for value in marketplaces],
-                    "availableMarketplaces": [
-                        value.to_dict() for value in marketplaces if value.ready
-                    ],
+                    "availableMarketplaces": [value.to_dict() for value in marketplaces if value.ready],
                 }
             )
         )
@@ -221,17 +218,13 @@ def _taxonomy_query_history(payload: dict) -> tuple[str, ...]:
     if raw is None:
         return ()
     if not isinstance(raw, list) or len(raw) > MAX_CATEGORY_REFINEMENTS:
-        raise ListingContractError(
-            f"taxonomyQueryHistory must contain at most {MAX_CATEGORY_REFINEMENTS} strings"
-        )
+        raise ListingContractError(f"taxonomyQueryHistory must contain at most {MAX_CATEGORY_REFINEMENTS} strings")
     history = []
     for value in raw:
         if not isinstance(value, str) or not value.strip():
             raise ListingContractError("taxonomyQueryHistory must contain non-empty strings")
         normalized = value.strip()[:350]
-        if normalize_taxonomy_query(normalized) not in {
-            normalize_taxonomy_query(item) for item in history
-        }:
+        if normalize_taxonomy_query(normalized) not in {normalize_taxonomy_query(item) for item in history}:
             history.append(normalized)
     return tuple(history)
 
@@ -256,9 +249,7 @@ def _category_request(
     if pinned_category is None:
         return category_request
     candidates = (pinned_category,) + tuple(
-        candidate
-        for candidate in category_request.candidates
-        if candidate.category_id != pinned_category.category_id
+        candidate for candidate in category_request.candidates if candidate.category_id != pinned_category.category_id
     )
     return CategoryResolutionRequest(
         category_request.marketplace_id,
@@ -303,9 +294,7 @@ def _category_request_with_memory(
         remembered = None
     if remembered is not None:
         try:
-            candidate = _taxonomy().confirm_category_leaf(
-                marketplace_id, remembered.category_id
-            )
+            candidate = _taxonomy().confirm_category_leaf(marketplace_id, remembered.category_id)
         except (EbayApiError, EbayConfigurationError, ListingContractError, ValueError):
             # A stale recommendation must never prevent the normal category flow.
             remembered = None
@@ -340,14 +329,10 @@ def _category_request_with_memory(
             if item.category_id in rejected_category_ids:
                 continue
             try:
-                candidate = _taxonomy().confirm_category_leaf(
-                    marketplace_id, item.category_id
-                )
+                candidate = _taxonomy().confirm_category_leaf(marketplace_id, item.category_id)
             except (EbayApiError, EbayConfigurationError, ListingContractError, ValueError):
                 continue
-            if candidate.category_id not in {
-                existing.category_id for existing in candidates
-            }:
+            if candidate.category_id not in {existing.category_id for existing in candidates}:
                 candidates.append(candidate)
         if candidates:
             return (
@@ -413,9 +398,7 @@ def _remember_category_acceptance(
     # is not reliable enough to teach other products. It can still complete the
     # current workflow, but only a live-listing backfill or a clean selection
     # promotes it into positive memory.
-    if _taxonomy_rejection_memory().get_rejection(
-        category_request.marketplace_id, winning_query
-    ) is not None:
+    if _taxonomy_rejection_memory().get_rejection(category_request.marketplace_id, winning_query) is not None:
         return
     _taxonomy_category_memory().remember(
         category_request.marketplace_id,
@@ -453,9 +436,7 @@ def _render_category_prompt(
         source_id=category_request.source.source_id,
     )
     if rejected_queries:
-        normalized_current = normalize_taxonomy_query(
-            current_query or category_request.source.title
-        )
+        normalized_current = normalize_taxonomy_query(current_query or category_request.source.title)
         current_rejected = normalized_current in rejected_queries
         prompt = (
             "PERSISTED TAXONOMY MEMORY. The queries below already returned eBay "
@@ -627,15 +608,11 @@ def _category_refinement_response(
                 "correctionKind": "category",
                 "correctionPrompt": prompt,
                 "replaceOriginalPrompt": True,
-                "refinedQuery": (
-                    taxonomy_query if repeated_query and taxonomy_query else refined_query
-                ),
+                "refinedQuery": (taxonomy_query if repeated_query and taxonomy_query else refined_query),
                 "candidateCount": 0,
                 "repeatedQuery": True,
                 "historicallyRejectedQuery": True,
-                "attemptedQueries": list(
-                    dict.fromkeys((*attempted_queries, normalized_refined_query))
-                ),
+                "attemptedQueries": list(dict.fromkeys((*attempted_queries, normalized_refined_query))),
             },
         )
     effective_query = taxonomy_query if repeated_query and taxonomy_query else refined_query
@@ -695,9 +672,7 @@ def category_prompt():
         browse_discovery = None
         regenerate_ebay_id = str(payload.get("regenerateEbayId") or "").strip()
         if regenerate_ebay_id:
-            regenerable = resolve_listing_for_regeneration(
-                shop_id, regenerate_ebay_id, database=_database()
-            )
+            regenerable = resolve_listing_for_regeneration(shop_id, regenerate_ebay_id, database=_database())
             marketplace_id = regenerable.marketplace_id
             pinned_category = _current_regeneration_category(regenerable)
         if pinned_category is not None:
@@ -714,9 +689,7 @@ def category_prompt():
                 _,
                 remembered_category,
                 browse_discovery,
-            ) = _category_request_with_memory(
-                product_draft_id, marketplace_id, taxonomy_query, query_history
-            )
+            ) = _category_request_with_memory(product_draft_id, marketplace_id, taxonomy_query, query_history)
         prompt = _render_category_prompt(
             category_request,
             pinned_category,
@@ -732,30 +705,20 @@ def category_prompt():
                     "prompt": prompt,
                     "chatUrl": CHATGPT_TEMPORARY_URL,
                     "candidateCount": len(category_request.candidates),
-                    "pinnedCurrentCategoryId": (
-                        pinned_category.category_id if pinned_category else None
-                    ),
-                    "rememberedCategoryId": (
-                        remembered_category.category_id
-                        if remembered_category
-                        else None
-                    ),
-                    "browseCategoryQuery": (
-                        browse_discovery.query if browse_discovery else None
-                    ),
+                    "pinnedCurrentCategoryId": (pinned_category.category_id if pinned_category else None),
+                    "rememberedCategoryId": (remembered_category.category_id if remembered_category else None),
+                    "browseCategoryQuery": (browse_discovery.query if browse_discovery else None),
                     "browseCategoryIds": (
-                        [item.category_id for item in browse_discovery.categories]
-                        if browse_discovery
-                        else []
+                        [item.category_id for item in browse_discovery.categories] if browse_discovery else []
                     ),
                     "categoryCandidateSource": (
                         "live_listing"
                         if pinned_category
-                        else "accepted_memory"
-                        if remembered_category
-                        else "ebay_browse"
-                        if browse_discovery
-                        else "ebay_taxonomy"
+                        else (
+                            "accepted_memory"
+                            if remembered_category
+                            else "ebay_browse" if browse_discovery else "ebay_taxonomy"
+                        )
                     ),
                     "nextStep": "CATEGORY_RESPONSE",
                 }
@@ -781,9 +744,7 @@ def listing_prompt():
         query_history = _taxonomy_query_history(payload)
         regenerate_ebay_id = str(payload.get("regenerateEbayId") or "").strip()
         if regenerate_ebay_id:
-            regenerable = resolve_listing_for_regeneration(
-                payload["shopId"], regenerate_ebay_id, database=_database()
-            )
+            regenerable = resolve_listing_for_regeneration(payload["shopId"], regenerate_ebay_id, database=_database())
             raw_category = payload.get("categoryResponse")
             if not isinstance(raw_category, dict):
                 raise ListingContractError("categoryResponse must be a JSON object")
@@ -838,7 +799,8 @@ def listing_prompt():
                         "aspectCount": len(listing_request.aspects),
                         "requiredAspects": [
                             {"name": aspect.name, "mode": aspect.mode, "allowedValues": list(aspect.allowed_values)}
-                            for aspect in listing_request.aspects if aspect.required
+                            for aspect in listing_request.aspects
+                            if aspect.required
                         ],
                         "nextStep": "LISTING_RESPONSE",
                     }
@@ -903,7 +865,8 @@ def listing_prompt():
                     "aspectCount": len(listing_request.aspects),
                     "requiredAspects": [
                         {"name": aspect.name, "mode": aspect.mode, "allowedValues": list(aspect.allowed_values)}
-                        for aspect in listing_request.aspects if aspect.required
+                        for aspect in listing_request.aspects
+                        if aspect.required
                     ],
                     "nextStep": "LISTING_RESPONSE",
                 }
@@ -940,9 +903,7 @@ def complete_assisted_chat():
         if regenerate_ebay_id:
             if not isinstance(category_response, dict) or not isinstance(listing_response, dict):
                 raise ListingContractError("categoryResponse and listingResponse must be JSON objects")
-            regenerable = resolve_listing_for_regeneration(
-                shop_id, regenerate_ebay_id, database=_database()
-            )
+            regenerable = resolve_listing_for_regeneration(shop_id, regenerate_ebay_id, database=_database())
             pinned_category = _current_regeneration_category(regenerable)
             regeneration_category_request = _category_request(
                 product_draft_id,
@@ -1007,39 +968,28 @@ def complete_assisted_chat():
                 description_template=coerce_description_template(payload.get("descriptionTemplate")),
                 database=_database(),
             )
-        advertising_rate = coerce_advertising_rate(payload.get("advertisingRate"))
-        if advertising_rate is None:
-            advertising_rate = get_product_draft_advertising_rate(
-                shop_id, product_draft_id, database=_database()
-            )
-        if advertising_rate is not None:
-            save_product_draft_advertising_rate(
-                shop_id,
-                product_draft_id,
-                advertising_rate,
-                listing_draft_id=stored.draft_id,
-                database=_database(),
-            )
-        return _cors(
-            jsonify(
-                {
-                    "ok": True,
-                    "stage": "DRAFT",
-                    "completedAspects": stored.current_snapshot.get("proposal", {}).get("aspects", []),
-                    "productDraftId": product_draft_id,
-                    "draftId": stored.draft_id,
-                    "shopId": stored.shop_id,
-                    "marketplaceId": stored.marketplace_id,
-                    "status": stored.status,
-                    "purpose": "regenerate" if stored.target_ebay_id else "create",
-                    "regenerateEbayId": stored.target_ebay_id,
-                    "advertisingRate": (
-                        format(advertising_rate, "f") if advertising_rate is not None else None
-                    ),
-                    "nextStep": "HUMAN_REVIEW",
-                }
-            )
-        ), 201
+        advertising_rate = shop_advertising_rate(shop_id, stored.marketplace_id, database=_database())
+        return (
+            _cors(
+                jsonify(
+                    {
+                        "ok": True,
+                        "stage": "DRAFT",
+                        "completedAspects": stored.current_snapshot.get("proposal", {}).get("aspects", []),
+                        "productDraftId": product_draft_id,
+                        "draftId": stored.draft_id,
+                        "shopId": stored.shop_id,
+                        "marketplaceId": stored.marketplace_id,
+                        "status": stored.status,
+                        "purpose": "regenerate" if stored.target_ebay_id else "create",
+                        "regenerateEbayId": stored.target_ebay_id,
+                        "advertisingRate": (format(advertising_rate, "f") if advertising_rate is not None else None),
+                        "nextStep": "HUMAN_REVIEW",
+                    }
+                )
+            ),
+            201,
+        )
     except PermissionError as exc:
         return _error(str(exc), 401)
     except ListingValidationError as exc:
@@ -1047,8 +997,7 @@ def complete_assisted_chat():
         rejected_response = category_response if kind == "category" else listing_response
         _audit_rejected_response(product_draft_id, rejected_response, exc, kind=kind)
         current_app.logger.warning(
-            "eBay listing assistant rejected product_draft_id=%s regenerate_ebay_id=%s "
-            "kind=%s issue_codes=%s",
+            "eBay listing assistant rejected product_draft_id=%s regenerate_ebay_id=%s " "kind=%s issue_codes=%s",
             product_draft_id,
             regenerate_ebay_id or "-",
             kind,
@@ -1067,10 +1016,14 @@ def complete_assisted_chat():
 def _validation_error_kind(exc: ListingValidationError) -> str:
     """Route category validation failures back to the category conversation."""
 
-    return "category" if any(
-        issue.code.startswith("category_") or issue.field in {"selected_category_id", "refined_query"}
-        for issue in exc.issues
-    ) else "fields"
+    return (
+        "category"
+        if any(
+            issue.code.startswith("category_") or issue.field in {"selected_category_id", "refined_query"}
+            for issue in exc.issues
+        )
+        else "fields"
+    )
 
 
 def _audit_rejected_response(product_draft_id, response, exc, *, kind: str) -> None:
@@ -1079,10 +1032,7 @@ def _audit_rejected_response(product_draft_id, response, exc, *, kind: str) -> N
     if not isinstance(product_draft_id, int) or not isinstance(response, dict):
         return
     issues = (
-        [
-            {"code": issue.code, "field": issue.field, "message": issue.message}
-            for issue in exc.issues
-        ]
+        [{"code": issue.code, "field": issue.field, "message": issue.message} for issue in exc.issues]
         if isinstance(exc, ListingValidationError)
         else [{"code": "contract_error", "field": "", "message": str(exc)}]
     )
@@ -1090,9 +1040,7 @@ def _audit_rejected_response(product_draft_id, response, exc, *, kind: str) -> N
         **response,
         "_validation_issues": issues,
     }
-    request_hash = hashlib.sha256(
-        json.dumps(response, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    ).hexdigest()
+    request_hash = hashlib.sha256(json.dumps(response, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
     try:
         record_llm_run(
             product_draft_id,
@@ -1139,13 +1087,13 @@ def _contract_error_response(exc: ListingContractError, previous_json, expected:
         return _error(str(exc), 409, {"code": "draft_lineage_conflict"})
     if not isinstance(previous_json, dict) or not previous_json:
         return _error(str(exc), 422)
-    looks_category = isinstance(previous_json.get("selected_category_id"), str) and str(
-        previous_json.get("selected_category_id") or ""
-    ).strip()
+    looks_category = (
+        isinstance(previous_json.get("selected_category_id"), str)
+        and str(previous_json.get("selected_category_id") or "").strip()
+    )
     looks_fields = isinstance(previous_json.get("title"), str) and str(previous_json.get("title") or "").strip()
-    wrong_schema = (
-        (expected == "fields" and looks_category and not looks_fields)
-        or (expected == "category" and looks_fields and not looks_category)
+    wrong_schema = (expected == "fields" and looks_category and not looks_fields) or (
+        expected == "category" and looks_fields and not looks_category
     )
     kind = "category" if expected == "category" else "listing"
     if wrong_schema:
@@ -1195,9 +1143,7 @@ def _validate_and_accept_extension_draft(
         if not allow_mpn_fallback or operator_aspects is not None or not exc.missing_aspects:
             raise
         if not all(
-            isinstance(item, dict)
-            and isinstance(item.get("name"), str)
-            and is_mpn_aspect_name(item["name"])
+            isinstance(item, dict) and isinstance(item.get("name"), str) and is_mpn_aspect_name(item["name"])
             for item in exc.missing_aspects
         ):
             raise
@@ -1208,10 +1154,7 @@ def _validate_and_accept_extension_draft(
             resolved.draft_id,
             shop_id,
             _taxonomy(),
-            operator_aspects=[
-                {"name": item["name"], "value": unavailable}
-                for item in exc.missing_aspects
-            ],
+            operator_aspects=[{"name": item["name"], "value": unavailable} for item in exc.missing_aspects],
             database=_database(),
         )
 
@@ -1284,8 +1227,7 @@ def _submit_seller_item_draft(stored):
     shop_marketplace = get_connected_shop_marketplace(stored.shop_id, database=str(_database()))
     if stored.marketplace_id != shop_marketplace:
         raise ListingContractError(
-            f"listing draft marketplace {stored.marketplace_id} does not match shop "
-            f"marketplace {shop_marketplace}"
+            f"listing draft marketplace {stored.marketplace_id} does not match shop " f"marketplace {shop_marketplace}"
         )
     settings = get_shop_integration_settings(stored.shop_id, database=_database())
     if not settings.integration_validated:
@@ -1343,22 +1285,25 @@ def create_seller_item_draft():
             raise ListingContractError("confirmImageRights must be true")
         stored = _validate_and_accept_extension_draft(draft_id, shop_id)
         result = _submit_seller_item_draft(stored)
-        return _cors(
-            jsonify(
-                {
-                    "ok": True,
-                    "stage": "EBAY_ITEM_DRAFT",
-                    "draftId": stored.draft_id,
-                    "status": result.submission.status,
-                    "itemDraftId": result.submission.item_draft_id,
-                    "sellFlowUrl": result.submission.sell_flow_url,
-                    "created": result.created,
-                    "reused": result.reused,
-                    "published": False,
-                    "nextStep": "SELLER_REVIEW_IN_EBAY",
-                }
-            )
-        ), 201
+        return (
+            _cors(
+                jsonify(
+                    {
+                        "ok": True,
+                        "stage": "EBAY_ITEM_DRAFT",
+                        "draftId": stored.draft_id,
+                        "status": result.submission.status,
+                        "itemDraftId": result.submission.item_draft_id,
+                        "sellFlowUrl": result.submission.sell_flow_url,
+                        "created": result.created,
+                        "reused": result.reused,
+                        "published": False,
+                        "nextStep": "SELLER_REVIEW_IN_EBAY",
+                    }
+                )
+            ),
+            201,
+        )
     except PermissionError as exc:
         return _error(str(exc), 401)
     except MissingRequiredAspectsError as exc:
@@ -1389,34 +1334,17 @@ def prepare_extension_publication():
         draft_id = _draft_id(payload)
         if payload.get("confirmImageRights") is not True:
             raise ListingContractError("confirmImageRights must be true")
-        publication_mode = normalize_publication_mode(
-            payload.get("publicationMode", PUBLICATION_REVIEW)
-        )
+        publication_mode = normalize_publication_mode(payload.get("publicationMode", PUBLICATION_REVIEW))
         stored = _validate_and_accept_extension_draft(
             draft_id,
             shop_id,
             allow_mpn_fallback=True,
         )
-        advertising_rate = coerce_advertising_rate(payload.get("advertisingRate"))
-        if advertising_rate is None:
-            advertising_rate = get_product_draft_advertising_rate(
-                shop_id, product_draft_id, database=_database()
-            )
-        if advertising_rate is not None:
-            save_product_draft_advertising_rate(
-                shop_id,
-                product_draft_id,
-                advertising_rate,
-                listing_draft_id=stored.draft_id,
-                database=_database(),
-            )
-        preparation_options = {
-            "publication_mode": publication_mode,
-            "database": _database(),
-        }
-        if advertising_rate is not None:
-            preparation_options["advertising_rate"] = advertising_rate
-        result = prepare_assisted_publication(stored, **preparation_options)
+        result = prepare_assisted_publication(
+            stored,
+            publication_mode=publication_mode,
+            database=_database(),
+        )
         return _cors(jsonify({"ok": True, **result, "draftId": stored.draft_id}))
     except PermissionError as exc:
         return _error(str(exc), 401)
@@ -1505,18 +1433,14 @@ def confirm_extension_publication():
     try:
         payload, shop_id, _, _, _ = _authenticated_request_payload()
         draft_id = _draft_id(payload)
-        publication_mode = normalize_publication_mode(
-            payload.get("publicationMode", PUBLICATION_REVIEW)
-        )
+        publication_mode = normalize_publication_mode(payload.get("publicationMode", PUBLICATION_REVIEW))
         expected = (
             f"PUBLISH-LIVE-{draft_id}"
             if publication_mode == PUBLICATION_IMMEDIATE
             else f"PUBLISH-OUT-OF-STOCK-{draft_id}"
         )
         if payload.get("confirmation") != expected or payload.get("confirmEstimatedFees") is not True:
-            raise ListingContractError(
-                f"confirmation must equal {expected} and confirmEstimatedFees must be true"
-            )
+            raise ListingContractError(f"confirmation must equal {expected} and confirmEstimatedFees must be true")
         stored = get_listing_draft(draft_id, database=_database())
         if stored is None or stored.shop_id != shop_id:
             raise PermissionError("listing draft does not belong to this shop")

@@ -20,10 +20,21 @@ class EbayRestErrorDetail:
 
 
 class EbayRestApiError(EbayApiError):
-    def __init__(self, status_code: int, path: str, details: tuple[EbayRestErrorDetail, ...]):
+    def __init__(
+        self,
+        status_code: int,
+        path: str,
+        details: tuple[EbayRestErrorDetail, ...],
+        *,
+        headers=None,
+    ):
         self.status_code = status_code
         self.path = path
         self.details = details
+        from projects.seller_workspace.services.ebay.ebay_api_quota import rate_headers, retry_after_seconds
+
+        self.retry_after_seconds = retry_after_seconds(headers)
+        self.rate_headers = rate_headers(headers)
         summary = "; ".join(
             f"{detail.error_id}: {detail.message}" if detail.error_id else detail.message for detail in details
         )
@@ -111,7 +122,12 @@ class EbayRestClient:
         if response is None:
             raise EbayApiError(f"Unable to call eBay REST GET {path}")
         if not 200 <= response.status_code < 300:
-            raise EbayRestApiError(response.status_code, path, _response_error_details(response))
+            raise EbayRestApiError(
+                response.status_code,
+                path,
+                _response_error_details(response),
+                headers=getattr(response, "headers", None),
+            )
         if response.status_code == 204 or not response.content:
             return {}
         try:

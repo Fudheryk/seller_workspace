@@ -146,10 +146,19 @@ def test_supplier_cost_and_comparable_price_keep_changes(tmp_path):
 
 def test_collect_shop_day_stores_traffic_and_reports_order_failure(tmp_path):
     database = _database(tmp_path)
+    with sqlite3.connect(database) as conn:
+        conn.execute("""
+            CREATE TABLE ebayDiscoveredListings (
+                shopId INTEGER, ebayId TEXT, marketplaceId TEXT, remoteState TEXT
+            )
+            """)
+        conn.execute("INSERT INTO ebayDiscoveredListings VALUES (1, '111', 'EBAY_DE', 'active')")
+    seen = []
 
     class Client:
         def get_json(self, path, params=None, marketplace_id=None):
             if path.endswith("traffic_report"):
+                seen.append(marketplace_id)
                 return {
                     "header": {"metrics": [{"key": "LISTING_IMPRESSION_TOTAL"}, {"key": "LISTING_VIEWS_TOTAL"}]},
                     "records": [
@@ -162,6 +171,7 @@ def test_collect_shop_day_stores_traffic_and_reports_order_failure(tmp_path):
             raise RuntimeError("orders unavailable")
 
     result = collect_shop_day(1, "2026-10-09", Client(), "EBAY_GB", updated=10, database=database)
+    assert seen == ["EBAY_DE"]
     assert result["traffic"] == 1
     assert result["sales"] == 0
     assert result["errors"] == ["orders: orders unavailable"]
@@ -204,16 +214,49 @@ def test_local_snapshot_records_current_listing_and_supplier_cost_once(tmp_path)
     assert prices == 1
 
 
+def test_advertising_rate_uses_the_platform_setting_when_ebay_has_none(tmp_path):
+    database = _database(tmp_path)
+    with sqlite3.connect(database) as conn:
+        conn.executescript("""
+            CREATE TABLE ebayDiscoveredListings (
+                shopId INTEGER, ebayId TEXT, marketplaceId TEXT, currentPrice TEXT,
+                title TEXT, categoryId TEXT, categoryName TEXT, remoteState TEXT
+            );
+            CREATE TABLE ebayListingAdvertisingRates (
+                shopId INTEGER, ebayId TEXT, advertisingRate TEXT
+            );
+            CREATE TABLE ebayMarketplaceProfitSettings (
+                shopId INTEGER, marketplaceId TEXT, defaultAdvertisingRate TEXT
+            );
+            INSERT INTO ebayDiscoveredListings VALUES
+                (1, '111', 'EBAY_DE', '12.50', 'Lamp', '15709', 'Trainers', 'active'),
+                (1, '222', 'EBAY_FR', '9.00', 'Chair', '15709', 'Trainers', 'active');
+            INSERT INTO ebayListingAdvertisingRates VALUES (1, '111', '13.2');
+            INSERT INTO ebayMarketplaceProfitSettings VALUES (1, 'EBAY_DE', '2.0'), (1, 'EBAY_FR', '2.0');
+            """)
+    snapshot_known_state(observed_at=20, database=database)
+    snapshot_known_state(observed_at=30, database=database)
+    with sqlite3.connect(database) as conn:
+        changes = conn.execute(
+            "SELECT ebayId, value, source FROM ebayListingFieldChanges WHERE field='ad_rate' ORDER BY ebayId"
+        ).fetchall()
+        metrics = conn.execute(
+            "SELECT ebayId, value, source FROM ebayListingMetricDays WHERE metric='ad_rate' ORDER BY ebayId"
+        ).fetchall()
+    assert changes == [("111", "13.2", "ebay_listing"), ("222", "2.0", "platform_fallback")]
+    assert metrics == [("111", "13.2", "ebay_listing"), ("222", "2.0", "platform_fallback")]
+
+
 def test_every_active_listing_is_covered_and_absence_stays_missing(tmp_path):
     database = _database(tmp_path)
     with sqlite3.connect(database) as conn:
         conn.execute("""
             CREATE TABLE ebayDiscoveredListings (
-                shopId INTEGER, ebayId TEXT, remoteState TEXT
+                shopId INTEGER, ebayId TEXT, marketplaceId TEXT, remoteState TEXT
             )
             """)
         conn.executemany(
-            "INSERT INTO ebayDiscoveredListings VALUES (1, ?, 'active')",
+            "INSERT INTO ebayDiscoveredListings VALUES (1, ?, 'EBAY_FR', 'active')",
             [("111",), ("222",)],
         )
 
@@ -275,8 +318,42 @@ def test_traffic_is_requested_on_the_listing_marketplace(tmp_path):
             return {"orders": [], "total": 0}
 
     collect_shop_day(1, "2026-10-09", Client(), "EBAY_FR", updated=10, database=database)
-    assert ("EBAY_DE", "marketplace_ids:{EBAY_DE},date_range:[20261009..20261009],listing_ids:{333}") in seen
-    assert any(market == "EBAY_GB" and "listing_ids:" not in filt for market, filt in seen)
+    assert seen == [
+        ("EBAY_DE", "marketplace_ids:{EBAY_DE},date_range:[20261009..20261009],listing_ids:{333}")
+    ]
+
+
+def test_traffic_follows_the_listings_of_each_shop(tmp_path):
+    database = _database(tmp_path)
+    with sqlite3.connect(database) as conn:
+        conn.execute("""
+            CREATE TABLE ebayDiscoveredListings (
+                shopId INTEGER, ebayId TEXT, marketplaceId TEXT, remoteState TEXT
+            )
+            """)
+        conn.executemany(
+            "INSERT INTO ebayDiscoveredListings VALUES (?, ?, ?, 'active')",
+            [
+                (1, "100", "EBAY_DE"),
+                (1, "200", "EBAY_FR"),
+                (1, "300", "EBAY_US"),
+                (1, "350", ""),
+                (2, "400", "EBAY_GB"),
+            ],
+        )
+    seen = []
+
+    class Client:
+        def get_json(self, path, params=None, marketplace_id=None):
+            if path.endswith("traffic_report"):
+                seen.append((marketplace_id, params["filter"]))
+                return {"header": {"metrics": []}, "records": []}
+            return {"orders": [], "total": 0}
+
+    collect_shop_day(1, "2026-10-09", Client(), "EBAY_GB", updated=10, database=database)
+    collect_shop_day(2, "2026-10-09", Client(), "EBAY_FR", updated=10, database=database)
+    assert [market for market, _filt in seen] == ["EBAY_DE", "EBAY_FR", "EBAY_US", "EBAY_GB"]
+    assert all("listing_ids:{350}" not in filt for _market, filt in seen)
 
 
 def test_daily_collection_retries_then_stops_and_is_audited(tmp_path):
@@ -288,7 +365,7 @@ def test_daily_collection_retries_then_stops_and_is_audited(tmp_path):
             1,
             "2026-10-09",
             "EBAY_FR",
-            ["traffic EBAY_US: HTTP 429"],
+            ["traffic EBAY_US: HTTP 500"],
             summary={"traffic": 0, "sales": 910},
             now=now,
             database=database,
@@ -301,7 +378,7 @@ def test_daily_collection_retries_then_stops_and_is_audited(tmp_path):
         1,
         "2026-10-09",
         "EBAY_FR",
-        ["traffic EBAY_US: HTTP 429"],
+        ["traffic EBAY_US: HTTP 500"],
         now=now,
         database=database,
     )

@@ -5,8 +5,6 @@ const shopId = document.querySelector("#shopId");
 const shopToken = document.querySelector("#shopToken");
 const marketplaceId = document.querySelector("#marketplaceId");
 const marketplaceStatusOutput = document.querySelector("#marketplaceStatus");
-const advertisingRate = document.querySelector("#advertisingRate");
-const advertisingRateValue = document.querySelector("#advertisingRateValue");
 const publicationMode = document.querySelector("#publicationMode");
 const aiAssistant = document.querySelector("#aiAssistant");
 const publicationModeHelp = document.querySelector("#publicationModeHelp");
@@ -182,34 +180,6 @@ function showStatus(message, kind = "info") {
   statusOutput.dataset.kind = kind;
 }
 
-function normalizedAdvertisingRate() {
-  const value = Number(advertisingRate.value);
-  if (!Number.isFinite(value) || value < 2 || value > 100) {
-    throw new Error("Le tarif publicitaire doit être compris entre 2.0 % et 100.0 %.");
-  }
-  return Number(value.toFixed(1));
-}
-
-function renderAdvertisingRate() {
-  advertisingRateValue.textContent = `${normalizedAdvertisingRate().toFixed(1)} %`;
-}
-
-async function applyShopAdvertisingRate(rawRate) {
-  const stored = await chrome.storage.local.get("advertisingRate");
-  if (stored.advertisingRate != null && stored.advertisingRate !== "") return;
-  const parsed = Number(rawRate);
-  if (!Number.isFinite(parsed) || parsed < 2 || parsed > 100) return;
-  advertisingRate.value = parsed.toFixed(1);
-  renderAdvertisingRate();
-}
-
-async function persistAdvertisingRate(value) {
-  await chrome.storage.local.set({ advertisingRate: value });
-  if (!workflow) return;
-  workflow = { ...workflow, advertisingRate: value };
-  await chrome.storage.local.set({ listingAssistantWorkflow: workflow });
-}
-
 async function persistPublicationOption(values) {
   await chrome.storage.local.set(values);
 }
@@ -322,7 +292,6 @@ function normalizedSettings(requireMarketplace = false) {
     shopId: parsedShopId,
     shopToken: shopToken.value.trim(),
     marketplaceId: marketplaceId.value,
-    advertisingRate: normalizedAdvertisingRate(),
     aiAssistant: aiAssistant.value === "chatgpt_pro" ? "chatgpt_pro" : "chatgpt_free",
     publicationMode: publicationMode.value,
     descriptionTemplate: normalizedDescriptionTemplate(),
@@ -339,7 +308,6 @@ async function loadSettings() {
     "shopId",
     "shopToken",
     "marketplaceId",
-    "advertisingRate",
     "aiAssistant",
     "publicationMode",
     "descriptionTemplate",
@@ -352,18 +320,6 @@ async function loadSettings() {
   shopId.value = stored.shopId || "";
   shopToken.value = stored.shopToken || "";
   preferredMarketplaceId = stored.marketplaceId || "EBAY_FR";
-  const storedAdvertisingRate = stored.advertisingRate;
-  if (storedAdvertisingRate == null || storedAdvertisingRate === "") {
-    advertisingRate.value = "2.0";
-  } else {
-    const parsedAdvertisingRate = Number(storedAdvertisingRate);
-    advertisingRate.value = (
-      Number.isFinite(parsedAdvertisingRate) &&
-      parsedAdvertisingRate >= 2 &&
-      parsedAdvertisingRate <= 100
-    ) ? parsedAdvertisingRate.toFixed(1) : "2.0";
-  }
-  renderAdvertisingRate();
   aiAssistant.value = stored.aiAssistant === "chatgpt_pro" ? "chatgpt_pro" : "chatgpt_free";
   publicationMode.value = stored.publicationMode === "review" ? "review" : "immediate";
   descriptionTemplate.value = normalizedDescriptionTemplate(stored.descriptionTemplate);
@@ -2237,7 +2193,6 @@ async function refreshShopOverview() {
     if (!response.ok) {
       throw new Error(payload.error || `Erreur serveur HTTP ${response.status}`);
     }
-    await applyShopAdvertisingRate(payload.defaultAdvertisingRate);
     const manualMode = payload.enrollmentMode === "manual_csv";
     shopOverview.hidden = !manualMode;
     manualCsvImport.hidden = !manualMode;
@@ -3661,7 +3616,6 @@ async function captureFromTab(tabId, { regenerateEbayId = "", expectedSourceUrl 
         url: submittedSourceUrl,
         html: page.html,
         videoUrls: page.videoUrls,
-        advertisingRate: settings.advertisingRate,
         ...(regenerateEbayId
           ? { purpose: "regenerate", ebayId: regenerateEbayId }
           : { marketplaceId: settings.marketplaceId }),
@@ -3678,7 +3632,6 @@ async function captureFromTab(tabId, { regenerateEbayId = "", expectedSourceUrl 
       status: "CAPTURED",
       shopId: settings.shopId,
       marketplaceId: payload.marketplaceId || settings.marketplaceId,
-      advertisingRate: settings.advertisingRate,
       publicationMode: settings.publicationMode,
       openAfterPublication: settings.openAfterPublication,
       enableGeneralCampaign: settings.enableGeneralCampaign,
@@ -4375,7 +4328,6 @@ async function createInternalDraft() {
           payload = await assistantRequest("complete", {
             categoryResponse: category.parsed,
             listingResponse: listing.parsed,
-            advertisingRate: normalizedAdvertisingRate(),
             descriptionTemplate: normalizedDescriptionTemplate(),
           });
         } catch (error) {
@@ -4389,7 +4341,6 @@ async function createInternalDraft() {
           payload = await assistantRequest("complete", {
             categoryResponse: category.parsed,
             listingResponse: listing.parsed,
-            advertisingRate: normalizedAdvertisingRate(),
             descriptionTemplate: normalizedDescriptionTemplate(),
           });
         }
@@ -4408,7 +4359,6 @@ async function createInternalDraft() {
       listingResponseText: listing.normalized,
       draftId: payload.draftId,
       completedAspects: payload.completedAspects || [],
-      advertisingRate: normalizedAdvertisingRate(),
     });
     await continueAfterInternalDraft(payload.draftId);
   } catch (error) {
@@ -4614,7 +4564,6 @@ async function preparePublication(draftId, { absorbMissingAspects = true } = {})
         draftId,
         confirmImageRights: true,
         publicationMode: workflowPublicationMode(),
-        advertisingRate: normalizedAdvertisingRate(),
       }),
     );
   } catch (error) {
@@ -5067,15 +5016,6 @@ aiAssistant.addEventListener("change", () => {
 taxonomyQuery.addEventListener("change", () => {
   persistPublicationOption({ taxonomyQuery: taxonomyQuery.value.trim() })
     .catch((error) => showStatus(error.message, "error"));
-});
-advertisingRate.addEventListener("input", () => {
-  try {
-    const value = normalizedAdvertisingRate();
-    renderAdvertisingRate();
-    persistAdvertisingRate(value).catch((error) => showStatus(error.message, "error"));
-  } catch (error) {
-    showStatus(error.message, "error");
-  }
 });
 publicationMode.addEventListener("change", () => {
   renderPublicationMode();

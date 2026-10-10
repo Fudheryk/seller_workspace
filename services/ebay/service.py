@@ -15,7 +15,12 @@ from projects.seller_workspace.services.ebay.api_cutover import (
     get_api_cutover_pilot,
     mark_cutover_pilot_submitted,
 )
-from projects.seller_workspace.services.ebay.client import EbayClient, EbayConfigurationError, EbayListingUpdate, EbayUpdateResult
+from projects.seller_workspace.services.ebay.client import (
+    EbayClient,
+    EbayConfigurationError,
+    EbayListingUpdate,
+    EbayUpdateResult,
+)
 from projects.seller_workspace.services.ebay.config import load_ebay_config
 from projects.seller_workspace.services.ebay.inventory_client import EbayInventoryClient, EbayInventoryRequestError
 from projects.seller_workspace.services.ebay.listing.item_draft import marketplace_currency
@@ -36,10 +41,13 @@ from projects.seller_workspace.services.ebay.taxonomy.client import EbayTaxonomy
 from projects.seller_workspace.services.ebay.taxonomy.repository import TaxonomyRepository
 from projects.seller_workspace.services.ebay.taxonomy.resolver import LazyTaxonomyResolver
 from projects.seller_workspace.services.ebay.listing_economics import (
+    advertising_rate_drift,
     get_listing_advertising_rates,
     get_marketplace_profit_settings,
     get_shop_profit_settings,
     minimum_selling_price,
+    save_listing_advertising_rate,
+    shop_advertising_rate,
 )
 from projects.seller_workspace.services.ebay.listing_protection import (
     POLICY_VIOLATION,
@@ -77,8 +85,7 @@ EBAY_MARKETPLACE_IDS = {
 }
 
 EBAY_MARKETPLACE_SITE_IDS = {
-    marketplace_id: EBAY_SITE_IDS[domain]
-    for domain, marketplace_id in EBAY_MARKETPLACE_IDS.items()
+    marketplace_id: EBAY_SITE_IDS[domain] for domain, marketplace_id in EBAY_MARKETPLACE_IDS.items()
 }
 
 # Start with VEVOR Germany. Adding EBAY_FR here later enables the same routine
@@ -174,9 +181,7 @@ def update_shop_listings(
         origin=audit_source,
     )
     try:
-        result = _update_routed_listings(
-            shop_id, updates, connection, database=database
-        )
+        result = _update_routed_listings(shop_id, updates, connection, database=database)
     except Exception as exc:
         metadata = []
         if getattr(exc, "status_code", None) is not None:
@@ -187,9 +192,7 @@ def update_shop_listings(
             metadata.append(f"errorIds={','.join(exc.error_ids)}")
         metadata.append(f"attempts={getattr(exc, 'attempt_count', 1)}")
         summary = f"{type(exc).__name__}: {exc} ({', '.join(metadata)})"
-        finish_sync_run(
-            run_id, "failed", 0, len(updates), summary[:10000], database=str(database)
-        )
+        finish_sync_run(run_id, "failed", 0, len(updates), summary[:10000], database=str(database))
         raise
     failed_count = len(updates) - result.updated_count
     error_summary = None
@@ -218,21 +221,13 @@ def update_changed_shop_listings(
     """Send only price/stock deltas and remember ItemIDs confirmed by eBay."""
 
     candidate_rows = list(rows or [])
-    blocked_ids = get_blocked_listing_ids(
-        shop_id, (row[1] for row in candidate_rows), database=database
-    )
+    blocked_ids = get_blocked_listing_ids(shop_id, (row[1] for row in candidate_rows), database=database)
     blocked = set(blocked_ids)
     writable_rows = [row for row in candidate_rows if str(row[1]) not in blocked]
-    changed_rows = filter_changed_listing_rows(
-        shop_id, writable_rows, database=database
-    )
-    changed_rows, price_warnings = _apply_price_change_guard(
-        shop_id, changed_rows, database=database
-    )
+    changed_rows = filter_changed_listing_rows(shop_id, writable_rows, database=database)
+    changed_rows, price_warnings = _apply_price_change_guard(shop_id, changed_rows, database=database)
     if changed_rows and selling_limit_guard_is_initialized(database):
-        assert_listing_updates_within_selling_limit(
-            shop_id, changed_rows, database=database
-        )
+        assert_listing_updates_within_selling_limit(shop_id, changed_rows, database=database)
     compliance_warnings: list[str] = []
     try:
         compliance_ids = _compliance_due_listing_ids(
@@ -243,6 +238,11 @@ def update_changed_shop_listings(
         location_calls = _apply_item_location_compliance(
             shop_id,
             compliance_ids,
+            database=database,
+            warnings=compliance_warnings,
+        )
+        location_calls += _apply_advertising_rate_compliance(
+            shop_id,
             database=database,
             warnings=compliance_warnings,
         )
@@ -267,8 +267,7 @@ def update_changed_shop_listings(
         except Exception:
             pass
     skipped_warnings = compliance_warnings + [
-        f"Skipped protected or unsupported eBay listing {ebay_id}"
-        for ebay_id in blocked_ids
+        f"Skipped protected or unsupported eBay listing {ebay_id}" for ebay_id in blocked_ids
     ]
     skipped_warnings.extend(price_warnings)
     if not changed_rows:
@@ -297,9 +296,7 @@ def update_changed_shop_listings(
                 continue
             pilot = get_api_cutover_pilot(shop_id, database=database)
             if pilot and pilot.status == "pending" and pilot.ebay_id == str(row[1]):
-                mark_cutover_pilot_submitted(
-                    shop_id, str(row[1]), int(row[2]), row[3], database=database
-                )
+                mark_cutover_pilot_submitted(shop_id, str(row[1]), int(row[2]), row[3], database=database)
         if callable(progress_callback):
             progress_callback(
                 min(offset + len(batch), len(changed_rows)),
@@ -313,6 +310,57 @@ def update_changed_shop_listings(
         )
     combined.calls += location_calls
     return combined
+
+
+def _apply_advertising_rate_compliance(
+    shop_id: int,
+    *,
+    database=DATABASE,
+    warnings: list[str] | None = None,
+) -> int:
+    """Rewrite promoted-listing bids that differ from the shop advertising rate."""
+
+    drifted = advertising_rate_drift(shop_id, database=database)
+    if not drifted:
+        return 0
+    try:
+        connection = get_shop_connection(shop_id, database=str(database))
+    except sqlite3.OperationalError:
+        return 0
+    if connection is None or not connection.enabled or connection.update_mode not in {"api", "both"}:
+        return 0
+    from projects.seller_workspace.services.ebay.listing.marketing_client import (
+        EbayMarketingClient,
+        align_promoted_listing_rate,
+    )
+    from projects.seller_workspace.services.ebay.performance_collection import record_listing_observation
+
+    def token_provider(force_refresh=False):
+        return get_valid_access_token(shop_id, force_refresh=force_refresh, database=str(database))
+
+    client = EbayMarketingClient(token_provider)
+    observed_at = int(time.time())
+    calls = 0
+    for ebay_id, marketplace_id in drifted:
+        rate = shop_advertising_rate(shop_id, marketplace_id, database=database)
+        if rate is None:
+            continue
+        formatted = format(rate, "f")
+        try:
+            calls += align_promoted_listing_rate(client, ebay_id, marketplace_id, formatted)
+            save_listing_advertising_rate(shop_id, ebay_id, formatted, source="shop_settings", database=database)
+            record_listing_observation(
+                shop_id,
+                ebay_id,
+                {"ad_rate": formatted},
+                observed_at=observed_at,
+                source="shop_settings",
+                database=database,
+            )
+        except Exception as exc:
+            if warnings is not None:
+                warnings.append(f"Listing {ebay_id}: taux publicitaire non réappliqué ({exc})")
+    return calls
 
 
 def _compliance_due_listing_ids(
@@ -336,10 +384,7 @@ def _compliance_due_listing_ids(
         placeholders = ",".join("?" for _ in item_ids)
         with sqlite3.connect(database) as conn:
             tables = {
-                str(row[0])
-                for row in conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'"
-                ).fetchall()
+                str(row[0]) for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
             }
             if "ebayListingCompliance" not in tables:
                 return item_ids
@@ -354,14 +399,16 @@ def _compliance_due_listing_ids(
             }
             marketplaces = {}
             if "ebayListingRoutes" in tables:
-                marketplaces.update({
-                    str(row[0]): str(row[1] or "")
-                    for row in conn.execute(
-                        f"""SELECT ebayId, marketplaceId FROM ebayListingRoutes
+                marketplaces.update(
+                    {
+                        str(row[0]): str(row[1] or "")
+                        for row in conn.execute(
+                            f"""SELECT ebayId, marketplaceId FROM ebayListingRoutes
                             WHERE shopId=? AND ebayId IN ({placeholders})""",
-                        (int(shop_id), *item_ids),
-                    ).fetchall()
-                })
+                            (int(shop_id), *item_ids),
+                        ).fetchall()
+                    }
+                )
             if "ebayDiscoveredListings" in tables:
                 for ebay_id, marketplace_id in conn.execute(
                     f"""SELECT ebayId, marketplaceId FROM ebayDiscoveredListings
@@ -441,9 +488,7 @@ def _apply_item_location_compliance(
         groups.setdefault((marketplace_id, api_model), []).append((ebay_id, route))
 
     def token_provider(force_refresh=False):
-        return get_valid_access_token(
-            shop_id, force_refresh=force_refresh, database=str(database)
-        )
+        return get_valid_access_token(shop_id, force_refresh=force_refresh, database=str(database))
 
     calls = 0
     inventory_client = EbayInventoryClient(token_provider)
@@ -457,9 +502,7 @@ def _apply_item_location_compliance(
                     for ebay_id, _route in values
                 )
             continue
-        configured = get_marketplace_item_location(
-            connection.account_id, marketplace_id, database=database
-        )
+        configured = get_marketplace_item_location(connection.account_id, marketplace_id, database=database)
         location = None
         if configured is not None:
             location = ensure_marketplace_item_location(
@@ -489,69 +532,73 @@ def _apply_item_location_compliance(
                 compliance_error = None
                 if duration and unit:
                     live = trading.get_listing_content(ebay_id)
-                    definitions = taxonomy.get_or_refresh_category_aspects(
-                        marketplace_id, live.category_id
-                    )
-                    resolution = resolve_warranty_aspect(
-                        marketplace_id, definitions, duration, unit, database=database
-                    )
+                    definitions = taxonomy.get_or_refresh_category_aspects(marketplace_id, live.category_id)
+                    resolution = resolve_warranty_aspect(marketplace_id, definitions, duration, unit, database=database)
                     _record_aspect_resolution_safely(
-                        resolution, shop_id=shop_id, ebay_id=ebay_id,
-                        marketplace_id=marketplace_id, category_id=live.category_id,
+                        resolution,
+                        shop_id=shop_id,
+                        ebay_id=ebay_id,
+                        marketplace_id=marketplace_id,
+                        category_id=live.category_id,
                         database=database,
                     )
                     definition = resolution.definition
                     if resolution.outcome != "resolved":
-                        compliance_error = resolution.message or (
-                            f"eBay Taxonomy has no manufacturer warranty aspect for category {live.category_id}"
-                        ) if resolution.outcome == "required_missing" else None
+                        compliance_error = (
+                            resolution.message
+                            or (f"eBay Taxonomy has no manufacturer warranty aspect for category {live.category_id}")
+                            if resolution.outcome == "required_missing"
+                            else None
+                        )
                         if warnings is not None:
-                            warnings.append(
-                                f"Listing {ebay_id}: garantie ignorée ({resolution.outcome})"
-                            )
+                            warnings.append(f"Listing {ebay_id}: garantie ignorée ({resolution.outcome})")
                         aspects = list(live.aspects)
                     else:
                         warranty = (definition.name, resolution.value)
                         aspects = [(name, value) for name, value in live.aspects if name != definition.name]
                         aspects.append(warranty)
-                    policy_update = (
-                        policy_ids
-                        if policy_ids and _listing_policy_ids(live) != policy_ids
-                        else None
-                    )
+                    policy_update = policy_ids if policy_ids and _listing_policy_ids(live) != policy_ids else None
                     # Even when this category exposes no warranty aspect, keep
                     # applying location and VEVOR DE business policies. Only the
                     # unsupported warranty is set aside for this listing.
                     if warranty or location or policy_update:
                         trading.revise_fixed_price_content(
-                            ebay_id, category_id=live.category_id, title=live.title,
-                            description=live.description_html, image_urls=live.images,
+                            ebay_id,
+                            category_id=live.category_id,
+                            title=live.title,
+                            description=live.description_html,
+                            image_urls=live.images,
                             aspects=tuple(aspects),
                             item_location=(
-                                {"country": location.country, "city": location.city,
-                                 "postalCode": location.postal_code}
-                                if location else None
+                                {"country": location.country, "city": location.city, "postalCode": location.postal_code}
+                                if location
+                                else None
                             ),
                             seller_policy_ids=policy_update,
                         )
                         calls += 1
                 elif location:
                     trading.revise_fixed_price_location(
-                        ebay_id, country=location.country, city=location.city,
+                        ebay_id,
+                        country=location.country,
+                        city=location.city,
                         postal_code=location.postal_code,
                     )
                     calls += 1
                 else:
                     continue
                 record_compliance_applied(
-                    shop_id, ebay_id, marketplace_id, duration=duration, unit=unit,
+                    shop_id,
+                    ebay_id,
+                    marketplace_id,
+                    duration=duration,
+                    unit=unit,
                     source="vevor" if managed else compliance.warranty_source,
                     aspect_name=warranty[0] if warranty else compliance.warranty_aspect_name,
                     ebay_value=warranty[1] if warranty else compliance.warranty_ebay_value,
-                    location_applied=location is not None, warranty_applied=warranty is not None,
-                    warranty_skipped=(
-                        bool(duration and unit) and warranty is None and compliance_error is None
-                    ),
+                    location_applied=location is not None,
+                    warranty_applied=warranty is not None,
+                    warranty_skipped=(bool(duration and unit) and warranty is None and compliance_error is None),
                     error=compliance_error,
                     database=database,
                 )
@@ -561,7 +608,10 @@ def _apply_item_location_compliance(
                 continue
             try:
                 calls += _apply_inventory_item_compliance(
-                    shop_id, ebay_id, route, marketplace_id,
+                    shop_id,
+                    ebay_id,
+                    route,
+                    marketplace_id,
                     ebay_account_id=connection.account_id,
                     source_brand=source_brands.get(ebay_id),
                     location=location,
@@ -571,12 +621,14 @@ def _apply_item_location_compliance(
                     database=database,
                 )
             except Exception as exc:
-                compliance = get_listing_compliance(
-                    shop_id, ebay_id, database=database
-                ) or empty_compliance(shop_id, ebay_id, marketplace_id)
+                compliance = get_listing_compliance(shop_id, ebay_id, database=database) or empty_compliance(
+                    shop_id, ebay_id, marketplace_id
+                )
                 managed = is_vevor(source_brands.get(ebay_id))
                 record_compliance_applied(
-                    shop_id, ebay_id, marketplace_id,
+                    shop_id,
+                    ebay_id,
+                    marketplace_id,
                     duration=1 if managed else compliance.warranty_duration,
                     unit="YEAR" if managed else compliance.warranty_unit,
                     source="vevor" if managed else compliance.warranty_source,
@@ -608,9 +660,7 @@ def _apply_inventory_item_compliance(
         shop_id, ebay_id, marketplace_id
     )
     managed = is_vevor(source_brand)
-    policy_ids = _vevor_policy_ids(
-        ebay_account_id, marketplace_id, managed=managed, database=database
-    )
+    policy_ids = _vevor_policy_ids(ebay_account_id, marketplace_id, managed=managed, database=database)
     duration = 1 if managed else compliance.warranty_duration
     unit = "YEAR" if managed else compliance.warranty_unit
     warranty = None
@@ -619,19 +669,22 @@ def _apply_inventory_item_compliance(
     if duration and unit and route.sku:
         category_id = _listing_category_id(shop_id, ebay_id, database=database)
         definitions = taxonomy.get_or_refresh_category_aspects(marketplace_id, category_id)
-        resolution = resolve_warranty_aspect(
-            marketplace_id, definitions, duration, unit, database=database
-        )
+        resolution = resolve_warranty_aspect(marketplace_id, definitions, duration, unit, database=database)
         _record_aspect_resolution_safely(
-            resolution, shop_id=shop_id, ebay_id=ebay_id,
-            marketplace_id=marketplace_id, category_id=category_id,
+            resolution,
+            shop_id=shop_id,
+            ebay_id=ebay_id,
+            marketplace_id=marketplace_id,
+            category_id=category_id,
             database=database,
         )
         definition = resolution.definition
         if resolution.outcome != "resolved":
-            compliance_error = resolution.message or (
-                f"A required manufacturer warranty value is missing for category {category_id}"
-            ) if resolution.outcome == "required_missing" else None
+            compliance_error = (
+                resolution.message or (f"A required manufacturer warranty value is missing for category {category_id}")
+                if resolution.outcome == "required_missing"
+                else None
+            )
             if warnings is not None:
                 warnings.append(f"Listing {ebay_id}: garantie ignorée ({resolution.outcome})")
         else:
@@ -659,14 +712,17 @@ def _apply_inventory_item_compliance(
             calls += 1
     if location or warranty or policy_ids or (duration and unit and route.sku):
         record_compliance_applied(
-            shop_id, ebay_id, marketplace_id, duration=duration, unit=unit,
+            shop_id,
+            ebay_id,
+            marketplace_id,
+            duration=duration,
+            unit=unit,
             source="vevor" if managed else compliance.warranty_source,
             aspect_name=warranty[0] if warranty else compliance.warranty_aspect_name,
             ebay_value=warranty[1] if warranty else compliance.warranty_ebay_value,
-            location_applied=location is not None, warranty_applied=warranty is not None,
-            warranty_skipped=(
-                bool(duration and unit) and warranty is None and compliance_error is None
-            ),
+            location_applied=location is not None,
+            warranty_applied=warranty is not None,
+            warranty_skipped=(bool(duration and unit) and warranty is None and compliance_error is None),
             error=compliance_error,
             database=database,
         )
@@ -682,9 +738,7 @@ def _sanitize_inventory_item_for_replace(item_document: dict) -> None:
     weight = package.get("weight")
     if isinstance(weight, dict):
         try:
-            valid = Decimal(str(weight.get("value"))).is_finite() and Decimal(
-                str(weight.get("value"))
-            ) > 0
+            valid = Decimal(str(weight.get("value"))).is_finite() and Decimal(str(weight.get("value"))) > 0
         except (InvalidOperation, TypeError, ValueError):
             valid = False
         if not valid:
@@ -711,13 +765,9 @@ def _vevor_policy_ids(
 ) -> dict[str, str] | None:
     if not managed or marketplace_id not in VEVOR_POLICY_COMPLIANCE_MARKETPLACES:
         return None
-    config = get_seller_marketplace_config(
-        ebay_account_id, marketplace_id, database=database
-    )
+    config = get_seller_marketplace_config(ebay_account_id, marketplace_id, database=database)
     if config is None or not config.enabled:
-        raise ListingContractError(
-            f"enabled seller policies are missing for VEVOR {marketplace_id} compliance"
-        )
+        raise ListingContractError(f"enabled seller policies are missing for VEVOR {marketplace_id} compliance")
     return {
         "paymentPolicyId": config.payment_policy_id,
         "fulfillmentPolicyId": config.fulfillment_policy_id,
@@ -811,9 +861,7 @@ def _apply_price_change_guard(shop_id: int, rows, *, database=DATABASE):
         marketplace_id = route.marketplace_id if route else None
         if marketplace_id not in settings_by_marketplace:
             settings_by_marketplace[marketplace_id] = (
-                get_marketplace_profit_settings(
-                    shop_id, marketplace_id, database=database
-                )
+                get_marketplace_profit_settings(shop_id, marketplace_id, database=database)
                 if marketplace_id
                 else get_shop_profit_settings(shop_id, database=database)
             )
@@ -834,9 +882,7 @@ def _apply_price_change_guard(shop_id: int, rows, *, database=DATABASE):
         if cost is None:
             allowed.append(row)
             continue
-        floor = minimum_selling_price(
-            cost, settings, advertising_rate=advertising_rates.get(ebay_id)
-        )
+        floor = minimum_selling_price(cost, settings, advertising_rate=advertising_rates.get(ebay_id))
         if floor is None or new_price >= floor:
             allowed.append(row)
             continue
@@ -879,17 +925,14 @@ def _listing_source_costs(shop_id: int, ebay_ids, database) -> dict[str, Decimal
 
 def _update_routed_listings(shop_id, updates, connection, *, database) -> EbayUpdateResult:
     try:
-        routes = get_listing_routes(
-            shop_id, [update.item_id for update in updates], database=database
-        )
+        routes = get_listing_routes(shop_id, [update.item_id for update in updates], database=database)
     except sqlite3.OperationalError as exc:
         if "no such table" not in str(exc).lower():
             raise
         routes = {}
+
     def token_provider(force_refresh=False):
-        return get_valid_access_token(
-            shop_id, force_refresh=force_refresh, database=str(database)
-        )
+        return get_valid_access_token(shop_id, force_refresh=force_refresh, database=str(database))
 
     inventory_client = EbayInventoryClient(token_provider)
     routes, reconciliation_warnings, reconciliation_calls = _reconcile_missing_inventory_routes(
@@ -914,9 +957,7 @@ def _update_routed_listings(shop_id, updates, connection, *, database) -> EbayUp
             skipped_errors[update.item_id] = message
             continue
         if route.ebay_account_id is not None and route.ebay_account_id != connection.account_id:
-            raise EbayConfigurationError(
-                f"Listing {update.item_id} belongs to another eBay seller account"
-            )
+            raise EbayConfigurationError(f"Listing {update.item_id} belongs to another eBay seller account")
         if route.api_model != "inventory":
             message = (
                 f"Listing {update.item_id}: {route.api_model} route is not writable; "
@@ -941,20 +982,22 @@ def _update_routed_listings(shop_id, updates, connection, *, database) -> EbayUp
             currency = marketplace_currency(marketplace_id)
             for update, route in chunk:
                 if not route.offer_id or not route.sku:
-                    raise EbayConfigurationError(
-                        f"Inventory route for {update.item_id} has no offerId or SKU"
-                    )
+                    raise EbayConfigurationError(f"Inventory route for {update.item_id} has no offerId or SKU")
                 offer_to_item[route.offer_id] = update.item_id
                 sku_to_item[route.sku] = update.item_id
-                payload.append({
-                    "sku": route.sku,
-                    "shipToLocationAvailability": {"quantity": update.quantity},
-                    "offers": [{
-                        "offerId": route.offer_id,
-                        "availableQuantity": update.quantity,
-                        "price": {"currency": currency, "value": format(update.price, "f")},
-                    }],
-                })
+                payload.append(
+                    {
+                        "sku": route.sku,
+                        "shipToLocationAvailability": {"quantity": update.quantity},
+                        "offers": [
+                            {
+                                "offerId": route.offer_id,
+                                "availableQuantity": update.quantity,
+                                "price": {"currency": currency, "value": format(update.price, "f")},
+                            }
+                        ],
+                    }
+                )
             try:
                 partial = inventory_client.bulk_update_price_quantity(payload, marketplace_id)
             except EbayInventoryRequestError as exc:
@@ -977,9 +1020,7 @@ def _update_routed_listings(shop_id, updates, connection, *, database) -> EbayUp
                 result.calls += max(1, int(getattr(exc, "attempt_count", 1)))
                 continue
             result.updated_item_ids.extend(
-                offer_to_item[offer_id]
-                for offer_id in partial.successful_offer_ids
-                if offer_id in offer_to_item
+                offer_to_item[offer_id] for offer_id in partial.successful_offer_ids if offer_id in offer_to_item
             )
             result.warnings.extend(partial.warnings)
             for identity, message in partial.errors:
@@ -992,11 +1033,7 @@ def _update_routed_listings(shop_id, updates, connection, *, database) -> EbayUp
                             item_id,
                             marketplace_id=marketplace_id,
                             sku=next(
-                                (
-                                    route.sku
-                                    for update, route in chunk
-                                    if update.item_id == item_id
-                                ),
+                                (route.sku for update, route in chunk if update.item_id == item_id),
                                 "",
                             ),
                             message=message,
@@ -1071,9 +1108,7 @@ def _isolate_policy_removed_listing(
             "automatic updates blocked and listing archived as Restricted"
         )
     except Exception as exc:
-        warnings.append(
-            f"Listing {item_id}: unable to persist policy-removal isolation ({exc})"
-        )
+        warnings.append(f"Listing {item_id}: unable to persist policy-removal isolation ({exc})")
 
 
 def _reconcile_missing_inventory_routes(
@@ -1112,9 +1147,7 @@ def _reconcile_missing_inventory_routes(
             offers = inventory_client.get_offers(str(sku), str(marketplace_id))
             calls += 1
         except Exception as exc:
-            warnings.append(
-                f"Listing {normalized_id}: Inventory route reconciliation failed ({exc})"
-            )
+            warnings.append(f"Listing {normalized_id}: Inventory route reconciliation failed ({exc})")
             continue
         matches = [offer for offer in offers if str(offer.listing_id or "") == normalized_id]
         if len(matches) != 1:
@@ -1125,8 +1158,13 @@ def _reconcile_missing_inventory_routes(
             continue
         offer = matches[0]
         route = EbayListingRoute(
-            int(shop_id), normalized_id, int(connection.account_id),
-            str(marketplace_id), "inventory", offer.offer_id, str(sku),
+            int(shop_id),
+            normalized_id,
+            int(connection.account_id),
+            str(marketplace_id),
+            "inventory",
+            offer.offer_id,
+            str(sku),
         )
         save_inventory_listing_route(route, database=database)
         recovered[normalized_id] = route
@@ -1147,7 +1185,5 @@ def _reconcile_missing_inventory_routes(
             )
         except Exception:
             pass
-        warnings.append(
-            f"Listing {normalized_id}: existing Inventory route recovered from eBay"
-        )
+        warnings.append(f"Listing {normalized_id}: existing Inventory route recovered from eBay")
     return recovered, warnings, calls

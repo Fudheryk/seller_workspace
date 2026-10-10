@@ -30,10 +30,19 @@ load_env_file(PROJECT_ROOT / "projects" / "infra" / ".env")
 
 from projects.seller_workspace.core.database import DATABASE, sqlite3  # noqa: E402
 from projects.seller_workspace.services.ebay.accounts import get_valid_access_token  # noqa: E402
+from projects.seller_workspace.services.ebay.listing.marketing_client import (  # noqa: E402
+    EbayMarketingClient,
+)
 from projects.seller_workspace.services.ebay.performance_collection import (  # noqa: E402
+    analytics_call_reserve,
+    collect_ad_spend,
     collect_shop_day,
     finish_performance_collection,
     snapshot_known_state,
+)
+from projects.seller_workspace.services.ebay.ebay_api_quota import (  # noqa: E402
+    analytics_collection_lock,
+    note_traffic_calls,
 )
 from projects.seller_workspace.services.ebay.rest_client import EbayRestClient  # noqa: E402
 
@@ -65,7 +74,61 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--to", dest="end", type=parse_day, help="Last UTC day YYYY-MM-DD")
     parser.add_argument("--shop-id", type=int)
     parser.add_argument("--database", default=DATABASE)
+    parser.add_argument("--show-quota", action="store_true", help="Print the analytics quota and exit")
     args = parser.parse_args(argv)
+    if args.show_quota:
+        from projects.seller_workspace.services.ebay.ebay_api_quota import (
+            evaluate_backfill,
+            read_traffic_quota,
+            save_quota_observation,
+        )
+        from projects.seller_workspace.services.ebay.performance_collection import (
+            initialize_performance_collection,
+            traffic_report_calls_for_shop,
+        )
+
+        initialize_performance_collection(args.database)
+        quota = read_traffic_quota()
+        shop_rows = shops(args.database, args.shop_id)
+        calls_by_shop = [
+            {"shopId": shop_id, "calls": traffic_report_calls_for_shop(shop_id, args.database)}
+            for shop_id, _marketplace in shop_rows
+        ]
+        calls_daily = sum(item["calls"] for item in calls_by_shop)
+        calls_needed = max((item["calls"] for item in calls_by_shop), default=0)
+        reserve = analytics_call_reserve(args.database)
+        decision = evaluate_backfill(quota, calls_needed or 1, reserve=reserve)
+        with sqlite3.connect(args.database) as conn:
+            pending = conn.execute(
+                "SELECT COUNT(*) FROM ebayListingPerformanceRetries WHERE status='pending'"
+            ).fetchone()
+        pending_days = 0 if pending is None else int(pending[0])
+        observed = int(time.time())
+        save_quota_observation(
+            quota,
+            decision,
+            calls_for_one_day=calls_needed,
+            pending_days=pending_days,
+            now=observed,
+            database=args.database,
+        )
+        print(
+            json.dumps(
+                {
+                    **quota.as_dict(),
+                    "calls_for_one_day": calls_needed,
+                    "calls_daily": calls_daily,
+                    "calls_by_shop": calls_by_shop,
+                    "daily_reserve": reserve,
+                    "backfill_pending_days": pending_days,
+                    "decision": decision["action"],
+                    "reason": decision.get("reason") or "",
+                },
+                ensure_ascii=False,
+            ),
+            flush=True,
+        )
+        return 0
     yesterday = datetime.now(timezone.utc).date() - timedelta(days=1)
     if args.start or args.end:
         period = day_span(args.start or yesterday, args.end or yesterday)
@@ -73,26 +136,57 @@ def main(argv: list[str] | None = None) -> int:
         period = [args.day or yesterday.isoformat()]
     updated = int(time.time())
     snapshot = snapshot_known_state(observed_at=updated, database=args.database)
-    print(json.dumps({"snapshot": snapshot, "days": len(period)}, ensure_ascii=False), flush=True)
+    print(
+        json.dumps(
+            {
+                "snapshot": snapshot,
+                "days": len(period),
+                "dailyReserve": analytics_call_reserve(args.database),
+            },
+            ensure_ascii=False,
+        ),
+        flush=True,
+    )
     failures = 0
     for shop_id, marketplace_id in shops(args.database, args.shop_id):
-        client = EbayRestClient(
-            lambda force_refresh, shop_id=shop_id: get_valid_access_token(
+
+        def access_token(force_refresh, shop_id=shop_id):
+            return get_valid_access_token(
                 shop_id,
                 force_refresh=force_refresh,
                 database=args.database,
             )
-        )
+
+        client = EbayRestClient(access_token)
+        marketing = EbayMarketingClient(access_token)
         for day in period:
-            result = collect_shop_day(
-                shop_id,
-                day,
-                client,
-                marketplace_id,
-                updated=updated,
+            with analytics_collection_lock(blocking=True, timeout=180) as held:
+                if not held:
+                    print("analytics lock busy; daily collection continues", file=sys.stderr)
+                result = collect_shop_day(
+                    shop_id,
+                    day,
+                    client,
+                    marketplace_id,
+                    updated=updated,
+                    database=args.database,
+                )
+            note_traffic_calls(
+                "daily",
+                int(result.get("trafficCalls") or 0),
+                now=int(time.time()),
                 database=args.database,
             )
             print(json.dumps({"shopId": shop_id, "day": day, **result}, ensure_ascii=False), flush=True)
+            ads = collect_ad_spend(
+                shop_id,
+                day,
+                marketing,
+                marketplace_id,
+                updated=int(time.time()),
+                database=args.database,
+            )
+            print(json.dumps({"shopId": shop_id, "day": day, "ads": ads}, ensure_ascii=False), flush=True)
             outcome = finish_performance_collection(
                 shop_id,
                 day,

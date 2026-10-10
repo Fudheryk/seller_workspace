@@ -378,16 +378,22 @@ projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance
 
 ### `projects/seller_workspace/scripts/maintenance/collect_listing_performance.py`
 
-Lit les impressions, les vues et les ventes pour chaque boutique eBay active.
+Lit les impressions, les vues, les ventes et la dépense publicitaire renvoyée
+par eBay pour chaque boutique active. Une annonce absente du rapport
+publicitaire ne reçoit pas un zéro. Le taux publicitaire retenu est celui de
+l'annonce, ou le taux de la plateforme s'il manque. Les prix concurrents ne sont pas collectés.
 Sans date, la journee collectee est la veille. `--from` et `--to` reprennent
 une periode. Une valeur absente n'est pas enregistree comme zero. Un echec
-est audite puis repris a +5, +10, +15 et +30 minutes par le passage toutes
-les 5 minutes, un jour a la fois. Le prix de
+technique est audite puis repris a +5, +10, +15 et +30 minutes. Un HTTP 429
+ne consomme pas ces essais : le rattrapage attend le quota. La réserve est le plus élevé entre 20 appels et le coût quotidien de toutes les boutiques actives sur la même application. `--show-quota`
+affiche le quota `traffic_report` et ajoute une ligne au journal de quota,
+sans relever les annonces. Le prix de
 vente, le titre, la categorie et le cout fournisseur sont enregistres
 par les flux existants quand ils changent. **Ecriture en base.**
 
 ```bash
 projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.collect_listing_performance
+projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.collect_listing_performance --show-quota
 ```
 
 ### `projects/seller_workspace/scripts/maintenance/update_quantity.py`

@@ -1,3 +1,4 @@
+import sqlite3
 from decimal import Decimal
 
 import pytest
@@ -9,6 +10,7 @@ from projects.seller_workspace.services.ebay.listing_economics import (
     calculate_net_margin,
     calculate_required_net_margin,
     estimate_profit,
+    advertising_rate_drift,
     get_listing_advertising_rates,
     get_product_draft_advertising_rate,
     get_shop_profit_settings,
@@ -20,9 +22,7 @@ from projects.seller_workspace.services.ebay.listing_economics import (
 
 
 def test_profit_estimate_includes_advertising_variable_and_fixed_fees():
-    settings = ShopProfitSettings(
-        1, Decimal("12"), Decimal("0.35"), Decimal("3")
-    )
+    settings = ShopProfitSettings(1, Decimal("12"), Decimal("0.35"), Decimal("3"))
 
     result = estimate_profit("18.40", "34.95", "EUR", settings)
 
@@ -41,20 +41,12 @@ def test_profit_estimate_includes_advertising_variable_and_fixed_fees():
 def test_profit_settings_and_listing_advertising_override_are_persisted(tmp_path):
     database = tmp_path / "economics.db"
 
-    settings = save_shop_profit_settings(
-        1, "12,5", "0.35", "2", database=database
-    )
-    save_listing_advertising_rate(
-        1, "398339327597", "4.5", database=database
-    )
-    save_product_draft_advertising_rate(
-        1, 12, "3.5", listing_draft_id=8, database=database
-    )
+    settings = save_shop_profit_settings(1, "12,5", "0.35", "2", database=database)
+    save_listing_advertising_rate(1, "398339327597", "4.5", database=database)
+    save_product_draft_advertising_rate(1, 12, "3.5", listing_draft_id=8, database=database)
 
     assert get_shop_profit_settings(1, database=database) == settings
-    assert get_listing_advertising_rates(
-        1, ["398339327597"], database=database
-    ) == {"398339327597": Decimal("4.5")}
+    assert get_listing_advertising_rates(1, ["398339327597"], database=database) == {"398339327597": Decimal("4.5")}
     assert get_product_draft_advertising_rate(1, 12, database=database) == Decimal("3.5")
 
 
@@ -117,3 +109,23 @@ def test_progressive_margin_coefficients_round_trip_and_change_the_price(tmp_pat
     assert stored.margin_base == Decimal("10.00")
     assert calculate_required_net_margin("20", stored) == Decimal("18.00")
     assert calculate_minimum_price("20", stored) == Decimal("43.58")
+
+
+def test_advertising_rate_drift_is_the_shop_setting_mismatch(tmp_path):
+    database = tmp_path / "economics.db"
+    save_shop_profit_settings(1, "10", "0.35", "2", database=database)
+    with sqlite3.connect(database) as conn:
+        conn.execute("""
+            CREATE TABLE ebayDiscoveredListings (
+                shopId INTEGER, ebayId TEXT, marketplaceId TEXT, remoteState TEXT
+            )
+            """)
+        conn.execute(
+            "INSERT INTO ebayDiscoveredListings VALUES (1, '111', 'EBAY_FR', 'active'), (1, '222', '', 'active')"
+        )
+    save_listing_advertising_rate(1, "111", "13.2", database=database)
+
+    assert advertising_rate_drift(1, database=database) == [("111", "EBAY_FR"), ("222", "")]
+    save_listing_advertising_rate(1, "111", "2", database=database)
+    save_listing_advertising_rate(1, "222", "2", database=database)
+    assert advertising_rate_drift(1, database=database) == []

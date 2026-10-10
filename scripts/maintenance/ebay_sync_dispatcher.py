@@ -108,6 +108,7 @@ def _run_enrollment_discovery(shop_id: int, current_time: int) -> bool:
 def run_dispatch(now: int | None = None) -> int:
     current_time = int(time.time()) if now is None else int(now)
     from projects.seller_workspace.services.ebay.performance_collection import (
+        run_due_ad_report,
         run_due_performance_retry,
     )
 
@@ -116,11 +117,30 @@ def run_dispatch(now: int | None = None) -> int:
     except Exception as exc:
         performance_retry = None
         print(f"Listing performance retry failed: {exc}", file=sys.stderr)
-    if performance_retry is not None:
+    try:
+        ad_report = run_due_ad_report(now=current_time)
+    except Exception as exc:
+        ad_report = None
+        print(f"Advertising report failed: {exc}", file=sys.stderr)
+    if ad_report is not None:
         print(
-            f"Shop {performance_retry['shopId']}: listing performance {performance_retry['day']} "
-            f"{performance_retry['status']}"
+            f"Shop {ad_report['shopId']}: advertising {ad_report['day']} "
+            f"{ad_report['marketplaceId']} {ad_report['status']}"
         )
+    if performance_retry is not None:
+        status = performance_retry.get("status")
+        if status in {"deferred", "suspended"}:
+            print(
+                f"Analytics backfill {status}: {performance_retry.get('reason', '')} "
+                f"day={performance_retry.get('day')} "
+                f"remaining={performance_retry.get('remaining')} "
+                f"next={performance_retry.get('nextRetryAt')}"
+            )
+        else:
+            print(
+                f"Shop {performance_retry['shopId']}: listing performance {performance_retry['day']} "
+                f"{performance_retry['status']}"
+            )
     # Historical CAPTCHA retries must not reintroduce Amazon into the server
     # scraper now that all Amazon storefronts are browser-only.
     due_retries = [

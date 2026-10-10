@@ -2,6 +2,7 @@ from projects.seller_workspace.services.ebay.listing.marketing_client import (
     MARKETING_SCOPE,
     ZERO_STOCK_BASIS_WARNING,
     EbayMarketingClient,
+    align_promoted_listing_rate,
     campaign_warning_after_publish,
     enroll_listing_in_general_campaign,
 )
@@ -39,6 +40,25 @@ class Session:
 
     def post(self, url, **kwargs):
         return self._call("POST", url, **kwargs)
+
+
+def test_align_promoted_listing_rate_updates_the_cost_per_sale_bid():
+    updated = []
+
+    class Client:
+        def find_campaigns_for_listing(self, listing_id, marketplace_id, sku=""):
+            return (
+                {"campaignId": "camp-1", "fundingStrategy": {"fundingModel": "COST_PER_SALE"}},
+                {"campaignId": "camp-cpc", "fundingStrategy": {"fundingModel": "COST_PER_CLICK"}},
+            )
+
+        def update_ad_bid(self, campaign_id, listing_id, marketplace_id, bid_percentage):
+            updated.append((campaign_id, listing_id, bid_percentage))
+
+    calls = align_promoted_listing_rate(Client(), "111", "EBAY_FR", "2.0")
+
+    assert calls == 2
+    assert updated == [("camp-1", "111", "2.0")]
 
 
 def test_enroll_skips_when_marketing_scope_is_missing():
@@ -81,9 +101,7 @@ def test_enroll_reuses_running_general_campaign_and_creates_ad():
         marketplace_id="EBAY_FR",
         bid_percentage="2.5",
         scopes=MARKETING_SCOPE,
-        client=EbayMarketingClient(
-            lambda force: "token", base_url="https://api.example", session=session
-        ),
+        client=EbayMarketingClient(lambda force: "token", base_url="https://api.example", session=session),
     )
 
     assert enrollment.enrolled is True
@@ -113,9 +131,7 @@ def test_enroll_creates_a_general_campaign_when_none_is_running():
         marketplace_id="EBAY_FR",
         bid_percentage=None,
         scopes=MARKETING_SCOPE,
-        client=EbayMarketingClient(
-            lambda force: "token", base_url="https://api.example", session=session
-        ),
+        client=EbayMarketingClient(lambda force: "token", base_url="https://api.example", session=session),
     )
 
     assert enrollment.enrolled is True
@@ -171,18 +187,14 @@ def test_enroll_updates_bid_when_listing_is_already_in_general_campaign():
         marketplace_id="EBAY_FR",
         bid_percentage="2.0",
         scopes=MARKETING_SCOPE,
-        client=EbayMarketingClient(
-            lambda force: "token", base_url="https://api.example", session=session
-        ),
+        client=EbayMarketingClient(lambda force: "token", base_url="https://api.example", session=session),
     )
 
     assert enrollment.enrolled is True
     assert enrollment.warning == ""
     assert session.calls[2][1].endswith("/ad_campaign/find_campaign_by_ad_reference")
     assert session.calls[3][1].endswith("/bulk_update_ads_bid_by_listing_id")
-    assert session.calls[3][2]["json"] == {
-        "requests": [{"listingId": "395678371750", "bidPercentage": "2.0"}]
-    }
+    assert session.calls[3][2]["json"] == {"requests": [{"listingId": "395678371750", "bidPercentage": "2.0"}]}
 
 
 def test_enroll_returns_warning_without_raising_on_marketing_error():
@@ -194,9 +206,7 @@ def test_enroll_returns_warning_without_raising_on_marketing_error():
         marketplace_id="EBAY_FR",
         bid_percentage="2.0",
         scopes=MARKETING_SCOPE,
-        client=EbayMarketingClient(
-            lambda force: "token", base_url="https://api.example", session=session
-        ),
+        client=EbayMarketingClient(lambda force: "token", base_url="https://api.example", session=session),
     )
 
     assert enrollment.enrolled is False
@@ -256,9 +266,7 @@ def test_enroll_uses_campaign_id_from_create_payload_and_refreshes_after_401():
         marketplace_id="EBAY_FR",
         bid_percentage="3.0",
         scopes=MARKETING_SCOPE,
-        client=EbayMarketingClient(
-            lambda force: "token", base_url="https://api.example", session=session
-        ),
+        client=EbayMarketingClient(lambda force: "token", base_url="https://api.example", session=session),
     )
 
     assert enrollment.enrolled is True
@@ -310,9 +318,7 @@ def test_enroll_paginates_campaigns_and_ignores_ebay_default_names():
         marketplace_id="EBAY_FR",
         bid_percentage="2.0",
         scopes=MARKETING_SCOPE,
-        client=EbayMarketingClient(
-            lambda force: "token", base_url="https://api.example", session=session
-        ),
+        client=EbayMarketingClient(lambda force: "token", base_url="https://api.example", session=session),
     )
 
     assert enrollment.campaign_id == "camp-new"
@@ -348,9 +354,7 @@ def test_enroll_does_not_reuse_basis_campaign():
         marketplace_id="EBAY_DE",
         bid_percentage="4.5",
         scopes=MARKETING_SCOPE,
-        client=EbayMarketingClient(
-            lambda force: "token", base_url="https://api.example", session=session
-        ),
+        client=EbayMarketingClient(lambda force: "token", base_url="https://api.example", session=session),
     )
 
     assert enrollment.enrolled is True
@@ -409,9 +413,7 @@ def test_enroll_moves_listing_out_of_basis_into_general_campaign():
         marketplace_id="EBAY_DE",
         bid_percentage="3.0",
         scopes=MARKETING_SCOPE,
-        client=EbayMarketingClient(
-            lambda force: "token", base_url="https://api.example", session=session
-        ),
+        client=EbayMarketingClient(lambda force: "token", base_url="https://api.example", session=session),
     )
 
     assert enrollment.enrolled is True
@@ -451,9 +453,7 @@ def test_enroll_uses_inventory_reference_for_inventory_listings():
         bid_percentage="4.5",
         scopes=MARKETING_SCOPE,
         sku="w3-1-ebay-de-asin-digest12",
-        client=EbayMarketingClient(
-            lambda force: "token", base_url="https://api.example", session=session
-        ),
+        client=EbayMarketingClient(lambda force: "token", base_url="https://api.example", session=session),
     )
 
     assert enrollment.enrolled is True
@@ -494,9 +494,7 @@ def test_enroll_falls_back_to_listing_id_when_inventory_reference_fails():
         bid_percentage="2.0",
         scopes=MARKETING_SCOPE,
         sku="w3-1-ebay-de-asin-digest12",
-        client=EbayMarketingClient(
-            lambda force: "token", base_url="https://api.example", session=session
-        ),
+        client=EbayMarketingClient(lambda force: "token", base_url="https://api.example", session=session),
     )
 
     assert enrollment.enrolled is True
@@ -550,9 +548,7 @@ def test_enroll_treats_http_200_with_nested_ad_errors_as_failure():
         bid_percentage="2.0",
         scopes=MARKETING_SCOPE,
         sku="w3-1-ebay-de-asin-digest12",
-        client=EbayMarketingClient(
-            lambda force: "token", base_url="https://api.example", session=session
-        ),
+        client=EbayMarketingClient(lambda force: "token", base_url="https://api.example", session=session),
     )
 
     assert enrollment.enrolled is False
@@ -590,9 +586,7 @@ def test_enroll_does_not_treat_eligibility_error_as_already_promoted():
         marketplace_id="EBAY_DE",
         bid_percentage="2.0",
         scopes=MARKETING_SCOPE,
-        client=EbayMarketingClient(
-            lambda force: "token", base_url="https://api.example", session=session
-        ),
+        client=EbayMarketingClient(lambda force: "token", base_url="https://api.example", session=session),
     )
 
     assert enrollment.enrolled is False
@@ -620,9 +614,7 @@ def test_zero_stock_publication_warns_that_basis_toggle_can_stay_off():
             Response(201),
         ]
     )
-    client = EbayMarketingClient(
-        lambda force: "token", base_url="https://api.example", session=session
-    )
+    client = EbayMarketingClient(lambda force: "token", base_url="https://api.example", session=session)
 
     warning = campaign_warning_after_publish(
         lambda force: "token",
@@ -667,9 +659,7 @@ def test_positive_stock_publication_does_not_warn_when_enrollment_succeeds():
         scopes=MARKETING_SCOPE,
         enabled=True,
         available_quantity=1,
-        client=EbayMarketingClient(
-            lambda force: "token", base_url="https://api.example", session=session
-        ),
+        client=EbayMarketingClient(lambda force: "token", base_url="https://api.example", session=session),
     )
 
     assert warning is None

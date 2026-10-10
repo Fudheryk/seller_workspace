@@ -1,6 +1,5 @@
 import json
 import sqlite3
-from decimal import Decimal
 from types import SimpleNamespace
 
 from flask import Flask
@@ -1031,10 +1030,10 @@ def test_complete_persists_extension_advertising_rate_on_the_product_draft(tmp_p
     )
 
     assert completed.status_code == 201
-    assert completed.get_json()["advertisingRate"] == "4.5"
+    assert completed.get_json()["advertisingRate"] is None
     assert get_product_draft_advertising_rate(
         1, product_draft_id, database=database
-    ) == Decimal("4.5")
+    ) is None
 
 
 def test_listing_prompt_asks_chatgpt_for_image_slots_when_template_selected(tmp_path):

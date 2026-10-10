@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Callable
 from urllib.parse import quote
@@ -120,6 +120,82 @@ class EbayMarketingClient:
             status_code=status,
         )
 
+    def create_cps_listing_report(self, marketplace_id: str, day: str, listing_ids: list[str]) -> str:
+        """Ask for one day of Promoted Listings spend. The report file arrives later."""
+
+        start = date.fromisoformat(day)
+        date_from = f"{start.isoformat()}T00:00:00.000Z"
+        date_to = f"{(start + timedelta(days=1)).isoformat()}T00:00:00.000Z"
+        status, payload, headers = self._request(
+            "post",
+            "/sell/marketing/v1/ad_report_task",
+            marketplace_id=marketplace_id,
+            payload={
+                "reportType": "LISTING_PERFORMANCE_REPORT",
+                "reportFormat": "TSV_GZIP",
+                "fundingModels": ["COST_PER_SALE"],
+                "marketplaceId": marketplace_id,
+                "dateFrom": date_from,
+                "dateTo": date_to,
+                "dimensions": [{"dimensionKey": "listing_id"}, {"dimensionKey": "day"}],
+                "metricKeys": ["ad_fees"],
+                "listingIds": [str(listing_id) for listing_id in listing_ids],
+            },
+            expected=(201, 202),
+            return_headers=True,
+        )
+        task_id = str(payload.get("reportTaskId") or "").strip()
+        if not task_id:
+            location = str((headers or {}).get("Location") or (headers or {}).get("location") or "")
+            matched = re.search(r"/ad_report_task/([^/?#]+)", location)
+            task_id = matched.group(1) if matched else ""
+        if not task_id:
+            raise EbayMarketingRequestError(
+                "eBay Marketing createReportTask did not return a reportTaskId",
+                status_code=status,
+            )
+        return task_id
+
+    def get_report_task(self, marketplace_id: str, report_task_id: str) -> dict:
+        payload = self._request(
+            "get",
+            f"/sell/marketing/v1/ad_report_task/{quote(report_task_id, safe='')}",
+            marketplace_id=marketplace_id,
+            expected=(200,),
+        )
+        return payload if isinstance(payload, dict) else {}
+
+    def download_ad_report(self, marketplace_id: str, report_id: str) -> bytes:
+        response = None
+        force_refresh = False
+        path = f"/sell/marketing/v1/ad_report/{quote(report_id, safe='')}"
+        while True:
+            token = self.token_provider(force_refresh)
+            headers = {
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/octet-stream",
+                "X-EBAY-C-MARKETPLACE-ID": marketplace_id,
+            }
+            try:
+                response = self.session.get(f"{self.base_url}{path}", headers=headers, timeout=self.timeout)
+            except requests.RequestException as exc:
+                raise EbayMarketingRequestError(
+                    f"Unable to call eBay Marketing GET {path}",
+                    status_code=None,
+                ) from exc
+            if response.status_code == 401 and not force_refresh:
+                force_refresh = True
+                continue
+            break
+        if response is None or response.status_code != 200:
+            status_code = response.status_code if response is not None else None
+            raise EbayMarketingRequestError(
+                f"eBay Marketing GET {path} failed with HTTP {status_code}: {_error_message(response)}",
+                status_code=status_code,
+                error_ids=_error_ids(response),
+            )
+        return bytes(response.content or b"")
+
     def create_ad(self, campaign_id: str, listing_id: str, marketplace_id: str, bid_percentage: str) -> None:
         payload = self._request(
             "post",
@@ -135,10 +211,7 @@ class EbayMarketingClient:
     ) -> None:
         payload = self._request(
             "post",
-            (
-                f"/sell/marketing/v1/ad_campaign/{quote(campaign_id, safe='')}"
-                "/create_ads_by_inventory_reference"
-            ),
+            (f"/sell/marketing/v1/ad_campaign/{quote(campaign_id, safe='')}" "/create_ads_by_inventory_reference"),
             marketplace_id=marketplace_id,
             payload={
                 "bidPercentage": bid_percentage,
@@ -160,25 +233,17 @@ class EbayMarketingClient:
     ) -> None:
         if sku:
             try:
-                self.create_ads_by_inventory_reference(
-                    campaign_id, sku, marketplace_id, bid_percentage
-                )
+                self.create_ads_by_inventory_reference(campaign_id, sku, marketplace_id, bid_percentage)
                 return
             except EbayMarketingRequestError as exc:
                 if _already_promoted(exc) or not listing_id:
                     raise
         if not listing_id:
-            raise EbayMarketingRequestError(
-                "eBay Marketing createAd requires listingId or inventoryReferenceId"
-            )
+            raise EbayMarketingRequestError("eBay Marketing createAd requires listingId or inventoryReferenceId")
         self.create_ad(campaign_id, listing_id, marketplace_id, bid_percentage)
 
-    def find_campaigns_for_listing(
-        self, listing_id: str, marketplace_id: str, *, sku: str = ""
-    ) -> tuple[dict, ...]:
-        found = self._find_campaigns_by_reference(
-            marketplace_id, {"listing_id": listing_id} if listing_id else None
-        )
+    def find_campaigns_for_listing(self, listing_id: str, marketplace_id: str, *, sku: str = "") -> tuple[dict, ...]:
+        found = self._find_campaigns_by_reference(marketplace_id, {"listing_id": listing_id} if listing_id else None)
         if found or not sku:
             return found
         return self._find_campaigns_by_reference(
@@ -189,9 +254,7 @@ class EbayMarketingClient:
             },
         )
 
-    def _find_campaigns_by_reference(
-        self, marketplace_id: str, params: dict | None
-    ) -> tuple[dict, ...]:
+    def _find_campaigns_by_reference(self, marketplace_id: str, params: dict | None) -> tuple[dict, ...]:
         if not params:
             return ()
         try:
@@ -212,10 +275,7 @@ class EbayMarketingClient:
         try:
             self._request(
                 "post",
-                (
-                    f"/sell/marketing/v1/ad_campaign/{quote(campaign_id, safe='')}"
-                    "/bulk_delete_ads_by_listing_id"
-                ),
+                (f"/sell/marketing/v1/ad_campaign/{quote(campaign_id, safe='')}" "/bulk_delete_ads_by_listing_id"),
                 marketplace_id=marketplace_id,
                 payload={"requests": [{"listingId": listing_id}]},
                 expected=(200, 204),
@@ -224,19 +284,12 @@ class EbayMarketingClient:
             if exc.status_code not in {404}:
                 raise
 
-    def update_ad_bid(
-        self, campaign_id: str, listing_id: str, marketplace_id: str, bid_percentage: str
-    ) -> None:
+    def update_ad_bid(self, campaign_id: str, listing_id: str, marketplace_id: str, bid_percentage: str) -> None:
         self._request(
             "post",
-            (
-                f"/sell/marketing/v1/ad_campaign/{quote(campaign_id, safe='')}"
-                "/bulk_update_ads_bid_by_listing_id"
-            ),
+            (f"/sell/marketing/v1/ad_campaign/{quote(campaign_id, safe='')}" "/bulk_update_ads_bid_by_listing_id"),
             marketplace_id=marketplace_id,
-            payload={
-                "requests": [{"listingId": listing_id, "bidPercentage": bid_percentage}]
-            },
+            payload={"requests": [{"listingId": listing_id, "bidPercentage": bid_percentage}]},
             expected=(200, 204),
         )
 
@@ -266,9 +319,7 @@ class EbayMarketingClient:
             self.update_ad_bid(campaign_id, listing_id, marketplace_id, bid_percentage)
             return
         try:
-            self.create_listing_ad(
-                campaign_id, listing_id, marketplace_id, bid_percentage, sku=sku
-            )
+            self.create_listing_ad(campaign_id, listing_id, marketplace_id, bid_percentage, sku=sku)
         except EbayMarketingRequestError as exc:
             if not _already_promoted(exc):
                 raise
@@ -315,8 +366,7 @@ class EbayMarketingClient:
         if response is None or response.status_code not in expected:
             status = response.status_code if response is not None else None
             raise EbayMarketingRequestError(
-                f"eBay Marketing {method.upper()} {path} failed with HTTP {status}: "
-                f"{_error_message(response)}",
+                f"eBay Marketing {method.upper()} {path} failed with HTTP {status}: " f"{_error_message(response)}",
                 status_code=status,
                 error_ids=_error_ids(response),
             )
@@ -336,6 +386,28 @@ class EbayMarketingClient:
         if return_headers:
             return response.status_code, decoded, dict(getattr(response, "headers", {}) or {})
         return decoded
+
+
+def align_promoted_listing_rate(
+    client: EbayMarketingClient,
+    listing_id: str,
+    marketplace_id: str,
+    bid_percentage: str,
+    *,
+    sku: str = "",
+) -> int:
+    """Set the live cost-per-sale bid to the shop rate. Returns the number of calls."""
+
+    campaigns = client.find_campaigns_for_listing(listing_id, marketplace_id, sku=sku)
+    calls = 1
+    for campaign in campaigns:
+        campaign_id = str(campaign.get("campaignId") or "").strip()
+        funding_model = _funding_model(campaign)
+        if not campaign_id or (funding_model and funding_model != "COST_PER_SALE"):
+            continue
+        client.update_ad_bid(campaign_id, listing_id, marketplace_id, bid_percentage)
+        calls += 1
+    return calls
 
 
 def enroll_listing_in_general_campaign(
@@ -359,9 +431,7 @@ def enroll_listing_in_general_campaign(
     listing = str(listing_id or "").strip()
     inventory_sku = str(sku or "").strip()
     if not listing and not inventory_sku:
-        return GeneralCampaignEnrollment(
-            False, warning="Campagne générale non activée : listingId manquant."
-        )
+        return GeneralCampaignEnrollment(False, warning="Campagne générale non activée : listingId manquant.")
     if MARKETING_SCOPE not in set(str(scopes or "").split()):
         return GeneralCampaignEnrollment(
             False,
@@ -382,15 +452,11 @@ def enroll_listing_in_general_campaign(
         marketing = client or EbayMarketingClient(token_provider, session=session)
         campaign_id = _select_or_create_general_campaign(marketing, marketplace_id, bid)
         try:
-            marketing.create_listing_ad(
-                campaign_id, listing, marketplace_id, bid, sku=inventory_sku
-            )
+            marketing.create_listing_ad(campaign_id, listing, marketplace_id, bid, sku=inventory_sku)
         except EbayMarketingRequestError as exc:
             if not _already_promoted(exc):
                 raise
-            marketing.place_listing_in_general_campaign(
-                campaign_id, listing, marketplace_id, bid, sku=inventory_sku
-            )
+            marketing.place_listing_in_general_campaign(campaign_id, listing, marketplace_id, bid, sku=inventory_sku)
         return GeneralCampaignEnrollment(True, campaign_id=campaign_id)
     except (EbayApiError, EbayConfigurationError, ListingContractError) as exc:
         return GeneralCampaignEnrollment(False, warning=f"Campagne générale non activée : {exc}")
@@ -429,9 +495,7 @@ def campaign_warning_after_publish(
     return "\n".join(notes) or None
 
 
-def _select_or_create_general_campaign(
-    client: EbayMarketingClient, marketplace_id: str, bid_percentage: str
-) -> str:
+def _select_or_create_general_campaign(client: EbayMarketingClient, marketplace_id: str, bid_percentage: str) -> str:
     for campaign in client.list_running_cps_campaigns(marketplace_id):
         if not _is_general_campaign_name(campaign.get("campaignName"), marketplace_id):
             continue
@@ -483,10 +547,7 @@ def _raise_if_ad_payload_failed(payload: object, operation: str) -> None:
     if not errors:
         return
     error_ids = tuple(error_id for error_id, _message in errors if error_id)
-    messages = "; ".join(
-        f"{error_id}: {message}" if error_id else message
-        for error_id, message in errors
-    )
+    messages = "; ".join(f"{error_id}: {message}" if error_id else message for error_id, message in errors)
     raise EbayMarketingRequestError(
         f"eBay Marketing {operation} failed: {messages}",
         status_code=400,

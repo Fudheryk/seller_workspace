@@ -1,6 +1,5 @@
 import json
 import sqlite3
-from decimal import Decimal
 
 from flask import Flask
 
@@ -262,7 +261,7 @@ def test_sanitizer_removes_executable_markup_and_inline_handlers():
     assert result.removed_attributes == 2
 
 
-def test_capture_persists_extension_advertising_rate(tmp_path):
+def test_capture_ignores_an_extension_advertising_rate(tmp_path):
     app, database = _app(tmp_path)
     response = app.test_client().post(
         "/api/ebay/listing-sources",
@@ -276,10 +275,10 @@ def test_capture_persists_extension_advertising_rate(tmp_path):
     )
 
     assert response.status_code == 201
-    assert response.get_json()["advertisingRate"] == "4.5"
+    assert response.get_json()["advertisingRate"] is None
     assert get_product_draft_advertising_rate(
         1, response.get_json()["productDraftId"], database=database
-    ) == Decimal("4.5")
+    ) is None
 
 
 def test_known_sources_endpoint_lists_listings_not_incomplete_captures(tmp_path):

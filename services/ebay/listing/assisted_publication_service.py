@@ -26,7 +26,10 @@ from projects.seller_workspace.services.ebay.listing.ebay_offer_service import (
 )
 from projects.seller_workspace.services.ebay.listing.image_repository import EbayImageRepository
 from projects.seller_workspace.services.ebay.listing.images import get_or_upload_ebay_images, prepare_approved_images
-from projects.seller_workspace.services.ebay.listing.item_draft import build_item_draft_preparation, marketplace_currency
+from projects.seller_workspace.services.ebay.listing.item_draft import (
+    build_item_draft_preparation,
+    marketplace_currency,
+)
 from projects.seller_workspace.services.ebay.listing.compliance import (
     get_listing_compliance,
     is_vevor,
@@ -51,7 +54,7 @@ from projects.seller_workspace.services.ebay.listing.videos import get_or_upload
 from projects.seller_workspace.services.ebay.listing.source_videos import is_uploadable_source_video_url
 from projects.seller_workspace.services.ebay.media_client import EbayMediaClient
 from projects.seller_workspace.services.ebay.listing_economics import (
-    get_product_draft_advertising_rate,
+    shop_advertising_rate,
     normalize_percentage,
     save_listing_advertising_rate,
 )
@@ -97,11 +100,7 @@ MARKETPLACE_FEE_CURRENCY = {
 
 
 def _pending_can_resume_publish(pending) -> bool:
-    return bool(
-        pending
-        and pending.offer_id
-        and pending.status in RESUME_PUBLISH_STATUSES
-    )
+    return bool(pending and pending.offer_id and pending.status in RESUME_PUBLISH_STATUSES)
 
 
 def prepare_assisted_publication(
@@ -122,14 +121,10 @@ def prepare_assisted_publication(
             database=database,
         )
     publication_mode = normalize_publication_mode(publication_mode)
-    normalized_advertising_rate = (
-        normalize_percentage(advertising_rate, "advertising rate")
-        if advertising_rate is not None
-        else None
-    )
+    configured_rate = shop_advertising_rate(stored.shop_id, stored.marketplace_id, database=database)
+    normalized_advertising_rate = configured_rate
     publication_quantity = (
-        0 if publication_mode == PUBLICATION_REVIEW
-        else get_shop_default_quantity(stored.shop_id, database=database)
+        0 if publication_mode == PUBLICATION_REVIEW else get_shop_default_quantity(stored.shop_id, database=database)
     )
     repository = AssistedPublicationRepository(database)
     pending_repository = PendingOfferRepository(database)
@@ -144,9 +139,7 @@ def prepare_assisted_publication(
     try:
         context = _context(stored, database)
         pending_client = EbayPendingOfferClient(context["token_provider"])
-        resumable = _resumable_dry_run(
-            stored, context, existing_pending, publication_quantity=publication_quantity
-        )
+        resumable = _resumable_dry_run(stored, context, existing_pending, publication_quantity=publication_quantity)
         dry_run = resumable[0] if resumable else None
         validation_warnings: tuple[str, ...] = ()
         video_ids: tuple[str, ...] = ()
@@ -167,9 +160,7 @@ def prepare_assisted_publication(
                 quantity=max(1, publication_quantity),
             )
             trading = TradingListingVerifier(
-                load_ebay_config(
-                    stored.shop_id, get_ebay_marketplace_site_id(stored.marketplace_id)
-                ),
+                load_ebay_config(stored.shop_id, get_ebay_marketplace_site_id(stored.marketplace_id)),
                 context["token_provider"],
             ).verify(request_xml)
             validation_warnings = tuple(trading.warnings)
@@ -255,9 +246,7 @@ def prepare_assisted_publication(
             raise ListingContractError("eBay did not return an offerId")
 
         repository.set_status(stored.draft_id, "ESTIMATING_FEES", offer_id=pending.offer_id)
-        fee_response = pending_client.get_listing_fees(
-            [pending.offer_id], stored.marketplace_id
-        )
+        fee_response = pending_client.get_listing_fees([pending.offer_id], stored.marketplace_id)
         fee_estimate = summarize_inventory_listing_fees(
             fee_response,
             stored.marketplace_id,
@@ -266,9 +255,7 @@ def prepare_assisted_publication(
         fee_estimate["publicationMode"] = publication_mode
         fee_estimate["publicationQuantity"] = publication_quantity
         if normalized_advertising_rate is not None:
-            fee_estimate["advertisingRate"] = format(
-                normalized_advertising_rate, "f"
-            )
+            fee_estimate["advertisingRate"] = format(normalized_advertising_rate, "f")
         workflow = repository.set_status(
             stored.draft_id,
             "AWAITING_CONFIRMATION",
@@ -316,11 +303,7 @@ def confirm_assisted_publication(
     workflow = workflow_repository.get(stored.draft_id)
     pending_repository = PendingOfferRepository(database)
     pending = pending_repository.get_by_draft(stored.draft_id)
-    already_published = bool(
-        pending
-        and pending.status in {"PENDING_REVIEW", "PUBLISHED_LIVE"}
-        and pending.listing_id
-    )
+    already_published = bool(pending and pending.status in {"PENDING_REVIEW", "PUBLISHED_LIVE"} and pending.listing_id)
     resume_started_publish = _pending_can_resume_publish(pending)
     if not already_published and not resume_started_publish:
         if workflow is None or workflow.fee_estimate is None:
@@ -350,55 +333,35 @@ def confirm_assisted_publication(
         publication_quantity = int(pending.offer_payload["availableQuantity"])
     else:
         publication_quantity = (
-            0 if stored_mode == PUBLICATION_REVIEW
-            else get_shop_default_quantity(stored.shop_id, database=database)
+            0 if stored_mode == PUBLICATION_REVIEW else get_shop_default_quantity(stored.shop_id, database=database)
         )
     expected_quantity = (
-        0 if stored_mode == PUBLICATION_REVIEW
-        else get_shop_default_quantity(stored.shop_id, database=database)
+        0 if stored_mode == PUBLICATION_REVIEW else get_shop_default_quantity(stored.shop_id, database=database)
     )
-    if (
-        not already_published
-        and not resume_started_publish
-        and publication_quantity != expected_quantity
-    ):
-        raise ListingContractError(
-            "shop publication quantity changed after fee estimation; rerun preparation"
-        )
+    if not already_published and not resume_started_publish and publication_quantity != expected_quantity:
+        raise ListingContractError("shop publication quantity changed after fee estimation; rerun preparation")
     try:
         context = _context(stored, database)
         pending_client = EbayPendingOfferClient(context["token_provider"])
         pending = pending_repository.get_by_draft(stored.draft_id)
         if pending is None or not pending.offer_id:
-            raise ListingContractError(
-                "the fee-confirmed unpublished eBay offer is missing or has changed"
-            )
+            raise ListingContractError("the fee-confirmed unpublished eBay offer is missing or has changed")
         if pending.status not in {"OFFER_CREATED", "PUBLISHING", "PENDING_REVIEW", "PUBLISHED_LIVE"}:
-            raise ListingContractError(
-                "the fee-confirmed unpublished eBay offer is missing or has changed"
-            )
+            raise ListingContractError("the fee-confirmed unpublished eBay offer is missing or has changed")
         if (
             workflow
             and workflow.offer_id
             and pending.offer_id != workflow.offer_id
             and pending.status not in {"PENDING_REVIEW", "PUBLISHED_LIVE"}
         ):
-            raise ListingContractError(
-                "the fee-confirmed unpublished eBay offer is missing or has changed"
-            )
+            raise ListingContractError("the fee-confirmed unpublished eBay offer is missing or has changed")
         if (
             not resume_started_publish
             and pending.status in {"OFFER_CREATED", "PUBLISHING"}
             and (pending.offer_payload or {}).get("availableQuantity") != publication_quantity
         ):
-            raise ListingContractError(
-                "the fee-confirmed Offer quantity does not match the publication mode"
-            )
-        if (
-            not already_published
-            and publication_quantity > 0
-            and selling_limit_guard_is_initialized(database)
-        ):
+            raise ListingContractError("the fee-confirmed Offer quantity does not match the publication mode")
+        if not already_published and publication_quantity > 0 and selling_limit_guard_is_initialized(database):
             assert_new_listing_within_selling_limit(
                 stored.shop_id,
                 publication_quantity,
@@ -407,35 +370,18 @@ def confirm_assisted_publication(
                 database=database,
             )
         if pending.status in {"OFFER_CREATED", "PUBLISHING"}:
-            workflow_repository.set_status(
-                stored.draft_id, "PUBLISHING", offer_id=pending.offer_id
-            )
-        published = publish_unpublished_offer(
-            pending.offer_id, pending_client, pending_repository
-        )
+            workflow_repository.set_status(stored.draft_id, "PUBLISHING", offer_id=pending.offer_id)
+        published = publish_unpublished_offer(pending.offer_id, pending_client, pending_repository)
         if not published.listing_id:
             raise ListingContractError("eBay did not return a listingId")
-        advertising_rate = (
-            workflow.fee_estimate.get("advertisingRate")
-            if workflow and workflow.fee_estimate
-            else None
-        )
-        if advertising_rate is None:
-            product_draft_id = get_listing_draft_product_id(stored.draft_id, database=database)
-            stored_rate = (
-                get_product_draft_advertising_rate(
-                    stored.shop_id, product_draft_id, database=database
-                )
-                if product_draft_id
-                else None
-            )
-            if stored_rate is not None:
-                advertising_rate = format(stored_rate, "f")
+        configured_rate = shop_advertising_rate(stored.shop_id, stored.marketplace_id, database=database)
+        advertising_rate = format(configured_rate, "f") if configured_rate is not None else None
         if advertising_rate is not None:
             save_listing_advertising_rate(
                 stored.shop_id,
                 published.listing_id,
                 advertising_rate,
+                source="shop_settings",
                 database=database,
             )
 
@@ -470,13 +416,16 @@ def confirm_assisted_publication(
         )
         managed_warranty = is_vevor(context["source"].source_type)
         record_compliance_applied(
-            stored.shop_id, published.listing_id, stored.marketplace_id,
+            stored.shop_id,
+            published.listing_id,
+            stored.marketplace_id,
             duration=1 if managed_warranty else None,
             unit="YEAR" if managed_warranty else None,
             source="vevor" if managed_warranty else "none",
             aspect_name=published_warranty[0] if published_warranty else None,
             ebay_value=published_warranty[1] if published_warranty else None,
-            location_applied=True, warranty_applied=published_warranty is not None,
+            location_applied=True,
+            warranty_applied=published_warranty is not None,
             database=database,
         )
         try:
@@ -509,9 +458,7 @@ def confirm_assisted_publication(
             "availableQuantity": publication_quantity,
             "stockStatus": linked.quantity_label,
             "sellerHubUrl": seller_hub_url(stored.marketplace_id),
-            "reviseItemUrl": revise_listing_url(
-                stored.marketplace_id, published.listing_id
-            ),
+            "reviseItemUrl": revise_listing_url(stored.marketplace_id, published.listing_id),
             "publicListingUrl": public_listing_url(stored.marketplace_id, published.listing_id),
             "sheetWarning": None,
             "campaignWarning": campaign_warning,
@@ -561,7 +508,8 @@ def summarize_inventory_listing_fees(
 
     if isinstance(payload.get("feeSummaries"), list):
         return _summarize_current_inventory_listing_fees(
-            payload["feeSummaries"], marketplace_id,
+            payload["feeSummaries"],
+            marketplace_id,
             validation_warnings=validation_warnings,
         )
 
@@ -574,15 +522,12 @@ def summarize_inventory_listing_fees(
         (
             candidate
             for candidate in groups
-            if isinstance(candidate, dict)
-            and str(candidate.get("marketplaceId") or "") == marketplace_id
+            if isinstance(candidate, dict) and str(candidate.get("marketplaceId") or "") == marketplace_id
         ),
         None,
     )
     if group is None:
-        raise ListingContractError(
-            f"eBay getListingFees returned no fee summary for {marketplace_id}"
-        )
+        raise ListingContractError(f"eBay getListingFees returned no fee summary for {marketplace_id}")
     summaries = group.get("feeSummaries")
     if not isinstance(summaries, list):
         raise ListingContractError("eBay getListingFees returned invalid feeSummaries")
@@ -625,21 +570,17 @@ def summarize_inventory_listing_fees(
     }
 
 
-def _summarize_current_inventory_listing_fees(
-    groups: list, marketplace_id: str, *, validation_warnings=()
-) -> dict:
+def _summarize_current_inventory_listing_fees(groups: list, marketplace_id: str, *, validation_warnings=()) -> dict:
     group = next(
         (
-            candidate for candidate in groups
-            if isinstance(candidate, dict)
-            and str(candidate.get("marketplaceId") or "") == marketplace_id
+            candidate
+            for candidate in groups
+            if isinstance(candidate, dict) and str(candidate.get("marketplaceId") or "") == marketplace_id
         ),
         None,
     )
     if group is None:
-        raise ListingContractError(
-            f"eBay getListingFees returned no fee summary for {marketplace_id}"
-        )
+        raise ListingContractError(f"eBay getListingFees returned no fee summary for {marketplace_id}")
     raw_fees = group.get("fees")
     if not isinstance(raw_fees, list):
         raise ListingContractError("eBay getListingFees returned invalid fees")
@@ -651,9 +592,7 @@ def _summarize_current_inventory_listing_fees(
         if not isinstance(raw, dict):
             continue
         amount = _inventory_fee_amount(raw.get("amount"), "amount")
-        discount = _inventory_fee_amount(
-            raw.get("promotionalDiscount"), "promotionalDiscount", optional=True
-        )
+        discount = _inventory_fee_amount(raw.get("promotionalDiscount"), "promotionalDiscount", optional=True)
         if amount is None:
             continue
         gross, fee_currency = amount
@@ -725,9 +664,7 @@ def build_listing_regeneration_fee_estimate(
 ) -> dict:
     """Shape a zero insertion-fee estimate that the confirmation UI can display."""
 
-    fee_currency = str(currency or "").strip() or MARKETPLACE_FEE_CURRENCY.get(
-        marketplace_id, "EUR"
-    )
+    fee_currency = str(currency or "").strip() or MARKETPLACE_FEE_CURRENCY.get(marketplace_id, "EUR")
     estimate = {
         "source": "listing_regeneration",
         "total": {"value": "0.00", "currency": fee_currency},
@@ -755,9 +692,7 @@ def build_listing_regeneration_fee_estimate(
         "offerPayload": dry_run.offer_payload,
     }
     if advertising_rate is not None:
-        estimate["advertisingRate"] = format(
-            normalize_percentage(advertising_rate, "advertising rate"), "f"
-        )
+        estimate["advertisingRate"] = format(normalize_percentage(advertising_rate, "advertising rate"), "f")
     return estimate
 
 
@@ -771,9 +706,10 @@ def prepare_listing_regeneration(
     """Upload media and stage a content revision of the live listing."""
 
     publication_mode = normalize_publication_mode(publication_mode)
-    regenerable = resolve_listing_for_regeneration(
-        stored.shop_id, stored.target_ebay_id, database=database
-    )
+    configured_rate = shop_advertising_rate(stored.shop_id, stored.marketplace_id, database=database)
+    if configured_rate is not None:
+        advertising_rate = configured_rate
+    regenerable = resolve_listing_for_regeneration(stored.shop_id, stored.target_ebay_id, database=database)
     repository = AssistedPublicationRepository(database)
     repository.set_status(stored.draft_id, "VALIDATING")
     try:
@@ -807,9 +743,7 @@ def prepare_listing_regeneration(
             sku=regenerable.sku,
             supplier_layout=_source_supplier_layout(context),
         )
-        dry_run = _apply_stored_regeneration_warranty(
-            stored, context, regenerable.ebay_id, dry_run, database
-        )
+        dry_run = _apply_stored_regeneration_warranty(stored, context, regenerable.ebay_id, dry_run, database)
         fee_estimate = build_listing_regeneration_fee_estimate(
             marketplace_id=stored.marketplace_id,
             currency=context["preparation"].selling_currency,
@@ -872,9 +806,7 @@ def _apply_stored_regeneration_warranty(
         stored.marketplace_id, str(dry_run.offer_payload.get("categoryId") or "")
     )
     category_id = str(dry_run.offer_payload.get("categoryId") or "")
-    resolution = resolve_warranty_aspect(
-        stored.marketplace_id, definitions, duration, unit, database=database
-    )
+    resolution = resolve_warranty_aspect(stored.marketplace_id, definitions, duration, unit, database=database)
     try:
         record_aspect_resolution(
             resolution,
@@ -888,18 +820,14 @@ def _apply_stored_regeneration_warranty(
     except Exception:
         pass
     if resolution.outcome == "required_missing":
-        raise ListingContractError(
-            resolution.message or "a required manufacturer warranty value is missing"
-        )
+        raise ListingContractError(resolution.message or "a required manufacturer warranty value is missing")
     if resolution.outcome != "resolved":
         return dry_run
     definition = resolution.definition
     value = resolution.value
     inventory_payload = copy.deepcopy(dry_run.inventory_item_payload)
     inventory_payload.setdefault("product", {}).setdefault("aspects", {})[definition.name] = [value]
-    return PublicationDryRun(
-        dry_run.sku, inventory_payload, dry_run.offer_payload, dry_run.writes_performed
-    )
+    return PublicationDryRun(dry_run.sku, inventory_payload, dry_run.offer_payload, dry_run.writes_performed)
 
 
 def confirm_listing_regeneration(
@@ -917,18 +845,12 @@ def confirm_listing_regeneration(
     if workflow.fee_estimate.get("source") != "listing_regeneration":
         raise ListingContractError("stored preparation is not a listing regeneration")
     if workflow.status not in {"AWAITING_CONFIRMATION", "PUBLISHING", "FAILED"}:
-        raise ListingContractError(
-            f"listing regeneration cannot be confirmed from status {workflow.status}"
-        )
+        raise ListingContractError(f"listing regeneration cannot be confirmed from status {workflow.status}")
     requested_mode = normalize_publication_mode(publication_mode)
-    stored_mode = normalize_publication_mode(
-        workflow.fee_estimate.get("publicationMode", PUBLICATION_REVIEW)
-    )
+    stored_mode = normalize_publication_mode(workflow.fee_estimate.get("publicationMode", PUBLICATION_REVIEW))
     if requested_mode != stored_mode:
         raise ListingContractError("publication mode changed after regeneration preparation")
-    regenerable = resolve_listing_for_regeneration(
-        stored.shop_id, stored.target_ebay_id, database=database
-    )
+    regenerable = resolve_listing_for_regeneration(stored.shop_id, stored.target_ebay_id, database=database)
     context = _context(stored, database)
     dry_run = PublicationDryRun(
         sku=str(workflow.fee_estimate.get("sku") or regenerable.sku or ""),
@@ -943,14 +865,10 @@ def confirm_listing_regeneration(
     item_location = None
     if regenerable.api_model != "inventory":
         trading_client = EbayClient(
-            load_ebay_config(
-                stored.shop_id, get_ebay_marketplace_site_id(stored.marketplace_id)
-            ),
+            load_ebay_config(stored.shop_id, get_ebay_marketplace_site_id(stored.marketplace_id)),
             token_provider=context["token_provider"],
         )
-        location_document = build_shop_rest_client(
-            stored.shop_id, database=str(database)
-        ).get_json(
+        location_document = build_shop_rest_client(stored.shop_id, database=str(database)).get_json(
             f"/sell/inventory/v1/location/{context['seller'].inventory_location_key}",
             marketplace_id=stored.marketplace_id,
         )
@@ -1007,17 +925,18 @@ def confirm_listing_regeneration(
         stored.marketplace_id, dry_run.inventory_item_payload, database=database
     )
     managed = is_vevor(context["source"].source_type)
-    previous_compliance = get_listing_compliance(
-        stored.shop_id, regenerable.ebay_id, database=database
-    )
+    previous_compliance = get_listing_compliance(stored.shop_id, regenerable.ebay_id, database=database)
     record_compliance_applied(
-        stored.shop_id, regenerable.ebay_id, stored.marketplace_id,
+        stored.shop_id,
+        regenerable.ebay_id,
+        stored.marketplace_id,
         duration=(1 if managed else (previous_compliance.warranty_duration if previous_compliance else None)),
         unit=("YEAR" if managed else (previous_compliance.warranty_unit if previous_compliance else None)),
         source=("vevor" if managed else (previous_compliance.warranty_source if previous_compliance else "none")),
         aspect_name=(regenerated_warranty[0] if regenerated_warranty else None),
         ebay_value=(regenerated_warranty[1] if regenerated_warranty else None),
-        location_applied=True, warranty_applied=regenerated_warranty is not None,
+        location_applied=True,
+        warranty_applied=regenerated_warranty is not None,
         database=database,
     )
     return {
@@ -1047,9 +966,7 @@ def _context(
     connection = get_shop_connection(stored.shop_id, database=str(database))
     if connection is None:
         raise ListingContractError("connected eBay account is missing")
-    source = get_product_source(
-        get_listing_draft_product_id(stored.draft_id, database=database), database=database
-    )
+    source = get_product_source(get_listing_draft_product_id(stored.draft_id, database=database), database=database)
     pricing = get_shop_listing_pricing(stored.shop_id, database=database)
     if source is None:
         raise ListingContractError("canonical product source is missing")
@@ -1057,9 +974,7 @@ def _context(
         raise ListingContractError("shop pricing configuration is missing")
 
     def token_provider(force_refresh: bool = False):
-        return get_valid_access_token(
-            stored.shop_id, force_refresh=force_refresh, database=str(database)
-        )
+        return get_valid_access_token(stored.shop_id, force_refresh=force_refresh, database=str(database))
 
     seller, resolved_readiness = resolve_shop_seller_marketplace_config(
         stored.shop_id,
@@ -1068,9 +983,7 @@ def _context(
         database=database,
     )
     if not seller.enabled:
-        raise ListingContractError(
-            f"seller configuration for {stored.marketplace_id} is disabled"
-        )
+        raise ListingContractError(f"seller configuration for {stored.marketplace_id} is disabled")
     draft = parse_prepared_listing_draft(stored.current_snapshot)
     taxonomy_repository = TaxonomyRepository(database)
     tree = taxonomy_repository.get_tree_metadata(stored.marketplace_id)
@@ -1083,9 +996,7 @@ def _context(
         if cached_aspects is not None:
             draft = replace(
                 draft,
-                proposal=normalize_taxonomy_number_aspects(
-                    draft.proposal, cached_aspects.definitions
-                ),
+                proposal=normalize_taxonomy_number_aspects(draft.proposal, cached_aspects.definitions),
             )
     preparation_source = source
     if preserve_live_price:
@@ -1100,9 +1011,7 @@ def _context(
                 "source_currency": marketplace_currency(stored.marketplace_id),
             },
         )
-    preparation = build_item_draft_preparation(
-        stored, draft, preparation_source, pricing, database=database
-    )
+    preparation = build_item_draft_preparation(stored, draft, preparation_source, pricing, database=database)
 
     return {
         "draft": draft,
@@ -1134,17 +1043,13 @@ def _ensure_ready(context: dict, database: str | Path) -> None:
 def _resumable_dry_run(stored, context: dict, pending, *, publication_quantity: int = 0):
     """Reuse audited eBay media/payloads only when the current draft still matches."""
 
-    if pending is None or pending.status not in {
-        "PREPARED", "INVENTORY_ITEM_CREATED", "OFFER_CREATED"
-    }:
+    if pending is None or pending.status not in {"PREPARED", "INVENTORY_ITEM_CREATED", "OFFER_CREATED"}:
         return None
     image_urls = pending.inventory_payload.get("product", {}).get("imageUrls")
     if not isinstance(image_urls, list) or not image_urls:
         raise ListingContractError("stored pending offer has no reusable eBay images")
     if len(image_urls) != len(context["draft"].proposal.images):
-        raise ListingContractError(
-            "validated draft media changed after eBay preparation; create a new internal draft"
-        )
+        raise ListingContractError("validated draft media changed after eBay preparation; create a new internal draft")
     candidate = build_publication_dry_run(
         stored,
         context["draft"],
@@ -1158,9 +1063,7 @@ def _resumable_dry_run(stored, context: dict, pending, *, publication_quantity: 
         video_urls=_source_video_urls(context),
         supplier_layout=_source_supplier_layout(context),
     )
-    identifier_upgrade = _is_identifier_fallback_upgrade(
-        pending.inventory_payload, candidate.inventory_item_payload
-    )
+    identifier_upgrade = _is_identifier_fallback_upgrade(pending.inventory_payload, candidate.inventory_item_payload)
     if candidate.sku != pending.sku:
         raise ListingContractError(
             "validated draft or shop pricing changed after eBay preparation; "
@@ -1179,8 +1082,7 @@ def _resumable_dry_run(stored, context: dict, pending, *, publication_quantity: 
         )
     if candidate.inventory_item_payload != pending.inventory_payload and not identifier_upgrade:
         raise ListingContractError(
-            "validated draft product changed after eBay preparation; "
-            "create and validate a new internal draft"
+            "validated draft product changed after eBay preparation; " "create and validate a new internal draft"
         )
     return candidate, identifier_upgrade
 
@@ -1230,10 +1132,7 @@ def _is_identifier_fallback_upgrade(previous: dict, current: dict) -> bool:
     if not added_values:
         return False
     allowed = [[value] for value in added_values]
-    additions = [
-        name for name in current_aspects
-        if name not in previous_aspects and current_aspects[name] in allowed
-    ]
+    additions = [name for name in current_aspects if name not in previous_aspects and current_aspects[name] in allowed]
     if len(additions) != 1:
         return False
     current_aspects.pop(additions[0])
@@ -1295,13 +1194,9 @@ def normalize_publication_mode(value: object) -> str:
     return normalized
 
 
-def get_shop_default_quantity(
-    shop_id: int, *, database: str | Path = DATABASE
-) -> int:
+def get_shop_default_quantity(shop_id: int, *, database: str | Path = DATABASE) -> int:
     with sqlite3.connect(database) as conn:
-        row = conn.execute(
-            "SELECT defaultQuantity FROM shopParameters WHERE shopId = ?", (shop_id,)
-        ).fetchone()
+        row = conn.execute("SELECT defaultQuantity FROM shopParameters WHERE shopId = ?", (shop_id,)).fetchone()
     if row is None or isinstance(row[0], bool):
         raise ListingContractError(f"shop {shop_id} default quantity is missing")
     try:

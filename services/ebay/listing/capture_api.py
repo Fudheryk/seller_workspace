@@ -8,12 +8,13 @@ from flask import Blueprint, current_app, jsonify, request
 
 from projects.seller_workspace.core.database import DATABASE, sqlite3
 from projects.seller_workspace.services.ebay.accounts import get_shop_connection
-from projects.seller_workspace.services.ebay.listing.models import ListingContractError, SourceAlreadyCapturedError, SUPPORTED_MARKETPLACES
-from projects.seller_workspace.services.ebay.listing.source_videos import is_usable_source_video_url
-from projects.seller_workspace.services.ebay.listing_economics import (
-    coerce_advertising_rate,
-    save_product_draft_advertising_rate,
+from projects.seller_workspace.services.ebay.listing.models import (
+    ListingContractError,
+    SourceAlreadyCapturedError,
+    SUPPORTED_MARKETPLACES,
 )
+from projects.seller_workspace.services.ebay.listing.source_videos import is_usable_source_video_url
+from projects.seller_workspace.services.ebay.listing_economics import shop_advertising_rate
 from projects.seller_workspace.services.ebay.listing.listing_regeneration import (
     MAX_OLDEST_REGENERABLE,
     list_oldest_regenerable_listings,
@@ -151,9 +152,7 @@ def resolve_listing_regeneration():
         return _error("invalid shop credentials", 401)
     listing_ref = payload.get("listingUrl") or payload.get("ebayId")
     try:
-        regenerable = resolve_listing_for_regeneration(
-            shop_id, listing_ref, database=_database()
-        )
+        regenerable = resolve_listing_for_regeneration(shop_id, listing_ref, database=_database())
     except ListingContractError as exc:
         return _error(str(exc), 409)
     return _cors(jsonify({"ok": True, "purpose": "regenerate", **regenerable.to_dict()}))
@@ -172,9 +171,7 @@ def peek_listing_regeneration():
         return _error("invalid shop credentials", 401)
     listing_ref = payload.get("listingUrl") or payload.get("ebayId")
     try:
-        peeked = peek_listing_for_regeneration(
-            shop_id, listing_ref, database=_database()
-        )
+        peeked = peek_listing_for_regeneration(shop_id, listing_ref, database=_database())
     except ListingContractError as exc:
         return _error(str(exc), 400)
     if peeked is None:
@@ -291,9 +288,7 @@ def capture_listing_source():
         if adapted.canonical_product.source_type != provider.provider_id:
             raise ListingContractError("source adapter returned an inconsistent provider type")
         if regenerating:
-            regenerable = resolve_listing_for_regeneration(
-                shop_id, regenerate_ebay_id, database=_database()
-            )
+            regenerable = resolve_listing_for_regeneration(shop_id, regenerate_ebay_id, database=_database())
             if selected_marketplace and regenerable.marketplace_id != selected_marketplace:
                 selected_marketplace = regenerable.marketplace_id
             if adapted.canonical_product.source_url != regenerable.source_url:
@@ -320,30 +315,22 @@ def capture_listing_source():
         )
         reused = existing_id is not None and stored.product_draft_id == existing_id
     except SourceAlreadyCapturedError as exc:
-        return _cors(
-            jsonify(
-                {
-                    "ok": False,
-                    "error": str(exc),
-                    "productDraftId": exc.product_draft_id,
-                }
-            )
-        ), 409
+        return (
+            _cors(
+                jsonify(
+                    {
+                        "ok": False,
+                        "error": str(exc),
+                        "productDraftId": exc.product_draft_id,
+                    }
+                )
+            ),
+            409,
+        )
     except ListingContractError as exc:
         return _error(str(exc), 422)
 
-    advertising_rate = None
-    try:
-        advertising_rate = coerce_advertising_rate(payload.get("advertisingRate"))
-    except ListingContractError as exc:
-        return _error(str(exc), 422)
-    if advertising_rate is not None:
-        save_product_draft_advertising_rate(
-            shop_id,
-            stored.product_draft_id,
-            advertising_rate,
-            database=_database(),
-        )
+    advertising_rate = shop_advertising_rate(shop_id, selected_marketplace or "", database=_database())
 
     raw = stored.raw_payload if isinstance(stored.raw_payload, dict) else {}
     canonical = stored.canonical_payload if isinstance(stored.canonical_payload, dict) else {}

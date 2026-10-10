@@ -738,7 +738,6 @@ async function loadAssistantSettings() {
     "shopId",
     "shopToken",
     "marketplaceId",
-    "advertisingRate",
     "aiAssistant",
     "publicationMode",
     "descriptionTemplate",
@@ -758,13 +757,11 @@ async function loadAssistantSettings() {
   if (!shopToken) {
     throw new Error("Le token du shop est obligatoire.");
   }
-  const advertisingRate = Number(stored.advertisingRate);
   return {
     serverUrl,
     shopId,
     shopToken,
     marketplaceId: stored.marketplaceId || "",
-    advertisingRate: Number.isFinite(advertisingRate) ? Number(advertisingRate.toFixed(1)) : 2.0,
     aiAssistant: stored.aiAssistant === "chatgpt_pro" ? "chatgpt_pro" : "chatgpt_free",
     publicationMode: stored.publicationMode === "review" ? "review" : "immediate",
     descriptionTemplate: ["none", "story_v1", "hero_v1", "mosaic_v1", "showcase_v1", "vevor_supplier_v1", "amazon_homely_v1", "aliexpress_homelinetool_v1"].includes(stored.descriptionTemplate)
@@ -1019,7 +1016,6 @@ async function completeAssistedDraftWithRetry(settings, { chatTabId, restoreTabI
     return assistantRequest(settings, current, "complete", {
       categoryResponse,
       listingResponse,
-      advertisingRate: settings.advertisingRate,
       descriptionTemplate: settings.descriptionTemplate,
     });
   };
@@ -1319,7 +1315,6 @@ async function runChatgptAssistedChain({ force = false, fromStep = "" } = {}) {
         status: "INTERNAL_DRAFT",
         draftId: completed.draftId,
         completedAspects: completed.completedAspects || [],
-        advertisingRate: settings.advertisingRate,
         publicationStatus: null,
         needsPreparePublication: true,
       });
