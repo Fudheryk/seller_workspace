@@ -47,7 +47,7 @@ def active_api_shop_ids(*, database: str | Path = DATABASE, now: int | None = No
 
 
 def main() -> int:
-    _load_env_file(PROJECT_ROOT / "projects" / ".env")
+    _load_env_file(PROJECT_ROOT / "projects" / "infra" / ".env")
     failures = 0
     for shop_id in active_api_shop_ids():
         result = refresh_ebay_selling_limit(shop_id, force=True)

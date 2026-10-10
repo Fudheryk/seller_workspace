@@ -3,8 +3,8 @@ from pathlib import Path
 SELLER_WORKSPACE_DIR = Path(__file__).resolve().parents[1]
 PROJECTS_DIR = SELLER_WORKSPACE_DIR.parent
 PROJECT_ROOT = PROJECTS_DIR.parent
-ENV_PATH = PROJECTS_DIR / ".env"
-VENV_DIR = PROJECTS_DIR / ".venv"
+ENV_PATH = PROJECTS_DIR / "infra" / ".env"
+VENV_DIR = PROJECTS_DIR / "infra" / ".venv"
 DATA_DIR = SELLER_WORKSPACE_DIR / "data"
 
 DATABASE_PATH = DATA_DIR / "database.db"

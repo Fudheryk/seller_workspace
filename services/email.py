@@ -22,7 +22,7 @@ def _load_env_file(path: Path):
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
-_load_env_file(Path(__file__).resolve().parents[2] / ".env")
+_load_env_file(Path(__file__).resolve().parents[2] / "infra" / ".env")
 
 SENDER = os.getenv("SMTP_SENDER", "robot-alert-app@gmx.com")
 SMTP_BCC = os.getenv("SMTP_BCC", "frederic.gilgarcia@gmail.com")

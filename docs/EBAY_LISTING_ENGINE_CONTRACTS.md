@@ -592,7 +592,7 @@ rejetee peut terminer le traitement courant, mais n'est jamais promue dans la
 memoire positive. La commande est:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/backfill_ebay_category_memory.py --shop-id 1
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/backfill_ebay_category_memory.py --shop-id 1
 ```
 
 ### `confirm_category_leaf(marketplace_id, category_id) -> CategoryRecord`

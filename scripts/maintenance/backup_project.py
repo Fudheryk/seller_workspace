@@ -10,22 +10,22 @@ from projects.seller_workspace.services.credentials import get_shop_credentials
 BACKUP_FOLDER_ID = "1Tal5g3-PFGFGhsA3W1tI2vtixdioF5Sb"
 CRONTAB_BACKUP_FILE = "projects/seller_workspace/ops/root_crontab.txt"
 SYSTEMD_SERVICE_FILE = "/etc/systemd/system/project-flask.service"
-SYSTEMD_SERVICE_SNAPSHOT_FILE = "projects/gateway/project-flask.service.runtime"
+SYSTEMD_SERVICE_SNAPSHOT_FILE = "projects/infra/gateway/project-flask.service.runtime"
 BACKUP_KEEP_COUNT = 14
 
 ROOT_BACKUP_EXTENSIONS = (".py", ".sh")
 ROOT_BACKUP_FILES = [
-    "projects/.env",
-    "projects/.gitignore",
-    "projects/dev/.flake8",
-    "projects/dev/.coveragerc",
-    "projects/dev/pyproject.toml",
+    "projects/infra/.env",
+    "projects/infra/.gitignore",
+    "projects/infra/dev/.flake8",
+    "projects/infra/dev/.coveragerc",
+    "projects/infra/dev/pyproject.toml",
     "projects/seller_workspace/pytest.ini",
     "projects/thai_english/pytest.ini",
     "projects/breakout_ai_public/pytest.ini",
-    "projects/gateway/pytest.ini",
-    "projects/dev/requirements-dev.txt",
-    "projects/dev/requirements.txt",
+    "projects/infra/gateway/pytest.ini",
+    "projects/infra/dev/requirements-dev.txt",
+    "projects/infra/dev/requirements.txt",
     "projects/seller_workspace/data/aliexpress_tokens.json",
     "projects/seller_workspace/data/database.db",
     CRONTAB_BACKUP_FILE,

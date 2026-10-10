@@ -21,7 +21,7 @@ def load_env_file(path: Path) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
-load_env_file(PROJECT_ROOT / "projects" / ".env")
+load_env_file(PROJECT_ROOT / "projects" / "infra" / ".env")
 
 from projects.seller_workspace.product.unconfirmed_archive import list_captures, maintain_archive
 

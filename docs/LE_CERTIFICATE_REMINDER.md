@@ -31,13 +31,13 @@ LE_RENEWAL_REMINDER_EMAIL=frederic.gilgarcia@gmail.com
 Execution manuelle sans email:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/certificate_renewal_reminder.py --dry-run
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/certificate_renewal_reminder.py --dry-run
 ```
 
 Envoi force pour tester l'email:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/certificate_renewal_reminder.py --force
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/certificate_renewal_reminder.py --force
 ```
 
 La tache cron est executee tous les jours a 09:30 et ecrit dans

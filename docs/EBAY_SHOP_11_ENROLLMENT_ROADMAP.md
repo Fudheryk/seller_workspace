@@ -116,10 +116,10 @@ et exige la validation opérateur indiquée.
 #### 1. Préflight read-only
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_shop_mode.py status --shop-id 11
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py status --shop-id 11
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_shop.py status --shop-id 11
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py status --shop-id 11
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_shop_mode.py status --shop-id 11
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py status --shop-id 11
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_shop.py status --shop-id 11
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py status --shop-id 11
 ```
 
 Le shop doit exister, être actif et ne pas utiliser un autre writer API. En cas
@@ -130,7 +130,7 @@ d'incohérence, arrêter ici sans corriger directement SQLite.
 Après confirmation explicite de l'opérateur:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_shop_mode.py configure \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_shop_mode.py configure \
   --shop-id 11 --mode api \
   --confirm SET-EBAY-MODE-11-API
 ```
@@ -141,7 +141,7 @@ mises à jour de prix et stock.
 #### 3. Consentement OAuth
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py \
   connect-url --shop-id 11
 ```
 
@@ -149,26 +149,26 @@ L'opérateur ouvre le lien à usage unique et consent avec le compte vendeur du
 shop 11. Ne jamais effectuer ce consentement à sa place. Après le callback:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py status --shop-id 11
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py status --shop-id 11
 ```
 
 Le statut doit confirmer le bon compte et les scopes eBay requis. Si le shop
 était déjà connecté avant la découverte automatique, la planifier une fois:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py \
   schedule-discovery --shop-id 11
 ```
 
 #### 4. Découverte et audit read-only
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/discover_ebay_seller_marketplaces.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/discover_ebay_seller_marketplaces.py \
   --shop-id 11
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/audit_ebay_seller_listings.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/audit_ebay_seller_listings.py \
   --shop-id 11 \
   --output-json projects/seller_workspace/var/ebay_listing_dev/shop_11_seller_audit.json
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/check_ebay_seller_readiness.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/check_ebay_seller_readiness.py \
   --shop-id 11 --marketplace EBAY_GB --json
 ```
 
@@ -183,7 +183,7 @@ Réutiliser exclusivement les IDs réellement renvoyés par la readiness. Ne pas
 copier les valeurs d'un autre shop ou d'une autre marketplace:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/configure_ebay_seller_marketplace.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/configure_ebay_seller_marketplace.py \
   --shop-id 11 --marketplace EBAY_GB \
   --payment-policy-id PAYMENT_ID \
   --fulfillment-policy-id FULFILLMENT_ID \
@@ -200,17 +200,17 @@ Initialiser ensuite les routes locales, opération idempotente sans écriture
 eBay:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_routes_schema.py
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_routes_schema.py
 ```
 
 #### 6. Vérification avant toute écriture prix/stock
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py status --shop-id 11
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/discover_ebay_seller_marketplaces.py --shop-id 11
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/audit_ebay_seller_listings.py --shop-id 11
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_shop.py status --shop-id 11
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py status --shop-id 11
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py status --shop-id 11
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/discover_ebay_seller_marketplaces.py --shop-id 11
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/audit_ebay_seller_listings.py --shop-id 11
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_shop.py status --shop-id 11
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py status --shop-id 11
 ```
 
 Ne pas poursuivre tant que la réconciliation, la couverture fournisseur et le
@@ -221,7 +221,7 @@ shadow mode de ce document ne satisfont pas leurs critères de sortie.
 Commencer avec une seule mise à jour autorisée par run:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py activate \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py activate \
   --shop-id 11 --max-updates 1 \
   --confirm ENABLE-11
 ```
@@ -231,7 +231,7 @@ la quantité eBay après ce premier changement, puis augmenter progressivement
 `max-updates`. Activer l'automatisation uniquement après validation du pilote:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py enable \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py enable \
   --shop-id 11 --confirm ENABLE-AUTO-11
 ```
 
@@ -242,9 +242,9 @@ alertes à 4 h 30.
 #### 8. Retour arrière
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py disable \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py disable \
   --shop-id 11
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py deactivate \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py deactivate \
   --shop-id 11
 ```
 

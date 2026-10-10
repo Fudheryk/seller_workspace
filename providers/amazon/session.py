@@ -12,7 +12,7 @@ from projects.seller_workspace.providers.amazon.marketplace import _marketplace_
 
 def _load_project_dotenv():
     """Load project settings before Amazon's module-level constants are resolved."""
-    env_path = Path(__file__).resolve().parents[3] / ".env"
+    env_path = Path(__file__).resolve().parents[3] / "infra" / ".env"
     if not env_path.exists():
         return
     for raw_line in env_path.read_text(encoding="utf-8").splitlines():

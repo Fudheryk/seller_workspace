@@ -7,10 +7,10 @@ Product code is grouped under `projects/`:
 - `projects/thai_english`: Thai2English crawl and distributed job processing;
 - `projects/breakout_ai_public`: independent public static site deployment.
 
-`/home/frederic/project` only contains `projects/`. The infra checkout lives in that directory: gateway, dev tooling, `.env` and `.venv`. What still spans more than one product:
+`/home/frederic/project` only contains `projects/`. `projects/infra` holds the gateway, the shared tooling, `.env` and `.venv`. What still spans more than one product:
 
-- `projects/gateway`: Flask process that registers every product (`python -m projects.gateway.app`), plus its systemd unit
-- `projects/dev`: shared virtualenv requirements, lint and coverage settings
+- `projects/infra/gateway`: Flask process that registers every product (`python -m projects.infra.gateway.app`), plus its systemd unit
+- `projects/infra/dev`: shared virtualenv requirements, lint and coverage settings
 
 Each product keeps its tests and its `pytest.ini` inside its own directory.
 

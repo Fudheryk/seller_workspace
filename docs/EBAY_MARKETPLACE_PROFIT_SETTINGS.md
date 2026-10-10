@@ -27,7 +27,7 @@ replaces `9.99` in the same stock update workflow.
 Initialize or update the schema with:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_schema.py
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_schema.py
 ```
 
 The command is idempotent. Runtime access to Settings also creates the new table

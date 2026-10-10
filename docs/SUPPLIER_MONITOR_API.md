@@ -160,7 +160,7 @@ directement le produit pendant la requête HTTP. Le worker mono-writer applique
 les observations confirmées:
 
 ```bash
-projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.process_supplier_monitor_observations --limit 100
+projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.process_supplier_monitor_observations --limit 100
 ```
 
 Ce worker met à jour prix, disponibilité binaire (`1/0`), `lastVerifiedAt` historique

@@ -46,7 +46,7 @@ def send_reauthorization_alert(
       <p><strong>Cause :</strong> {safe_reason}</p>
       <p><a href="{safe_url}">Autoriser à nouveau l'application AliExpress</a></p>
       <p>Après autorisation, copiez l'URL finale de redirection puis lancez :</p>
-      <pre>projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'URL_OU_CODE'</pre>
+      <pre>projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'URL_OU_CODE'</pre>
       <p>Un email de confirmation sera envoyé lorsque les nouveaux tokens seront enregistrés.</p>
     </body></html>
     """

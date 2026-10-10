@@ -29,7 +29,7 @@ Le script masque les tokens et collecte:
 ## Points de controle
 
 1. Le `refresh_token_valid_time` doit etre dans le futur.
-2. `projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.refresh_aliexpress_token` doit finir avec `EXIT_STATUS=0`.
+2. `projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.refresh_aliexpress_token` doit finir avec `EXIT_STATUS=0`.
 3. `logs/ae_token_action_required.txt` ne doit pas exister si tout va bien.
 4. `projects/seller_workspace/runtime/logs/refresh_token.log` ne doit pas afficher `IllegalRefreshToken` apres la regeneration.
 5. `activity_*.txt` ne doit pas afficher de boucle `AE_AUTH_FAILED` ou `AE_API_FAILED`.
@@ -40,7 +40,7 @@ Le script masque les tokens et collecte:
 
 ```bash
 projects/seller_workspace/scripts/diagnostics/diagnose_ae_token.sh 2026-07-08
-projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.refresh_aliexpress_token
+projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.refresh_aliexpress_token
 tail -n 80 projects/seller_workspace/runtime/logs/refresh_token.log
 test -f logs/ae_token_action_required.txt && cat logs/ae_token_action_required.txt || echo "No AE token action marker"
 crontab -l | grep -E "refresh_aliexpress_token|scrap_all_products"
@@ -49,14 +49,14 @@ crontab -l | grep -E "refresh_aliexpress_token|scrap_all_products"
 Afficher l'URL de reautorisation:
 
 ```bash
-projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --auth-url
+projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --auth-url
 ```
 
 Enregistrer un nouveau code vendeur:
 
 ```bash
-projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'CODE_OU_URL_DE_REDIRECTION'
-projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.refresh_aliexpress_token
+projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'CODE_OU_URL_DE_REDIRECTION'
+projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.refresh_aliexpress_token
 ```
 
 ## Prompt IA dedie
@@ -88,8 +88,8 @@ Actions:
    - action humaine requise ou non
    - commandes exactes a lancer ensuite
 10. Si un nouveau code vendeur est fourni:
-   - lancer `projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'CODE_OU_URL_DE_REDIRECTION'`
-   - lancer `projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.refresh_aliexpress_token`
+   - lancer `projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'CODE_OU_URL_DE_REDIRECTION'`
+   - lancer `projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.refresh_aliexpress_token`
    - relancer `projects/seller_workspace/scripts/diagnostics/diagnose_ae_token.sh 2026-07-08`
    - confirmer les dates d'expiration et l'absence du marqueur d'action.
 ```

@@ -8,17 +8,17 @@ def test_backup_manifest_includes_required_project_files():
 
     assert "projects/seller_workspace/data/database.db" in files
     assert "projects/seller_workspace/ops/root_crontab.txt" in files
-    assert "projects/dev/requirements.txt" in files
-    assert "projects/dev/requirements-dev.txt" in files
-    assert "projects/dev/pyproject.toml" in files
+    assert "projects/infra/dev/requirements.txt" in files
+    assert "projects/infra/dev/requirements-dev.txt" in files
+    assert "projects/infra/dev/pyproject.toml" in files
     assert "projects/seller_workspace/pytest.ini" in files
     assert "projects/thai_english/pytest.ini" in files
     assert "projects/breakout_ai_public/pytest.ini" in files
-    assert "projects/gateway/pytest.ini" in files
-    assert "projects/dev/.coveragerc" in files
-    assert "projects/dev/.flake8" in files
-    assert "projects/.gitignore" in files
-    assert "projects/.env" in files
+    assert "projects/infra/gateway/pytest.ini" in files
+    assert "projects/infra/dev/.coveragerc" in files
+    assert "projects/infra/dev/.flake8" in files
+    assert "projects/infra/.gitignore" in files
+    assert "projects/infra/.env" in files
     assert "projects/seller_workspace/data/aliexpress_tokens.json" in files
     assert "projects/seller_workspace/core/paths.py" in files
     assert "projects/seller_workspace/core/reference_codes.py" in files
@@ -69,7 +69,7 @@ def test_backup_manifest_includes_required_project_files():
     assert "projects/seller_workspace/tests/test_shop_billing.py" in files
     assert "projects/seller_workspace/tests/fixtures/amazon-source-web.txt" in files
     assert "projects/seller_workspace/tests/fixtures/amazon-source-web-nok.txt" in files
-    assert "projects/gateway/project-flask.service" in files
+    assert "projects/infra/gateway/project-flask.service" in files
 
 
 def test_backup_manifest_excludes_runtime_and_large_generated_dirs():

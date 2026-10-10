@@ -48,7 +48,7 @@ Generer une cle Fernet une seule fois, la copier dans `.env`, puis la conserver
 avec les sauvegardes de secrets du serveur:
 
 ```bash
-projects/.venv/bin/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+projects/infra/.venv/bin/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
 La perte ou le remplacement de cette cle rend les tokens stockes illisibles et
@@ -64,7 +64,7 @@ Le lien OAuth est un secret a usage unique valable dix minutes. Le generer
 localement sur le serveur, puis ouvrir l'URL affichee dans un navigateur:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py connect-url --shop-id 1
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py connect-url --shop-id 1
 ```
 
 Le shop 1 est le compte de test. Les shops 11 et 12 appartiennent au meme
@@ -74,7 +74,7 @@ donc deux consentements OAuth separes.
 Verifier ensuite l'etat sans afficher aucun token:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py status --shop-id 1
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py status --shop-id 1
 ```
 
 Une nouvelle connexion reste volontairement en `updateMode=csv`, avec
@@ -85,7 +85,7 @@ Le vendeur doit uniquement ouvrir le lien et accepter l'autorisation. Apres un
 test controle, l'administrateur active la publication API du shop 11:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py activate \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py activate \
   --shop-id 11 --max-updates 500 --allow-zero --confirm ENABLE-11
 ```
 
@@ -94,7 +94,7 @@ stock. Pour revenir immediatement au fonctionnement CSV sans supprimer la
 connexion OAuth:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py deactivate --shop-id 11
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py deactivate --shop-id 11
 ```
 
 ## Synchronisation automatique
@@ -118,7 +118,7 @@ de prix ou de stock.
 Le schema est installe avec le schema principal:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_schema.py
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_schema.py
 ```
 
 Le scraping cible et la publication eBay sont deux cycles distincts.
@@ -149,10 +149,10 @@ Installer une fois les deux tables (une sauvegarde SQLite est creee avant la
 migration), puis activer explicitement le shop:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_automatic_sync_schema.py
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py enable \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_automatic_sync_schema.py
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py enable \
   --shop-id 11 --confirm ENABLE-AUTO-11
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py status --shop-id 11
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py status --shop-id 11
 ```
 
 Le dispatcher ne contacte un fournisseur que pour les produits dus et ne
@@ -167,7 +167,7 @@ du premier passage sans historique local, les lignes sont envoyees une fois
 afin d'etablir cet etat de reference.
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/ebay_sync_dispatcher.py
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/ebay_sync_dispatcher.py
 ```
 
 Le cron recommande est versionne dans `ops/root_crontab.txt`, avec `flock` et
@@ -188,7 +188,7 @@ pages confirmees ne sont pas archivees.
 Pour couper l'automatisation sans toucher a OAuth ni au CSV:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py disable --shop-id 11
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py disable --shop-id 11
 ```
 
 ## Export CSV manuel

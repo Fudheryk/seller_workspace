@@ -45,7 +45,7 @@ def write_reauthorization_marker(reason: str, alert_path=ALERT_PATH) -> None:
                 f"Raison: {reason}",
                 f"URL autorisation: {AE.get_authorization_url()}",
                 "Commande ensuite:",
-                "projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'CODE_OU_URL_DE_REDIRECTION'",
+                "projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'CODE_OU_URL_DE_REDIRECTION'",
                 "",
             ]
         ),
@@ -81,7 +81,7 @@ def print_reauthorization_instructions(
     print(f"[{now_paris()}] URL autorisation: {AE.get_authorization_url()}")
     print(
         f"[{now_paris()}] Commande ensuite: "
-        "projects/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'CODE_OU_URL_DE_REDIRECTION'"
+        "projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.aliexpress_token_cli --code 'CODE_OU_URL_DE_REDIRECTION'"
     )
     print(f"[{now_paris()}] Marqueur cree: {alert_path}")
 

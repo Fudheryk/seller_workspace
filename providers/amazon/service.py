@@ -113,7 +113,7 @@ from projects.seller_workspace.providers.amazon.parser import (
 
 def _load_dotenv():
     """Charge les variables du fichier .env sans écraser les vars déjà définies."""
-    env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".env")
+    env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "infra", ".env")
     if not os.path.exists(env_path):
         return
     with open(env_path, encoding="utf-8") as f:

@@ -145,14 +145,14 @@ Avant `create`, la commande vérifie sans écriture:
 Diagnostic:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/check_ebay_seller_readiness.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/check_ebay_seller_readiness.py \
   --shop-id SANDBOX_SHOP_ID --json
 ```
 
 L'enrolement complet est piloté sans valeur inventée par:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
   status --shop-id SANDBOX_SHOP_ID
 ```
 
@@ -180,21 +180,21 @@ EBAY_PENDING_OFFER_ALLOW_PRODUCTION=0
 Installer la migration, qui sauvegarde SQLite avant modification:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_schema.py
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_schema.py
 ```
 
 Construire le payload sans écriture. Le prix est calculé automatiquement à
 partir du prix fournisseur capturé et de la marge/devise du shop:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
   dry-run --draft-id DRAFT_ID --condition NEW
 ```
 
 Créer l'Inventory Item et l'Offer non publiée:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
   create --draft-id DRAFT_ID --condition NEW \
   --confirm CREATE-PENDING-OFFER-DRAFT_ID --confirm-image-rights
 ```
@@ -203,7 +203,7 @@ Publier à stock nul, puis inspecter la sortie JSON et le lien public. Ce passag
 peut créer des frais, même en Production à quantité zéro:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
   publish --offer-id OFFER_ID \
   --confirm PUBLISH-OUT-OF-STOCK-OFFER_ID
 ```
@@ -216,7 +216,7 @@ cycle de vie.
 Après relecture et validation interne, rendre achetable:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
   activate --offer-id OFFER_ID --quantity 3 \
   --confirm ACTIVATE-OFFER-OFFER_ID
 ```
@@ -224,10 +224,10 @@ projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_e
 Rejeter ou consulter l'audit:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
   reject --offer-id OFFER_ID --confirm REJECT-OFFER-OFFER_ID
 
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_pending_offer.py \
   status --offer-id OFFER_ID
 ```
 

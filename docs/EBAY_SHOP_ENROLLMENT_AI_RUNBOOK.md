@@ -125,17 +125,17 @@ Verifier les aides des commandes et l'etat actuel. Ne jamais lire `.env` a
 l'ecran.
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_shop_mode.py status --shop-id SHOP_ID
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py status --shop-id SHOP_ID
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_shop.py status --shop-id SHOP_ID
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py status --shop-id SHOP_ID
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_shop_mode.py status --shop-id SHOP_ID
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py status --shop-id SHOP_ID
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_shop.py status --shop-id SHOP_ID
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py status --shop-id SHOP_ID
 ```
 
 Faire choisir le parcours par le vendeur, puis enregistrer ce choix. Pour NO
 API:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_shop_mode.py configure \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_shop_mode.py configure \
   --shop-id SHOP_ID --mode manual_csv \
   --confirm SET-EBAY-MODE-SHOP_ID-MANUAL-CSV
 ```
@@ -143,7 +143,7 @@ projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_e
 Pour API:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_shop_mode.py configure \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_shop_mode.py configure \
   --shop-id SHOP_ID --mode api \
   --confirm SET-EBAY-MODE-SHOP_ID-API
 ```
@@ -174,7 +174,7 @@ arreter avec `BLOCKED_EBAY_CONFIGURATION`. Ne pas choisir un autre shop.
 Si `status` indique `no connected eBay account`, generer un lien a usage unique:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py \
   connect-url --shop-id SHOP_ID
 ```
 
@@ -185,7 +185,7 @@ sert qu'une fois.
 Apres confirmation du vendeur:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py \
   status --shop-id SHOP_ID
 ```
 
@@ -201,7 +201,7 @@ Pour un shop connecte avant l'installation de ce mecanisme, ne pas imposer une
 nouvelle autorisation OAuth. Planifier simplement le premier passage:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py \
   schedule-discovery --shop-id SHOP_ID
 ```
 
@@ -210,7 +210,7 @@ projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_e
 Executer une seule fois la decouverte des marketplaces supportees:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/discover_ebay_seller_marketplaces.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/discover_ebay_seller_marketplaces.py \
   --shop-id SHOP_ID
 ```
 
@@ -222,7 +222,7 @@ pour ce workflow. Cela ne prouve pas une habilitation commerciale eBay. Croiser
 avec les annonces actives:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/audit_ebay_seller_listings.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/audit_ebay_seller_listings.py \
   --shop-id SHOP_ID \
   --output-json projects/seller_workspace/var/ebay_listing_dev/shop_SHOP_ID_seller_audit.json
 ```
@@ -243,7 +243,7 @@ activer les quatre seulement parce qu'elles apparaissent dans le rapport.
 Pour chaque marketplace choisie:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/check_ebay_seller_readiness.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/check_ebay_seller_readiness.py \
   --shop-id SHOP_ID --marketplace EBAY_XX --json
 ```
 
@@ -263,7 +263,7 @@ chaque ecriture et obtenir l'accord juste avant son execution.
 Business Policies, si le vendeur n'est pas deja opt-in:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
   opt-in --shop-id SHOP_ID --marketplace EBAY_XX \
   --confirm OPT-IN-BUSINESS-POLICIES-SHOP_ID
 ```
@@ -271,21 +271,21 @@ projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_e
 Generer les modeles a faire remplir, sans inventer les valeurs:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
   templates --marketplace EBAY_XX > seller_onboarding_EBAY_XX.json
 ```
 
 Avant une policy d'expedition, lister les codes eBay reels si necessaire:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
   shipping-services --shop-id SHOP_ID --marketplace EBAY_XX --carrier DHL
 ```
 
 Creer une policy uniquement depuis un fichier approuve par le vendeur:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
   create-policy --shop-id SHOP_ID --marketplace EBAY_XX --type fulfillment \
   --input-json fulfillment_policy.json --confirm-seller-terms \
   --confirm CREATE-FULFILLMENT-POLICY-SHOP_ID
@@ -295,7 +295,7 @@ Repeter avec `payment` et `return` seulement si ces policies manquent. Creer la
 location uniquement depuis l'adresse reelle validee:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_seller_onboarding.py \
   create-location --shop-id SHOP_ID --marketplace EBAY_XX \
   --input-json warehouse.json \
   --confirm CREATE-INVENTORY-LOCATION-LOCATION_KEY
@@ -311,7 +311,7 @@ demander laquelle utiliser au vendeur. Puis enregistrer et activer exactement
 une marketplace:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/configure_ebay_seller_marketplace.py \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/configure_ebay_seller_marketplace.py \
   --shop-id SHOP_ID --marketplace EBAY_XX \
   --payment-policy-id PAYMENT_ID \
   --fulfillment-policy-id FULFILLMENT_ID \
@@ -330,7 +330,7 @@ Cette commande est idempotente, sauvegarde SQLite lors de la premiere creation
 et n'appelle pas eBay:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_routes_schema.py
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_routes_schema.py
 ```
 
 Relancer l'audit vendeur. Ne migrer aucune annonce pendant l'enrolement. Un
@@ -344,7 +344,7 @@ ItemID et confirmation explicites.
 Premier enrolement recommande:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_shop.py configure \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_shop.py configure \
   --shop-id SHOP_ID \
   --integration-validated yes
 ```
@@ -358,7 +358,7 @@ Cette activation remplace le canal automatique par API mais ne supprime pas la
 possibilite d'export CSV:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py activate \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py activate \
   --shop-id SHOP_ID --max-updates MAX_UPDATES \
   --confirm ENABLE-SHOP_ID
 ```
@@ -371,7 +371,7 @@ l'ajouter.
 Ne l'activer qu'apres un cycle manuel prix/stock reussi et accord explicite:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py enable \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py enable \
   --shop-id SHOP_ID --confirm ENABLE-AUTO-SHOP_ID
 ```
 
@@ -401,12 +401,12 @@ de creation n'est fournie.
 Executer:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py status --shop-id SHOP_ID
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/discover_ebay_seller_marketplaces.py --shop-id SHOP_ID
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/audit_ebay_seller_listings.py --shop-id SHOP_ID
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/backfill_ebay_category_memory.py --shop-id SHOP_ID
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_shop.py status --shop-id SHOP_ID
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py status --shop-id SHOP_ID
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py status --shop-id SHOP_ID
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/discover_ebay_seller_marketplaces.py --shop-id SHOP_ID
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/audit_ebay_seller_listings.py --shop-id SHOP_ID
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/backfill_ebay_category_memory.py --shop-id SHOP_ID
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_listing_shop.py status --shop-id SHOP_ID
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py status --shop-id SHOP_ID
 ```
 
 L'enrolement est valide uniquement si:
@@ -424,9 +424,9 @@ L'enrolement est valide uniquement si:
 En cas de probleme sur les mises a jour prix/stock:
 
 ```bash
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py disable \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_automatic_sync.py disable \
   --shop-id SHOP_ID
-projects/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py deactivate \
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/manage_ebay_oauth.py deactivate \
   --shop-id SHOP_ID
 ```
 

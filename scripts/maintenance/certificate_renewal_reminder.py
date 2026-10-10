@@ -24,7 +24,7 @@ from projects.seller_workspace.services.email import _load_env_file  # noqa: E40
 
 
 def main(argv=None):
-    _load_env_file(PROJECT_ROOT / "projects" / ".env")
+    _load_env_file(PROJECT_ROOT / "projects" / "infra" / ".env")
     parser = argparse.ArgumentParser(description="Send staged Let's Encrypt certificate renewal reminders.")
     parser.add_argument("--domain", default=os.getenv("LE_CERT_DOMAIN", DEFAULT_DOMAIN))
     parser.add_argument("--ip", default=os.getenv("LE_CERT_EXPECTED_IP", DEFAULT_IP))

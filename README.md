@@ -14,7 +14,7 @@ the generic “eBay” name. It includes:
 Persistent commerce data is isolated in `data/`. Logs, cache, locks and backups
 are in `runtime/`. Generated listing files are in `var/`. Foundations
 (database, logging, locks) live in `core/`. The host crontab is in `ops/`.
-The shared Flask gateway is `projects/gateway/app.py`.
+The shared Flask gateway is `projects/infra/gateway/app.py`.
 
 ```bash
 .venv/bin/pytest -c projects/seller_workspace/pytest.ini --no-cov -q

@@ -21,7 +21,7 @@ def load_env_file(path: Path) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
-load_env_file(PROJECT_ROOT / "projects" / ".env")
+load_env_file(PROJECT_ROOT / "projects" / "infra" / ".env")
 
 from projects.seller_workspace.services.ebay.listing_migration import migrate_shop_trading_listings  # noqa: E402
 
