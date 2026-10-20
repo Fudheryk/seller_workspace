@@ -35,16 +35,16 @@ Ce dossier exécute uniquement les tâches manuelles `S0-01` à `S0-07` de
 
 ## Avancement S0-03 au 20/10/2026
 
-- Les 51 annonces ont été lues individuellement avec Trading `GetItem`, sans
-  écriture eBay : 6 restrictions actives et 45 annonces actives sans signal
+- Les 53 annonces ont été lues individuellement avec Trading `GetItem`, sans
+  écriture eBay : 6 restrictions actives et 47 annonces actives sans signal
   administratif.
 - Les colonnes préfixées `api_` conservent ce relevé séparément du contrôle
   Seller Hub. `API_ACTIVE_NO_SIGNAL` ne signifie jamais « aucune violation ».
-- Six annonces ont une preuve Klären/e-mail, 26 autres figurent sans bandeau
+- Six annonces ont une preuve Klären/e-mail, 28 autres figurent sans bandeau
   dans les extraits détaillés, et les 19 restantes sont couvertes par la
   confirmation globale de l'opérateur. Le total Seller Hub de six violations
   concorde avec les six restrictions retournées par `GetItem`.
-- `S0-03` est terminé : 45 annonces `NORMAL`, 5 `RETIREE` et 1
+- `S0-03` est terminé : 47 annonces `NORMAL`, 5 `RETIREE` et 1
   `HOLD_CORRIGEABLE`.
 
 ## Validation

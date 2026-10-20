@@ -75,7 +75,7 @@ class SellerListingAuditEntry:
 
 _RISK_PATTERN = re.compile(
     r"ultraschall|ultrasonic|ultrason|air\s+jack|cric[^\n]{0,40}pneumatique|"
-    r"druckluftwagenheber|pneumatischer\s+wagenheber|geländer|guardrail|"
+    r"druckluftwagenheber|pneumatischer\s+(?:wagenheber|flaschenheber)|geländer|guardrail|"
     r"garde[- ]corps|balustrade|heat\s+press|hitzepresse|heißpresse|heisspresse|"
     r"wärmepresse|waermepresse|transferpresse|sublimationsdrucker|presse\s+à\s+chaud",
     re.IGNORECASE,

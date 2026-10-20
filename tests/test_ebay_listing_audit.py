@@ -28,6 +28,14 @@ def test_risk_pattern_covers_compound_french_pneumatic_jacks():
         assert audit._RISK_PATTERN.search(title), title
 
 
+def test_risk_pattern_covers_german_pneumatic_bottle_jacks():
+    for title in (
+        "VEVOR pneumatischer Flaschenheber 20 t mit Pumpe",
+        "VEVOR pneumatischer Flaschenheber 32 t Wagenheber",
+    ):
+        assert audit._RISK_PATTERN.search(title), title
+
+
 def test_seller_listing_audit_is_read_only_and_classifies_differences(monkeypatch):
     monkeypatch.setattr(
         audit, "get_shop_connection", lambda *args, **kwargs: SimpleNamespace(account_id=7)
