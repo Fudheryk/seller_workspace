@@ -1,0 +1,18 @@
+S0-03 — CONFIRMATION GLOBALE SELLER HUB
+
+Date du relevé : 2026-10-20
+Source : Seller Hub, page « Gérer les offres actives »
+Nombre d'offres actives affiché : 907
+Bandeau global exact : Six de vos annonces enfreignent nos règles eBay.
+
+Constat opérateur
+
+L'opérateur indique ne voir aucune autre annonce anormale dans la vue des offres actives. Les autres annonces examinées présentent le même affichage normal que celles des lots fournis, sans bandeau de violation sur leur ligne.
+
+Rapprochement API
+
+Le contrôle Trading `GetItem` du même jour retrouve exactement six restrictions actives dans la population à risque. Toutes les autres annonces du périmètre répondent `ListingStatus=Active`, sans `AdminEnded`, sans `ListingOnHold` et sans `PolicyText`.
+
+Limite
+
+Ce relevé décrit l'état observé le 20 octobre 2026. Il ne prouve pas l'absence définitive de risque ni l'absence d'une restriction future.

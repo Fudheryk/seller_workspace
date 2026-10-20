@@ -27,7 +27,7 @@ Date de rédaction : 20 octobre 2026. Les points marqués **[À VÉRIFIER]** vie
 - **14 annonces avec un historique de restriction connu** : 12 retirées (`removed`), 2 corrigeables (`correctable`). 10 en « Product safety », 2 en pesticides (anciennes, déjà terminées).
 - **Six restrictions visibles dans Seller Hub** : cinq retraits (`398363048609`, `398364762416`, `398366143818`, `920005600402`, `920005743845`) et un masquage documentaire corrigeable (`920005913545`, ultrasons 3 L). Le relevé `GetItem` du 20 octobre renvoie néanmoins `AdminEnded=true`, `ListingOnHold=true` et `21920397` pour les six ; la preuve Klären/e-mail reste prioritaire pour distinguer le cas corrigeable.
 - Code de politique reçu par l'API : `25097`, « Product safety ». Aucun texte de motif détaillé obtenu à ce jour.
-- **Population à risque : 46 annonces actives** des familles déjà touchées (ultrasons, crics pneumatiques, garde-corps, presses à chaud), plus une rotation de contrôle `GetItem` sur le reste du catalogue. Le relevé Seller Hub du 20 octobre a ajouté `398362977202`, omise car le synonyme allemand « Wärmepresse » n'était pas reconnu.
+- **Population à risque : 51 annonces actives** des familles déjà touchées (ultrasons, crics pneumatiques, garde-corps, presses à chaud), plus une rotation de contrôle `GetItem` sur le reste du catalogue. Les relevés Seller Hub du 20 octobre ont ajouté `398362977202` (« Wärmepresse ») et cinq variantes de crics bouteille/moto hydrauliques pneumatiques, omises par les expressions initiales trop strictes.
 - Livré dans le lot restrictions : signaux administratifs prioritaires sur `ActiveList`, sous-statuts `removed` / `correctable`, historisation sans écrasement de la première détection, levée seulement par `ebay_restriction_cleared`, exclusion des restrictions actives du score de performance.
 - `ActiveList` ne renvoie ni `ListingStatus`, ni `ListingOnHold`, ni `AdminEnded`. Le contrôle passe par `GetItem`.
 
@@ -160,7 +160,7 @@ S0 et S2 démarrent tout de suite. S4 peut démarrer sur les données déjà en 
 
 **Dossier d'exécution :** `docs/security/s0/README.md`. Il contient les six
 relevés Klären et les six e-mails assainis validant S0-01/S0-02, le tableau
-prérempli des 46 annonces à contrôler et les registres nécessaires aux tâches
+prérempli des 51 annonces à contrôler et les registres nécessaires aux tâches
 suivantes.
 
 ### TODO
@@ -172,9 +172,9 @@ suivantes.
 - [x] **S0-02 [P0]** Copier le corps de l'e-mail eBay de chaque violation (au moins `920005913545`)
   - **Terminé quand :** `<ebayId>_email.txt`, sans adresse personnelle ni numéro de commande. Date et objet conservés.
   - **Preuve :** six fichiers assainis dans `docs/security/s0/evidence/`, avec date, objet, identifiant de document et texte eBay utile.
-- [ ] **S0-03 [P0]** Contrôler dans Seller Hub les 46 annonces des familles à risque
+- [x] **S0-03 [P0]** Contrôler dans Seller Hub les 51 annonces des familles à risque
   - **Terminé quand :** un tableau (ebayId, famille, état Seller Hub : normal / hold / retirée, date de contrôle). Priorité : 5 presses à chaud, 5 ultrasons, puis garde-corps, puis crics.
-  - **Avancement au 20/10/2026 :** les 46 annonces ont été contrôlées par `GetItem` (6 restrictions actives, 40 actives sans signal API). Neuf disposent aussi d'une preuve opérateur/Seller Hub ; 37 restent à confirmer manuellement.
+  - **Preuve au 20/10/2026 :** les 51 annonces ont été contrôlées par `GetItem` (6 restrictions actives, 45 actives sans signal API). Seller Hub affiche exactement six violations sur les 907 offres actives ; les lots détaillés et la confirmation globale de l'opérateur ne signalent aucune autre anomalie.
 - [ ] **S0-04 [P0]** Si le motif est documentaire, corriger d'abord les fiches voisines
   - **Terminé quand :** liste des annonces corrigées à la main, avec date et champ modifié. Aucune correction faite par l'outil.
 - [ ] **S0-05 [P1]** Lire les pages officielles listées en section 2 et noter les exigences par famille de produits
@@ -202,7 +202,7 @@ E-mail : date, objet, texte intégral
 
 ### Critères de sortie
 - [ ] Motifs réels connus pour au moins 6 annonces, ou « non indiqué par eBay » écrit explicitement.
-- [ ] Les 46 annonces à risque sont contrôlées côté eBay.
+- [x] Les 51 annonces à risque sont contrôlées côté eBay.
 - [ ] Le risque de compte (avertissement, limitation) est noté.
 
 ### Notes / décisions
@@ -227,7 +227,7 @@ E-mail : date, objet, texte intégral
 - [x] **S1-03 [P0]** Exclusion des restrictions actives du score de performance
   - **Terminé quand :** livré. Aucun score, percentile, goulot ni `REVIEW_CANDIDATE` sur une restriction active.
 - [ ] **S1-04 [P0]** Plafond de rotation `GetItem` configurable, défaut 100 par jour
-  - **Terminé quand :** constante documentée, délai de couverture complète du catalogue chiffré (907 annonces ≈ 9 jours à 100 par jour, plus 46 à risque chaque jour), coût en appels Trading rapporté au plafond de 5 000 par jour.
+  - **Terminé quand :** constante documentée, délai de couverture complète du catalogue chiffré (907 annonces ≈ 9 jours à 100 par jour, plus 51 à risque chaque jour), coût en appels Trading rapporté au plafond de 5 000 par jour.
 - [ ] **S1-05 [P0]** Population à risque calculée à l'exécution
   - **Terminé quand :** les familles viennent des restrictions connues (titres, catégories), pas d'une liste en dur. Une nouvelle restriction élargit la population au passage suivant. Test à l'appui.
 - [ ] **S1-06 [P1]** Couverture de détection visible : date du dernier `GetItem` par annonce
@@ -772,7 +772,7 @@ roadmap. Ne modifie rien.
 
 ## 13. Ordre d'exécution recommandé
 
-1. **S0** aujourd'hui : motifs réels, contrôle des 46 annonces.
+1. **S0** aujourd'hui : motifs réels, contrôle des 51 annonces.
 2. **S2** en lecture seule en parallèle, puis **S1** restant (rotation, couverture).
 3. **S3** une fois les motifs connus.
 4. **S4** sur les données déjà en base, enrichi par S2 et S3.
