@@ -46,6 +46,11 @@ Ce dossier exécute uniquement les tâches manuelles `S0-01` à `S0-07` de
   concorde avec les six restrictions retournées par `GetItem`.
 - `S0-03` est terminé : 47 annonces `NORMAL`, 5 `RETIREE` et 1
   `HOLD_CORRIGEABLE`.
+- Le bandeau Seller Hub de `920005913545` confirme l'état
+  `HOLD_CORRIGEABLE` : l'annonce reste masquée jusqu'à correction. Cette
+  preuve clôt le classement S0-03 mais ne constitue pas encore la correction
+  documentaire attendue en S0-04.
+
 
 ## Validation
 

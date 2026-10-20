@@ -1,0 +1,16 @@
+Source : Seller Hub eBay DE, offres actives
+Date du relevé : 2026-10-20
+ItemID : 920005913545
+Titre : VEVOR 3 L Verbesserter Ultraschallreiniger 200 W 120 W
+
+Grundsatzverstoß
+Dieses Angebot verstößt gegen einen Grundsatz. Es wird erst wieder angezeigt, nachdem Sie das Problem behoben haben. (Weitere Informationen finden Sie in der E-Mail-Benachrichtigung.)
+
+Action affichée : Klären
+
+Qualification opérationnelle : HOLD_CORRIGEABLE. Le texte indique que
+l'annonce est masquée jusqu'à correction, et non retirée définitivement.
+
+Assainissement : navigation, tri, image, vues, quantité, publicité, prix et
+temps restant ont été retirés. Aucune donnée personnelle ni aucun secret
+n'est conservé.

@@ -174,7 +174,7 @@ suivantes.
   - **Preuve :** six fichiers assainis dans `docs/security/s0/evidence/`, avec date, objet, identifiant de document et texte eBay utile.
 - [x] **S0-03 [P0]** Contrôler dans Seller Hub les 53 annonces des familles à risque
   - **Terminé quand :** un tableau (ebayId, famille, état Seller Hub : normal / hold / retirée, date de contrôle). Priorité : 5 presses à chaud, 5 ultrasons, puis garde-corps, puis crics.
-  - **Preuve au 20/10/2026 :** les 53 annonces ont été contrôlées par `GetItem` (6 restrictions actives, 47 actives sans signal API). Seller Hub affiche exactement six violations sur les 907 offres actives ; les lots détaillés et la confirmation globale de l'opérateur ne signalent aucune autre anomalie.
+  - **Preuve au 20/10/2026 :** les 53 annonces ont été contrôlées par `GetItem` (6 restrictions actives, 47 actives sans signal API). Seller Hub affiche exactement six violations sur les 907 offres actives ; les lots détaillés et la confirmation globale de l'opérateur ne signalent aucune autre anomalie. Le bandeau Seller Hub de `920005913545` confirme explicitement un masquage corrigeable jusqu'à résolution, et non un retrait définitif.
 - [ ] **S0-04 [P0]** Si le motif est documentaire, corriger d'abord les fiches voisines
   - **Terminé quand :** liste des annonces corrigées à la main, avec date et champ modifié. Aucune correction faite par l'outil.
 - [ ] **S0-05 [P1]** Lire les pages officielles listées en section 2 et noter les exigences par famille de produits
