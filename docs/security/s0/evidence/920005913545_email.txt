@@ -1,9 +1,24 @@
-S0-02 — E-MAIL EBAY À COMPLÉTER ET ASSAINIR
+S0-02 — E-MAIL EBAY ASSAINI
+
 ItemID : 920005913545
-Date de réception : NON_RENSEIGNE
-Objet exact : NON_RENSEIGNE
-Texte exact assaini : NON_RENSEIGNE
+Date de réception : 2026-10-17
+Objet exact : We’ve temporarily hidden some of your listings
+eBay Document ID : 178907945000
 
-Avant enregistrement, supprimer adresse e-mail personnelle, nom d'acheteur,
-numéro de commande, téléphone et adresse postale. Ne pas résumer le texte eBay.
+Texte eBay conservé
 
+Please submit the requested documents to make your listings visible again.
+
+We haven’t received the CE compliance documents we requested. To help reduce your risk of running into issues with these regulations, we’ve temporarily hidden the following listings until you can submit the required documents:
+
+To fix this issue
+
+Don't worry — we're here to help! The easiest way to solve this is to contact us for a new link so that you can submit the required documents. As a reminder, we need the following CE compliance documents for each affected listing:
+
+Declaration of conformity, signed by the manufacturer or their authorised representative
+
+Please don’t relist your items until we’ve emailed to confirm that the documents meet requirements. Otherwise, we may also have to hide your relisted items.
+
+Selling products with conformity markings into the EU or UK
+
+Note d'assainissement : en-têtes de transport, adresses, identifiants techniques, HTML, CSS, JavaScript, images, pixels et liens retirés.

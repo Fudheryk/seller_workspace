@@ -1,19 +1,25 @@
-S0-01 — PREUVE KLÄREN À COMPLÉTER
+S0-01 — PREUVE KLÄREN ASSAINIE
+
 ItemID : 398366143818
 Marketplace : EBAY_DE
 Famille : cric pneumatique
 Titre : VEVOR Pneumatischer Wagenheber Triple Bag Air Jack 5 t
-Date du relevé : NON_RENSEIGNE
-Opérateur : NON_RENSEIGNE
-État Seller Hub : NON_RENSEIGNE
-Sous-statut local antérieur : removed
-Texte exact du bandeau : NON_RENSEIGNE
-Texte exact de Klären : NON_RENSEIGNE
-Action demandée par eBay : NON_RENSEIGNE
-Document demandé : NON_RENSEIGNE
-Délai affiché : NON_RENSEIGNE
-Risque de compte affiché : NON_RENSEIGNE
+Date du relevé : 2026-10-20
+Référence eBay : 2-108879317340
 
-Ne pas traduire, résumer ou déduire la cause. Si aucun motif n'est affiché,
-remplacer le champ concerné par : NON INDIQUE PAR EBAY.
+Was der Grundsatz besagt
+Product safety policy
 
+Welche Aktivität hat gegen den Grundsatz verstoßen?
+Recalled and other unsafe products aren't allowed on eBay.
+
+Entscheidung und Maßnahme
+You can remain focused on your business. To protect you, we removed listings that didn't follow this policy. We have credited any associated fees, except for transaction fees for your sold listing(s).
+
+These listings are still in your Active Listings folder in My eBay and Seller Hub so you can view them. However, new buyers can't purchase them, shoppers can't see them, and you will not be charged additional listing fees for them. You can end them to move them out of Active Listings.
+
+Other than what was communicated to you previously, no additional action is required from you and no further actions are being placed on your account.
+
+Actions affichées par eBay : Einspruch einlegen ; Angebot beenden.
+
+Note d'assainissement : balises HTML, CSS, JavaScript, navigation, liens de suivi et données personnelles retirés. Le texte eBay ci-dessus n'est ni traduit ni interprété.

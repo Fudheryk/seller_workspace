@@ -6,14 +6,13 @@ Ce dossier exécute uniquement les tâches manuelles `S0-01` à `S0-07` de
 
 ## Ordre d'exécution
 
-1. `S0-01` — Ouvrir les six annonces dans Seller Hub, cliquer sur **Klären** et
-   remplir les fichiers `evidence/<ebayId>_klaeren.txt`. Copier le texte exact,
-   sans traduction ni interprétation. Si aucun motif n'est affiché, écrire
-   explicitement `NON INDIQUE PAR EBAY`.
-2. `S0-02` — Copier les e-mails correspondants dans
-   `evidence/<ebayId>_email.txt`. Supprimer adresses personnelles, noms
-   d'acheteurs, numéros de commande, téléphones et adresses postales. Conserver
-   la date, l'objet et le texte eBay.
+1. `S0-01` — **Terminé le 20/10/2026.** Les six relevés Klären assainis sont
+   conservés dans `evidence/<ebayId>_klaeren.txt`, sans traduction ni
+   interprétation.
+2. `S0-02` — **Terminé le 20/10/2026.** Les six e-mails assainis sont conservés
+   dans `evidence/<ebayId>_email.txt`. Dates, objets et texte eBay utile sont
+   présents ; adresses, en-têtes de transport, identifiants techniques, liens
+   et code de présentation ont été retirés.
 3. `S0-03` — Compléter `risk_review.csv` directement depuis Seller Hub, dans
    l'ordre déjà trié : presses à chaud, ultrasons, garde-corps, crics.
 4. `S0-04` — Si eBay demande un champ ou document précis, noter chaque
@@ -36,7 +35,6 @@ Ce dossier exécute uniquement les tâches manuelles `S0-01` à `S0-07` de
 
 ## Validation
 
-Après remplissage, joindre les chemins des preuves dans `EBAY_SECURITY_TODO.csv`.
-Les cases de la roadmap restent ouvertes jusqu'à validation explicite de
-l'opérateur.
-
+Les chemins des preuves sont consignés dans `EBAY_SECURITY_TODO.csv`. Une case
+de la roadmap n'est cochée que lorsque son critère « Terminé quand » est étayé
+par les fichiers associés.

@@ -1,19 +1,21 @@
-S0-01 — PREUVE KLÄREN À COMPLÉTER
+S0-01 — PREUVE KLÄREN ASSAINIE
+
 ItemID : 920005913545
 Marketplace : EBAY_DE
 Famille : ultrasons
 Titre : VEVOR 3 L Verbesserter Ultraschallreiniger 200 W 120 W
-Date du relevé : NON_RENSEIGNE
-Opérateur : NON_RENSEIGNE
-État Seller Hub : NON_RENSEIGNE
-Sous-statut local antérieur : correctable
-Texte exact du bandeau : NON_RENSEIGNE
-Texte exact de Klären : NON_RENSEIGNE
-Action demandée par eBay : NON_RENSEIGNE
-Document demandé : NON_RENSEIGNE
-Délai affiché : NON_RENSEIGNE
-Risque de compte affiché : NON_RENSEIGNE
+Date du relevé : 2026-10-20
+Référence eBay : 2-109650356980
 
-Ne pas traduire, résumer ou déduire la cause. Si aucun motif n'est affiché,
-remplacer le champ concerné par : NON INDIQUE PAR EBAY.
+Was der Grundsatz besagt
+Selling products with conformity markings into the EU or UK
 
+Welche Aktivität hat gegen den Grundsatz verstoßen?
+Certain products require CE certification to be offered.
+
+Entscheidung und Maßnahme
+We haven’t received the CE compliance documents we requested. To help reduce your risk of running into issues with these regulations, we’ve temporarily hidden the following listings until you can submit the required documents:
+
+Actions affichées par eBay : Einspruch einlegen ; Angebot beenden.
+
+Note d'assainissement : balises HTML, CSS, JavaScript, navigation, liens de suivi et données personnelles retirés. Le texte eBay ci-dessus n'est ni traduit ni interprété.

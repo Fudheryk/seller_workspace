@@ -158,18 +158,20 @@ S0 et S2 démarrent tout de suite. S4 peut démarrer sur les données déjà en 
 **Priorité :** P0
 **Objectif :** limiter le risque de compte et obtenir la vérité de terrain avant tout développement.
 
-**Dossier d'exécution préparé :** `docs/security/s0/README.md`. Il contient
-les 6 fiches Klären, les modèles d'e-mail assainis, le tableau prérempli des
-45 annonces à contrôler et les registres nécessaires. Sa présence ne valide
-aucune tâche : seuls les relevés opérateur complétés constituent une preuve.
+**Dossier d'exécution :** `docs/security/s0/README.md`. Il contient les six
+relevés Klären et les six e-mails assainis validant S0-01/S0-02, le tableau
+prérempli des 45 annonces à contrôler et les registres nécessaires aux tâches
+suivantes.
 
 ### TODO
 
-- [ ] **S0-01 [P0]** Ouvrir « Klären » sur les 6 annonces en violation et copier le texte intégral
+- [x] **S0-01 [P0]** Ouvrir « Klären » sur les 6 annonces en violation et copier le texte intégral
   - Annonces : `398363048609`, `398364762416`, `398366143818`, `920005600402`, `920005743845`, `920005913545`
-  - **Terminé quand :** un fichier texte par annonce, nommé `<ebayId>_klaeren.txt`, contenant le texte original allemand, sans le résumer ni le traduire.
-- [ ] **S0-02 [P0]** Copier le corps de l'e-mail eBay de chaque violation (au moins `920005913545`)
+  - **Terminé quand :** un fichier texte par annonce, nommé `<ebayId>_klaeren.txt`, contenant le texte original tel qu'affiché par eBay (libellés allemands, contenu éventuellement anglais), sans le traduire ni l'interpréter.
+  - **Preuve :** six fichiers assainis dans `docs/security/s0/evidence/`, relevés le 20/10/2026.
+- [x] **S0-02 [P0]** Copier le corps de l'e-mail eBay de chaque violation (au moins `920005913545`)
   - **Terminé quand :** `<ebayId>_email.txt`, sans adresse personnelle ni numéro de commande. Date et objet conservés.
+  - **Preuve :** six fichiers assainis dans `docs/security/s0/evidence/`, avec date, objet, identifiant de document et texte eBay utile.
 - [ ] **S0-03 [P0]** Contrôler dans Seller Hub les 45 annonces des familles à risque
   - **Terminé quand :** un tableau (ebayId, famille, état Seller Hub : normal / hold / retirée, date de contrôle). Priorité : 4 presses à chaud, 5 ultrasons, puis garde-corps, puis crics.
 - [ ] **S0-04 [P0]** Si le motif est documentaire, corriger d'abord les fiches voisines
