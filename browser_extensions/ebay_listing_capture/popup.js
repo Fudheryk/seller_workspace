@@ -81,7 +81,6 @@ const shopModeOutput = document.querySelector("#shopMode");
 const shopProductsOutput = document.querySelector("#shopProducts");
 const shopDraftsOutput = document.querySelector("#shopDrafts");
 const refreshShopOverviewButton = document.querySelector("#refreshShopOverview");
-const requestCsvExportButton = document.querySelector("#requestCsvExport");
 const manualCsvImport = document.querySelector("#manualCsvImport");
 const manualImportMarketplace = document.querySelector("#manualImportMarketplace");
 const manualListingFile = document.querySelector("#manualListingFile");
@@ -2174,7 +2173,6 @@ async function refreshShopOverview() {
     shopModeOutput.textContent = "";
     shopProductsOutput.replaceChildren();
     shopDraftsOutput.textContent = "";
-    requestCsvExportButton.disabled = true;
     manualCsvImport.hidden = true;
     sourceAssociation.hidden = true;
     return null;
@@ -2196,7 +2194,6 @@ async function refreshShopOverview() {
     const manualMode = payload.enrollmentMode === "manual_csv";
     shopOverview.hidden = !manualMode;
     manualCsvImport.hidden = !manualMode;
-    requestCsvExportButton.disabled = payload.csvExportAvailable !== true;
     shopModeOutput.textContent = manualMode
       ? "Mode NO API : importez les annonces depuis Seller Hub, une marketplace à la fois."
       : "";
@@ -2408,21 +2405,6 @@ async function importManualListings() {
     await refreshShopOverview();
   } finally {
     importManualListingsButton.disabled = false;
-  }
-}
-
-async function requestCsvExport() {
-  const credentials = marketplaceCredentials();
-  if (!credentials) throw new Error("Shop ID et token requis.");
-  requestCsvExportButton.disabled = true;
-  try {
-    const url = `${credentials.serverUrl}/generateExportShop?token=${encodeURIComponent(credentials.shopToken)}`;
-    const response = await fetch(url);
-    const message = await response.text();
-    if (!response.ok) throw new Error(message || `Erreur serveur HTTP ${response.status}`);
-    showStatus("Export CSV demandé. Il sera envoyé par email.", "success");
-  } finally {
-    requestCsvExportButton.disabled = false;
   }
 }
 
@@ -4189,7 +4171,7 @@ function isOperatorOnlyError(error) {
     || error?.code === "prompt_not_accepted"
     || error?.code === "source_redirect_requires_confirmation"
   ) return true;
-  return /Connectez-vous à ChatGPT|Aucun onglet actif|déjà été capturée|draft lineage|lineage already exists/i.test(message);
+  return /21920443|Connectez-vous à ChatGPT|Aucun onglet actif|déjà été capturée|draft lineage|lineage already exists|shop eBay integration is not validated/i.test(message);
 }
 
 function isCategoryRefinement(error) {
@@ -4816,9 +4798,6 @@ disconnectButton.addEventListener("click", () => {
 });
 refreshShopOverviewButton.addEventListener("click", () => {
   refreshShopOverview().catch((error) => showStatus(error.message, "error"));
-});
-requestCsvExportButton.addEventListener("click", () => {
-  requestCsvExport().catch((error) => showStatus(error.message, "error"));
 });
 importManualListingsButton.addEventListener("click", () => {
   importManualListings().catch((error) => showStatus(error.message, "error"));

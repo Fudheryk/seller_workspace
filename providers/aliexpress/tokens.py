@@ -67,6 +67,10 @@ def save_tokens(token_payload: Dict, tokens_path=TOKENS_PATH) -> None:
         encoding="utf-8",
     )
     tmp_path.replace(tokens_path)
+    if os.geteuid() == 0:
+        directory = tokens_path.parent.stat()
+        os.chown(tokens_path, directory.st_uid, directory.st_gid)
+        os.chmod(tokens_path, 0o664)
 
 
 def load_tokens(tokens_path=TOKENS_PATH) -> Tuple[Optional[str], Optional[str]]:

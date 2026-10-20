@@ -162,7 +162,14 @@ const WorkspaceUI = (() => {
     });
   };
 
-  window.addEventListener("pageshow", () => {
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) {
+      fetchCount = 0;
+      clearControl();
+      pageReady = true;
+      stopPage();
+      return;
+    }
     requestAnimationFrame(() => requestAnimationFrame(settleIfIdle));
   });
   if (document.readyState === "loading") {

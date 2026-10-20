@@ -16,10 +16,37 @@ CONTRACT_VERSION = "1.0"
 MAX_BROWSER_QUEUE = 5
 BROWSER_DUE_SECONDS = 2 * 60 * 60
 SUPPORTED_AMAZON_COUNTRIES = frozenset({"GB"})
+VEVOR_STOREFRONT_HOSTS = frozenset({"vevor.de", "vevor.fr", "vevor.com", "vevor.co.uk"})
+DESTINATION_COUNTRIES = (
+    ("PL", "Polen"),
+    ("PT", "Portugal"),
+    ("DK", "Dänemark"),
+    ("NL", "Niederlande"),
+    ("CZ", "Tschechische Republik"),
+    ("SK", "Slowakei"),
+    ("AT", "Österreich"),
+    ("HU", "Ungarn"),
+    ("BE", "Belgien"),
+    ("BG", "Bulgarien"),
+    ("EE", "Estland"),
+    ("LT", "Litauen"),
+    ("LV", "Lettland"),
+    ("LU", "Luxemburg"),
+    ("RO", "Rumänien"),
+    ("HR", "Kroatien"),
+    ("SI", "Slowenien"),
+    ("DE", "Deutschland"),
+    ("FR", "Frankreich"),
+    ("ES", "Spanien"),
+    ("IT", "Italien"),
+    ("CH", "Schweiz"),
+)
+DESTINATION_COUNTRY_NAMES = dict(DESTINATION_COUNTRIES)
 DEFAULT_LEASE_SECONDS = 30 * 60
+ALERT_RECHECK_SECONDS = 15 * 60
 HISTORY_PRUNE_INTERVAL_SECONDS = 6 * 60 * 60
-SUCCESS_HISTORY_RETENTION_SECONDS = 14 * 24 * 60 * 60
-FAILED_HISTORY_RETENTION_SECONDS = 90 * 24 * 60 * 60
+SUCCESS_HISTORY_RETENTION_SECONDS = 365 * 24 * 60 * 60
+FAILED_HISTORY_RETENTION_SECONDS = 365 * 24 * 60 * 60
 RESULT_STATES = frozenset(
     {
         "CONFIRMED_AVAILABLE",
@@ -73,14 +100,10 @@ CREATE TABLE IF NOT EXISTS supplierMonitorJobs (
     FOREIGN KEY(productId) REFERENCES products(id),
     FOREIGN KEY(shopId) REFERENCES shops(id)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_supplierMonitorJobs_active_product
-    ON supplierMonitorJobs(productId)
-    WHERE status IN ('queued', 'leased', 'received');
-CREATE UNIQUE INDEX IF NOT EXISTS idx_supplierMonitorJobs_active_product_v2
-    ON supplierMonitorJobs(productId)
-    WHERE status IN ('queued', 'leased', 'received', 'needs_action');
 CREATE INDEX IF NOT EXISTS idx_supplierMonitorJobs_claim
     ON supplierMonitorJobs(status, provider, sourceUpdatedAt, leaseExpiresAt, id);
+CREATE INDEX IF NOT EXISTS idx_supplierMonitorJobs_alerts
+    ON supplierMonitorJobs(shopId, id);
 CREATE INDEX IF NOT EXISTS idx_supplierMonitorJobs_retention
     ON supplierMonitorJobs(status, completedAt, id);
 
@@ -150,6 +173,7 @@ class ClaimedMonitorJob:
     correlation_id: str
     lease_expires_at: int
     ticket: str
+    execution_payload: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -165,6 +189,7 @@ class ClaimedMonitorJob:
             "leaseExpiresAt": self.lease_expires_at,
             "ticket": self.ticket,
             "contractVersion": CONTRACT_VERSION,
+            "executionPayload": self.execution_payload,
         }
 
 
@@ -209,6 +234,35 @@ def initialize_schema(database: str | Path = DATABASE) -> None:
                 conn.execute(
                     f"ALTER TABLE supplierMonitorObservations ADD COLUMN {name} {column_type}"
                 )
+        _ensure_destination_alert_columns(conn)
+
+
+def _ensure_destination_alert_columns(conn) -> None:
+    columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(supplierMonitorJobs)")}
+    additions = {
+        "jobKind": "TEXT NOT NULL DEFAULT 'catalog'",
+        "executionPayload": "TEXT",
+        "destinationCountry": "TEXT",
+        "destinationProvince": "TEXT",
+        "destinationPostalCode": "TEXT",
+        "destinationCity": "TEXT",
+        "alertPhase": "TEXT NOT NULL DEFAULT 'active'",
+        "listingEbayId": "TEXT",
+    }
+    for name, column_type in additions.items():
+        if name not in columns:
+            conn.execute(f"ALTER TABLE supplierMonitorJobs ADD COLUMN {name} {column_type}")
+    conn.execute("UPDATE supplierMonitorJobs SET jobKind='catalog' WHERE jobKind IS NULL OR jobKind=''")
+    conn.execute("DROP INDEX IF EXISTS idx_supplierMonitorJobs_active_product")
+    conn.execute("DROP INDEX IF EXISTS idx_supplierMonitorJobs_active_product_v2")
+    conn.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_supplierMonitorJobs_active_catalog
+            ON supplierMonitorJobs(productId)
+            WHERE status IN ('queued', 'leased', 'received', 'needs_action')
+              AND IFNULL(jobKind, 'catalog')='catalog'
+        """
+    )
 
 
 def _migrate_supplier_job_providers(conn) -> None:
@@ -280,6 +334,420 @@ def provider_for_url(url: object) -> str | None:
     if host == "tbtrade.co.uk" or host.endswith(".tbtrade.co.uk"):
         return "tbtrade"
     return None
+
+
+def _normalize_vevor_url(url: object) -> tuple[str, str]:
+    parsed = urlparse(str(url or "").strip())
+    host = (parsed.hostname or "").casefold().removeprefix("www.")
+    if parsed.scheme not in {"http", "https"} or host not in VEVOR_STOREFRONT_HOSTS:
+        raise ValueError(
+            "Fournisseur non autorisé. Utiliser une URL vevor.de, vevor.fr, vevor.com ou vevor.co.uk."
+        )
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+    return f"https://{host}{path}", host
+
+
+def _canonical_supplier_url(url: object) -> str:
+    parsed = urlparse(str(url or "").strip())
+    host = (parsed.hostname or "").casefold().removeprefix("www.")
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+    return f"https://{host}{path}"
+
+
+def render_ship_to_script(destination: dict) -> str:
+    country = json.dumps(destination["countryCode"])
+    return f"""(async () => {{
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  async function attendre(selecteur, timeout = 10000) {{
+    const debut = Date.now();
+    while (Date.now() - debut < timeout) {{
+      const element = document.querySelector(selecteur);
+      if (element) return element;
+      await pause(200);
+    }}
+    throw new Error("Introuvable : " + selecteur);
+  }}
+  async function choisir(selecteur, valeur) {{
+    const option = await attendre(selecteur + ' .select_option[data-value="' + CSS.escape(valeur) + '"]');
+    option.click();
+    await pause(700);
+  }}
+  const bouton = await attendre(".js-btnHeadShipTo");
+  bouton.click();
+  const form = await attendre("#js-popFormShipTo");
+  await choisir(".shipping-country", {country});
+  const lu = nom => (form.querySelector('[name="' + nom + '"]') || {{}}).value;
+  if (lu("countryCode") !== {country}) throw new Error("Pays incorrect : validation annulée.");
+  const envoi = form.querySelector('button[type="submit"]');
+  if (!envoi) throw new Error("Bouton de validation introuvable");
+  envoi.click();
+}})()"""
+
+
+def _ship_to_payload(raw: object) -> dict | None:
+    if not raw:
+        return None
+    try:
+        value = json.loads(str(raw))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(value, dict):
+        return None
+    ship_to = value.get("shipTo") if "shipTo" in value else value
+    if not isinstance(ship_to, dict) or ship_to.get("type") != "vevor-ship-to":
+        return None
+    return {
+        "type": "vevor-ship-to",
+        "countryCode": ship_to.get("countryCode"),
+    }
+
+
+def _listing_for_shop_url(conn, shop_id: int, canonical_url: str) -> tuple[int, str]:
+    listing_columns = {
+        str(row[1]) for row in conn.execute("PRAGMA table_info(listings)").fetchall()
+    }
+    marketplace_sql = "listing.marketplaceId" if "marketplaceId" in listing_columns else "''"
+    rows = conn.execute(
+        f"""
+        SELECT product.id, product.url, CAST(listing.ebayId AS TEXT), {marketplace_sql}
+        FROM products product
+        JOIN listings listing ON listing.productId=product.id
+        WHERE listing.shopId=? AND LOWER(product.url) LIKE '%vevor.%'
+        ORDER BY listing.ebayId
+        """,
+        (int(shop_id),),
+    ).fetchall()
+    matches = [
+        (int(product_id), str(ebay_id or "").strip(), str(marketplace or ""))
+        for product_id, stored_url, ebay_id, marketplace in rows
+        if str(ebay_id or "").strip() and _canonical_supplier_url(stored_url) == canonical_url
+    ]
+    if not matches:
+        raise ValueError("Cette URL n'est pas un produit de ce shop.")
+    storefront = target_country_for_url(canonical_url)
+    preferred = {
+        "DE": "EBAY_DE",
+        "FR": "EBAY_FR",
+        "GB": "EBAY_GB",
+        "US": "EBAY_US",
+    }.get(storefront or "")
+    for product_id, ebay_id, marketplace in matches:
+        if preferred and marketplace == preferred:
+            return product_id, ebay_id
+    return matches[0][0], matches[0][1]
+
+
+def enqueue_destination_alert(
+    shop_id: int,
+    url: object,
+    country_code: object,
+    *,
+    now: int | None = None,
+    database: str | Path = DATABASE,
+) -> dict:
+    canonical_url, _host = _normalize_vevor_url(url)
+    country = str(country_code or "").strip().upper()
+    if country not in DESTINATION_COUNTRY_NAMES:
+        raise ValueError("Le pays de destination n'est pas autorisé.")
+    ship_to = {"type": "vevor-ship-to", "countryCode": country}
+    stored = json.dumps(
+        {"shipTo": ship_to, "script": render_ship_to_script(ship_to)},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    current = int(time.time()) if now is None else int(now)
+    initialize_schema(database)
+    with connect_database(database) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        product_id, ebay_id = _listing_for_shop_url(conn, int(shop_id), canonical_url)
+        duplicate = conn.execute(
+            """
+            SELECT id FROM supplierMonitorJobs
+            WHERE shopId=? AND productId=? AND IFNULL(jobKind, 'catalog')='alert'
+              AND destinationCountry=?
+              AND IFNULL(alertPhase, 'active')<>'completed'
+            """,
+            (int(shop_id), product_id, country),
+        ).fetchone()
+        if duplicate is not None:
+            raise ValueError("Une alerte est déjà en cours pour cette destination.")
+        target_country = target_country_for_url(canonical_url)
+        cursor = conn.execute(
+            """
+            INSERT INTO supplierMonitorJobs (
+                productId, shopId, provider, targetCountry, sourceUrl, sourceUpdatedAt,
+                status, jobKind, executionPayload, destinationCountry, destinationProvince,
+                destinationPostalCode, destinationCity, alertPhase, listingEbayId,
+                created, updated
+            ) VALUES (?, ?, 'vevor', ?, ?, ?, 'queued', 'alert', ?, ?, ?, ?, ?, 'active', ?, ?, ?)
+            """,
+            (
+                product_id,
+                int(shop_id),
+                target_country,
+                canonical_url,
+                current,
+                stored,
+                country,
+                None,
+                None,
+                None,
+                ebay_id,
+                current,
+                current,
+            ),
+        )
+        return _alert_row_dict(conn, int(cursor.lastrowid))
+
+
+def list_destination_alerts(shop_id: int, *, database: str | Path = DATABASE) -> list[dict]:
+    initialize_schema(database)
+    with connect_database(database) as conn:
+        rows = conn.execute(
+            """
+            SELECT id FROM supplierMonitorJobs
+            WHERE shopId=? AND IFNULL(jobKind, 'catalog')='alert'
+            ORDER BY id DESC
+            LIMIT 30
+            """,
+            (int(shop_id),),
+        ).fetchall()
+        return [_alert_row_dict(conn, int(row[0])) for row in rows]
+
+
+def set_destination_alert_paused(
+    shop_id: int,
+    alert_id: int,
+    paused: bool,
+    *,
+    now: int | None = None,
+    database: str | Path = DATABASE,
+) -> dict:
+    current = int(time.time()) if now is None else int(now)
+    initialize_schema(database)
+    with connect_database(database) as conn:
+        row = conn.execute(
+            """
+            SELECT IFNULL(alertPhase, 'active')
+            FROM supplierMonitorJobs
+            WHERE id=? AND shopId=? AND IFNULL(jobKind, 'catalog')='alert'
+            """,
+            (int(alert_id), int(shop_id)),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Alerte introuvable.")
+        if row[0] == "completed":
+            raise ValueError("Cette alerte est terminée.")
+        phase = "paused" if paused else "active"
+        conn.execute(
+            """
+            UPDATE supplierMonitorJobs
+            SET alertPhase=?, status='queued', workerId=NULL, correlationId=NULL,
+                ticketHash=NULL, leaseExpiresAt=NULL, retryAt=NULL, updated=?
+            WHERE id=?
+            """,
+            (phase, current, int(alert_id)),
+        )
+        return _alert_row_dict(conn, int(alert_id))
+
+
+def delete_destination_alert(
+    shop_id: int,
+    alert_id: int,
+    *,
+    database: str | Path = DATABASE,
+) -> None:
+    initialize_schema(database)
+    with connect_database(database) as conn:
+        row = conn.execute(
+            """
+            SELECT id FROM supplierMonitorJobs
+            WHERE id=? AND shopId=? AND IFNULL(jobKind, 'catalog')='alert'
+            """,
+            (int(alert_id), int(shop_id)),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Alerte introuvable.")
+        conn.execute("DELETE FROM supplierMonitorEvents WHERE jobId=?", (int(alert_id),))
+        conn.execute("DELETE FROM supplierMonitorObservations WHERE jobId=?", (int(alert_id),))
+        conn.execute(
+            """
+            DELETE FROM supplierMonitorJobs
+            WHERE id=? AND shopId=? AND IFNULL(jobKind, 'catalog')='alert'
+            """,
+            (int(alert_id), int(shop_id)),
+        )
+
+
+def _alert_row_dict(conn, job_id: int) -> dict:
+    product_columns = {
+        str(column[1]) for column in conn.execute("PRAGMA table_info(products)").fetchall()
+    }
+    title_sql = (
+        "COALESCE(NULLIF(product.title, ''), observation.title)"
+        if "title" in product_columns
+        else "observation.title"
+    )
+    row = conn.execute(
+        f"""
+        SELECT job.id, job.shopId, job.sourceUrl, job.status, job.destinationCountry,
+               job.destinationProvince, job.destinationPostalCode, job.destinationCity,
+               job.executionPayload, job.created, job.completedAt, job.lastErrorMessage,
+               job.listingEbayId, IFNULL(job.alertPhase, 'active'), job.retryAt,
+               observation.resultState, observation.price, observation.quantity,
+               observation.currency, {title_sql}, observation.observedAt
+        FROM supplierMonitorJobs job
+        LEFT JOIN products product ON product.id=job.productId
+        LEFT JOIN supplierMonitorObservations observation
+          ON observation.id=(
+              SELECT id FROM supplierMonitorObservations
+              WHERE jobId=job.id ORDER BY id DESC LIMIT 1
+          )
+        WHERE job.id=?
+        """,
+        (int(job_id),),
+    ).fetchone()
+    payload = {}
+    try:
+        payload = json.loads(row[8] or "{}")
+    except json.JSONDecodeError:
+        payload = {}
+    phase = row[13]
+    state = row[15]
+    ebay_id = str(row[12] or "")
+    shop_id = int(row[1])
+    return {
+        "id": int(row[0]),
+        "shopId": shop_id,
+        "sourceUrl": row[2],
+        "status": row[3],
+        "countryCode": row[4],
+        "countryName": DESTINATION_COUNTRY_NAMES.get(row[4], row[4]),
+        "provinceCode": row[5],
+        "postalCode": row[6],
+        "cityName": row[7],
+        "script": payload.get("script") or "",
+        "createdAt": int(row[9]),
+        "completedAt": int(row[10]) if row[10] is not None else None,
+        "message": row[11],
+        "ebayId": ebay_id,
+        "phase": phase,
+        "watchLabel": _watch_label(phase, row[3]),
+        "nextCheckAt": int(row[14]) if row[14] is not None and phase == "active" else None,
+        "lastCheckedAt": int(row[20]) if row[20] is not None else None,
+        "imageUrl": _listing_image(conn, shop_id, ebay_id),
+        "listingUrl": (
+            f"/shops/{shop_id}/listings?search={ebay_id}&from=alerts" if ebay_id else None
+        ),
+        "resultState": state,
+        "price": row[16],
+        "quantity": row[17],
+        "currency": row[18],
+        "title": row[19],
+        "availabilityLabel": _availability_label(state),
+        "resultLabel": _availability_label(state),
+    }
+
+
+def _watch_label(phase: str, status: str) -> str:
+    if phase == "completed" or status == "succeeded":
+        return "Terminé"
+    if phase == "paused":
+        return "En pause"
+    return "En cours"
+
+
+def _availability_label(result_state: str | None) -> str:
+    if result_state == "CONFIRMED_AVAILABLE":
+        return "Dispo"
+    if result_state == "CONFIRMED_UNAVAILABLE":
+        return "Indispo"
+    return "En attente"
+
+
+def _listing_image(conn, shop_id: int, ebay_id: str) -> str:
+    if not ebay_id:
+        return ""
+    tables = {
+        str(row[0])
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    if "ebayDiscoveredListings" not in tables:
+        return ""
+    row = conn.execute(
+        """
+        SELECT imageUrl FROM ebayDiscoveredListings
+        WHERE shopId=? AND CAST(ebayId AS TEXT)=? AND TRIM(IFNULL(imageUrl, ''))<>''
+        ORDER BY updated DESC
+        LIMIT 1
+        """,
+        (int(shop_id), ebay_id),
+    ).fetchone()
+    return str(row[0]) if row else ""
+
+
+def _park_destination_alert(conn, *, job_id: int, phase: str, result_state: str, message, now: int) -> None:
+    if phase == "completed":
+        return
+    retry_at = None if phase == "paused" else int(now) + ALERT_RECHECK_SECONDS
+    conn.execute(
+        """
+        UPDATE supplierMonitorJobs
+        SET status='queued', workerId=NULL, correlationId=NULL, ticketHash=NULL,
+            leaseExpiresAt=NULL, retryAt=?, updated=?, completedAt=NULL,
+            lastErrorCode=NULL, lastErrorMessage=?
+        WHERE id=?
+        """,
+        (retry_at, int(now), message if result_state != "CONFIRMED_AVAILABLE" else None, int(job_id)),
+    )
+
+
+def _finish_available_destination_alert(job_id: int, *, now: int, database: str | Path) -> None:
+    with connect_database(database) as conn:
+        alert = _alert_row_dict(conn, int(job_id))
+    if alert["phase"] != "active":
+        return
+    try:
+        from projects.seller_workspace.services.email import send_email
+
+        destination = alert["countryName"] or alert["countryCode"]
+        price = alert["price"] if alert["price"] is not None else "—"
+        currency = alert["currency"] or ""
+        title = alert["title"] or alert["sourceUrl"]
+        body = (
+            "<html>Produit de nouveau disponible pour la destination suivie :<br><ul>"
+            f"<li><a href='{alert['sourceUrl']}'>{title}</a> "
+            f"<span style='color: #888888;'>ID : {alert['ebayId']}, "
+            f"destination : {destination}, prix : {price} {currency}</span></li>"
+            "</ul></html>"
+        )
+        send_email(alert["shopId"], "Produit de nouveau disponible", body, None)
+    except Exception as exc:
+        with connect_database(database) as conn:
+            conn.execute(
+                """
+                UPDATE supplierMonitorJobs
+                SET lastErrorMessage=?, updated=?
+                WHERE id=? AND IFNULL(alertPhase, 'active')='active'
+                """,
+                (f"E-mail non envoyé : {exc}"[:500], int(now), int(job_id)),
+            )
+        return
+    with connect_database(database) as conn:
+        conn.execute(
+            """
+            UPDATE supplierMonitorJobs
+            SET status='succeeded', alertPhase='completed', retryAt=NULL,
+                ticketHash=NULL, leaseExpiresAt=NULL, updated=?, completedAt=?,
+                lastErrorCode=NULL, lastErrorMessage=NULL
+            WHERE id=? AND IFNULL(alertPhase, 'active')='active'
+            """,
+            (int(now), int(now), int(job_id)),
+        )
 
 
 def target_country_for_url(url: object) -> str | None:
@@ -429,6 +897,7 @@ def enqueue_due_browser_jobs(
               AND NOT EXISTS (
                   SELECT 1 FROM supplierMonitorJobs activeJob
                   WHERE activeJob.productId=product.id
+                    AND IFNULL(activeJob.jobKind, 'catalog')='catalog'
                     AND activeJob.status IN ('queued', 'leased', 'received', 'needs_action')
               )
             GROUP BY product.id, product.url, product.updated
@@ -538,6 +1007,7 @@ def enqueue_vevor_campaign(
               AND NOT EXISTS (
                   SELECT 1 FROM supplierMonitorJobs activeJob
                   WHERE activeJob.productId=product.id
+                    AND IFNULL(activeJob.jobKind, 'catalog')='catalog'
                     AND activeJob.status IN ('queued', 'leased', 'received', 'needs_action')
               )
             GROUP BY product.id, product.url, product.updated
@@ -601,19 +1071,27 @@ def claim_browser_jobs(
         conn.execute("BEGIN IMMEDIATE")
         provider_clause = "AND provider=?" if provider else ""
         parameters = (
-            (amazon_country, provider, int(limit))
+            (amazon_country, current, provider, int(limit))
             if provider
-            else (amazon_country, int(limit))
+            else (amazon_country, current, int(limit))
         )
         rows = conn.execute(
             f"""
             SELECT id, productId, shopId, provider, targetCountry, sourceUrl, sourceUpdatedAt,
-                   attemptCount
+                   attemptCount, executionPayload
             FROM supplierMonitorJobs
             WHERE status='queued'
               AND (provider<>'amazon' OR targetCountry=?)
+              AND (
+                    IFNULL(jobKind, 'catalog')<>'alert'
+                    OR (
+                        IFNULL(alertPhase, 'active')='active'
+                        AND (retryAt IS NULL OR retryAt<=?)
+                    )
+              )
               {provider_clause}
-            ORDER BY CASE provider
+            ORDER BY CASE WHEN IFNULL(jobKind, 'catalog')='alert' THEN 0 ELSE 1 END,
+                     CASE provider
                          WHEN 'amazon' THEN 0 WHEN 'vevor' THEN 1
                          WHEN 'aosom' THEN 2 ELSE 3
                      END,
@@ -657,6 +1135,7 @@ def claim_browser_jobs(
                     correlation_id=correlation_id,
                     lease_expires_at=lease_expires_at,
                     ticket=ticket,
+                    execution_payload=_ship_to_payload(row[8]),
                 )
             )
     return claimed
@@ -717,6 +1196,7 @@ def submit_observation(
     current = int(time.time()) if now is None else int(now)
     normalized = validate_observation_payload(payload, now=current)
     initialize_schema(database)
+    notify_available = False
     with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         existing = conn.execute(
@@ -749,7 +1229,10 @@ def submit_observation(
                 f"currency must be {expected_currency} for this supplier storefront"
             )
         evidence_json = json.dumps(normalized["evidence"], ensure_ascii=False, separators=(",", ":"))
-        apply_status = "pending" if normalized["resultState"] in CONFIRMED_STATES else "ignored"
+        job_kind = str(job[9] or "catalog")
+        apply_status = "ignored" if job_kind == "alert" else (
+            "pending" if normalized["resultState"] in CONFIRMED_STATES else "ignored"
+        )
         cursor = conn.execute(
             """
             INSERT INTO supplierMonitorObservations (
@@ -780,7 +1263,21 @@ def submit_observation(
             ),
         )
         terminal_status = "received" if apply_status == "pending" else "needs_action"
-        if terminal_status == "received":
+        notify_available = False
+        if job_kind == "alert":
+            _park_destination_alert(
+                conn,
+                job_id=int(job_id),
+                phase=str(job[10] or "active"),
+                result_state=normalized["resultState"],
+                message=normalized.get("message"),
+                now=current,
+            )
+            notify_available = (
+                str(job[10] or "active") == "active"
+                and normalized["resultState"] == "CONFIRMED_AVAILABLE"
+            )
+        elif terminal_status == "received":
             conn.execute(
                 """
                 UPDATE supplierMonitorJobs
@@ -833,6 +1330,12 @@ def submit_observation(
                 ),
             )
 
+    if notify_available:
+        _finish_available_destination_alert(
+            int(job_id),
+            now=current,
+            database=database,
+        )
     if normalized["resultState"] not in CONFIRMED_STATES:
         _audit_non_confirmed_observation(
             job_id=int(job_id),
@@ -1110,7 +1613,8 @@ def _leased_job(conn, job_id: int, ticket: str, now: int):
         """
         SELECT id, productId, shopId, provider, sourceUrl, sourceUpdatedAt,
                targetCountry,
-               ticketHash, leaseExpiresAt
+               ticketHash, leaseExpiresAt, IFNULL(jobKind, 'catalog'),
+               IFNULL(alertPhase, 'active')
         FROM supplierMonitorJobs
         WHERE id=? AND status IN ('leased', 'needs_action')
         """,

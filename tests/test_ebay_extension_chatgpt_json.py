@@ -57,7 +57,7 @@ def test_extension_automates_chatgpt_json_for_category_and_listing_fields():
     assert 'categoryResponseText: ""' not in background
     assert "await createInternalDraft()" in popup
 
-    assert '"version": "0.13.150"' in manifest
+    assert '"version": "0.13.151"' in manifest
     assert '"service_worker": "background.js"' in manifest
     assert "https://chatgpt.com/*" in manifest
     assert "https://*.media-amazon.com/*" in manifest
@@ -320,6 +320,8 @@ def test_extension_automates_chatgpt_json_for_category_and_listing_fields():
     assert "force: message.force === true" in background
     assert "isOperatorOnlyError" in popup
     assert "isOperatorOnlyError" in background
+    assert "21920443" in popup
+    assert "21920443" in background
     assert "categoryResponseInput.addEventListener(\"input\"" in popup
     assert "listingResponseInput.addEventListener(\"paste\"" in popup
     assert "isStuckPublishingError" in popup

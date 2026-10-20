@@ -8,7 +8,9 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 os.chdir(PROJECT_ROOT)
 
-from projects.seller_workspace.shop.sheet_actions import main_refresh_products as main
+def main(argv=None):
+    print("Google Sheet product import is retired.", file=sys.stderr)
+    return 2
 
 if __name__ == "__main__":
     raise SystemExit(main())

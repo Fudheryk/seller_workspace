@@ -25,7 +25,7 @@ def test_existing_connected_shop_can_schedule_discovery_without_activation(monke
     assert module.main(["schedule-discovery", "--shop-id", "1"]) == 0
     output = capsys.readouterr().out
     assert "discovery scheduled" in output
-    assert "CSV/API update mode was not changed" in output
+    assert "API write mode was not changed" in output
 
 
 def test_activate_checks_no_api_migration_guard(monkeypatch):

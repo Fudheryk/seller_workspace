@@ -9,11 +9,13 @@
         <a href="{{ url_for('web_auth_api.listings_page', shop_id=shop_id) }}">Listings</a>
         <a href="{{ url_for('web_auth_api.review_page', shop_id=shop_id) }}">Review</a>
         <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}">Aspects</a>
+        <a href="{{ url_for('web_auth_api.performance_page', shop_id=shop_id) }}">Performance</a>
+        <a href="{{ url_for('web_auth_api.alerts_page', shop_id=shop_id) }}">Alerte</a>
         <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}">Audit</a>
         <a href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}">Settings</a>
       </nav>
       <main class="workspace-main overview-main">
-        <div class="page-heading"><div><h1>Overview</h1><p id="overviewSubtitle">Loading shop #{{ shop_id }}…</p></div><span id="channelBadge" class="channel-badge">Loading</span></div>
+        <div class="page-heading"><div><h1>Overview</h1><p id="overviewSubtitle">Loading shop #{{ shop_id }}…</p></div><div class="page-heading-actions"><a class="secondary-button compact-action" href="{{ url_for('web_auth_api.dashboard_page') }}?addShop=1">Add eBay shop</a><span id="channelBadge" class="channel-badge">Loading</span></div></div>
         <section class="metric-grid" aria-label="Shop metrics">
           <a href="{{ url_for('web_auth_api.listings_page', shop_id=shop_id) }}"><span>Listings</span><strong id="listingMetric">—</strong></a>
           <a href="{{ url_for('web_auth_api.review_page', shop_id=shop_id) }}"><span>Needs review</span><strong id="reviewMetric">—</strong></a>

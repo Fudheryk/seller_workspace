@@ -39,7 +39,12 @@ def test_ended_listing_purge_removes_operational_references_and_scrape_noise(tmp
             CREATE TABLE listings (shopId INTEGER, productId INTEGER, ebayId TEXT);
             CREATE TABLE ebayListingRoutes (shopId INTEGER, ebayId TEXT);
             CREATE TABLE ebayDiscoveredListings (shopId INTEGER, ebayId TEXT);
-            CREATE TABLE ebayListingProtections (shopId INTEGER, ebayId TEXT);
+            CREATE TABLE shops (id INTEGER PRIMARY KEY);
+            CREATE TABLE ebayListingProtections (
+                shopId INTEGER, ebayId TEXT, reason TEXT, source TEXT,
+                detailsJson TEXT, blockedAt INTEGER DEFAULT 1,
+                updated INTEGER DEFAULT 1, PRIMARY KEY(shopId, ebayId)
+            );
             CREATE TABLE ebayListingSyncState (shopId INTEGER, ebayId TEXT);
             CREATE TABLE ebayListingCompliance (shopId INTEGER, ebayId TEXT);
             CREATE TABLE ebayListingAdvertisingRates (shopId INTEGER, ebayId TEXT);
@@ -52,7 +57,10 @@ def test_ended_listing_purge_removes_operational_references_and_scrape_noise(tmp
             INSERT INTO listings VALUES (1, 42, '395719632034');
             INSERT INTO ebayListingRoutes VALUES (1, '395719632034');
             INSERT INTO ebayDiscoveredListings VALUES (1, '395719632034');
-            INSERT INTO ebayListingProtections VALUES (1, '395719632034');
+            INSERT INTO shops VALUES (1);
+            INSERT INTO ebayListingProtections (
+                shopId, ebayId, reason, source, detailsJson
+            ) VALUES (1, '395719632034', 'remote_ended_or_missing', 'audit', '{}');
             INSERT INTO ebayListingSyncState VALUES (1, '395719632034');
             INSERT INTO ebayListingCompliance VALUES (1, '395719632034');
             INSERT INTO ebayListingAdvertisingRates VALUES (1, '395719632034');
@@ -75,12 +83,17 @@ def test_ended_listing_purge_removes_operational_references_and_scrape_noise(tmp
     with sqlite3.connect(database) as conn:
         for table in (
             "listings", "ebayListingRoutes", "ebayDiscoveredListings",
-            "ebayListingProtections", "ebayListingSyncState", "ebayListingCompliance",
+            "ebayListingSyncState", "ebayListingCompliance",
             "ebayListingAdvertisingRates", "ebayConfirmedListingAssociations",
             "ebayListingRegenerations", "ebayManualListings", "ebayInitialScrapeRequests",
             "ebayActivityEvents",
         ):
             assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+        protection = conn.execute(
+            "SELECT reason FROM ebayListingProtections WHERE shopId=1 AND ebayId=?",
+            ("395719632034",),
+        ).fetchone()
+        assert protection == ("remote_ended_or_missing",)
         assert conn.execute(
             "SELECT targetEbayId FROM ebayListingDrafts"
         ).fetchone()[0] is None

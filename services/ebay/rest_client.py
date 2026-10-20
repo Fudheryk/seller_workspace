@@ -75,6 +75,7 @@ class EbayRestClient:
         self.retry_delay_seconds = retry_delay_seconds
         self.transient_retries = transient_retries
         self.sleeper = sleeper
+        self.http_attempts: list[dict] = []
 
     def get_json(
         self,
@@ -95,6 +96,7 @@ class EbayRestClient:
             headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
             if marketplace_id:
                 headers["X-EBAY-C-MARKETPLACE-ID"] = marketplace_id
+            repeat = force_refresh or transient_attempts > 0
             try:
                 response = self.session.get(
                     f"{self.base_url}{path}",
@@ -103,11 +105,23 @@ class EbayRestClient:
                     timeout=self.timeout,
                 )
             except requests.RequestException as exc:
+                self.http_attempts.append({
+                    "path": path,
+                    "marketplaceId": marketplace_id or "",
+                    "status": "exception",
+                    "repeat": repeat,
+                })
                 if transient_attempts < self.transient_retries:
                     transient_attempts += 1
                     self.sleeper(self.retry_delay_seconds * transient_attempts)
                     continue
                 raise EbayApiError(f"Unable to call eBay REST GET {path}") from exc
+            self.http_attempts.append({
+                "path": path,
+                "marketplaceId": marketplace_id or "",
+                "status": int(response.status_code),
+                "repeat": repeat,
+            })
             if response.status_code == 401 and not force_refresh:
                 force_refresh = True
                 continue
@@ -137,6 +151,73 @@ class EbayRestClient:
         if not isinstance(payload, dict):
             raise EbayApiError(f"eBay REST GET {path} returned a non-object JSON payload")
         return payload
+
+    def post_json(
+        self,
+        path: str,
+        payload: dict,
+        *,
+        marketplace_id: str | None = None,
+    ) -> dict:
+        """Perform one authenticated create call; never retry an uncertain write."""
+
+        if not path.startswith("/") or path.startswith("//"):
+            raise EbayConfigurationError("eBay REST path must start with one '/' character")
+        if not isinstance(payload, dict):
+            raise EbayConfigurationError("eBay REST POST payload must be an object")
+        response = None
+        force_refresh = False
+        while True:
+            headers = {
+                "Authorization": f"Bearer {self.token_provider(force_refresh)}",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+            }
+            if marketplace_id:
+                headers["X-EBAY-C-MARKETPLACE-ID"] = marketplace_id
+            try:
+                response = self.session.post(
+                    f"{self.base_url}{path}",
+                    headers=headers,
+                    json=payload,
+                    timeout=self.timeout,
+                )
+            except requests.RequestException as exc:
+                raise EbayApiError(
+                    f"Unable to call eBay REST POST {path}; write outcome is unknown"
+                ) from exc
+            self.http_attempts.append({
+                "path": path,
+                "marketplaceId": marketplace_id or "",
+                "status": int(response.status_code),
+                "repeat": force_refresh,
+                "method": "POST",
+            })
+            if response.status_code == 401 and not force_refresh:
+                force_refresh = True
+                continue
+            break
+        if response is None:
+            raise EbayApiError(f"Unable to call eBay REST POST {path}")
+        if not 200 <= response.status_code < 300:
+            details = _response_error_details(response)
+            summary = "; ".join(
+                f"{detail.error_id}: {detail.message}" if detail.error_id else detail.message
+                for detail in details
+            )
+            raise EbayApiError(
+                f"eBay REST POST {path} failed with HTTP {response.status_code}: "
+                f"{summary or 'unknown error'}"
+            )
+        if response.status_code == 204 or not response.content:
+            return {}
+        try:
+            value = response.json()
+        except (TypeError, ValueError) as exc:
+            raise EbayApiError(f"eBay REST POST {path} returned invalid JSON") from exc
+        if not isinstance(value, dict):
+            raise EbayApiError(f"eBay REST POST {path} returned a non-object JSON payload")
+        return value
 
 
 def _response_error_details(response) -> tuple[EbayRestErrorDetail, ...]:

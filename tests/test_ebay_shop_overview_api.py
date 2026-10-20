@@ -348,6 +348,85 @@ def test_manual_sync_reuses_supplier_data_checked_less_than_one_hour_ago(tmp_pat
     ) == [42]
 
 
+def test_manual_sync_can_force_a_fresh_supplier_scrape(tmp_path, monkeypatch):
+    import projects.seller_workspace.product.runner as product_runner
+    import projects.seller_workspace.services.ebay.service as ebay_service
+    import projects.seller_workspace.shop.export as shop_export
+
+    app = _app(tmp_path)
+    database = app.config["EBAY_LISTING_DATABASE"]
+    with sqlite3.connect(database) as conn:
+        conn.execute("UPDATE products SET updated=? WHERE id=42", (int(time.time()),))
+    scraped = []
+    monkeypatch.setattr(
+        shop_overview_api_module,
+        "get_shop_connection",
+        lambda *args, **kwargs: SimpleNamespace(account_id=7),
+    )
+    monkeypatch.setattr(
+        product_runner,
+        "scrape_selected_products",
+        lambda shop_ids, retries, product_ids, database: scraped.append(list(product_ids))
+        or SimpleNamespace(processed_product_ids=tuple(product_ids)),
+    )
+    monkeypatch.setattr(
+        shop_export,
+        "get_shop_update_rows",
+        lambda shop_id, database: [("Revise", "123456789012", 1, 19.99)],
+    )
+    monkeypatch.setattr(
+        ebay_service,
+        "update_changed_shop_listings",
+        lambda *args, **kwargs: SimpleNamespace(
+            updated_count=0, updated_item_ids=[], warnings=[], errors={}, calls=0,
+        ),
+    )
+    client = app.test_client()
+    headers = {"Authorization": "Bearer secret"}
+
+    def wait(job_id):
+        payload = {}
+        for _ in range(100):
+            payload = client.get(
+                "/api/shops/listings/sync",
+                query_string={"shopId": 1, "jobId": job_id},
+                headers=headers,
+            ).get_json()
+            if payload["status"] not in {"queued", "running"}:
+                return payload
+            time.sleep(0.01)
+        return payload
+
+    cached = client.post(
+        "/api/shops/listings/sync",
+        json={"shopId": 1, "itemIds": ["123456789012"]},
+        headers=headers,
+    ).get_json()
+    cached_result = wait(cached["jobId"])
+    assert cached_result["status"] == "completed"
+    assert cached_result["scrapedProductCount"] == 0
+    assert cached_result["forceScrape"] is False
+    assert scraped == []
+
+    forced = client.post(
+        "/api/shops/listings/sync",
+        json={"shopId": 1, "itemIds": ["123456789012"], "forceScrape": True},
+        headers=headers,
+    ).get_json()
+    forced_result = wait(forced["jobId"])
+    assert forced_result["status"] == "completed"
+    assert forced_result["scrapedProductCount"] == 1
+    assert forced_result["forceScrape"] is True
+    assert scraped == [[42]]
+
+    rejected = client.post(
+        "/api/shops/listings/sync",
+        json={"shopId": 1, "itemIds": ["123456789012"], "forceScrape": "yes"},
+        headers=headers,
+    )
+    assert rejected.status_code == 400
+
+
 def test_full_manual_sync_force_refreshes_monthly_limits_after_last_batch(tmp_path, monkeypatch):
     import projects.seller_workspace.product.runner as product_runner
     import projects.seller_workspace.services.ebay.service as ebay_service
@@ -599,6 +678,128 @@ def test_onboarding_connect_creates_a_short_lived_oauth_grant(tmp_path, monkeypa
     assert grant[1] == 1
     assert grant[2] == payload["expiresAt"]
     assert grant[3] is None
+
+
+def test_onboarding_status_exposes_a_single_guided_progress_contract(tmp_path, monkeypatch):
+    app = _app(tmp_path)
+    expected = {
+        "shopId": 1,
+        "completedSteps": 3,
+        "totalSteps": 8,
+        "complete": False,
+        "canActivateApiWrites": False,
+        "steps": [{"id": "oauth", "label": "Connect", "state": "complete"}],
+    }
+    monkeypatch.setattr(
+        shop_overview_api_module,
+        "_onboarding_status_payload",
+        lambda shop_id, database: expected,
+    )
+
+    response = app.test_client().post(
+        "/api/shops/onboarding/status",
+        json={"shopId": 1},
+        headers={"Authorization": "Bearer secret"},
+    )
+
+    assert response.status_code == 200
+    assert response.get_json() == {"ok": True, **expected}
+
+
+def test_onboarding_api_activation_stays_blocked_until_every_prerequisite_is_complete(
+    tmp_path, monkeypatch
+):
+    app = _app(tmp_path)
+    monkeypatch.setattr(
+        shop_overview_api_module,
+        "_onboarding_status_payload",
+        lambda shop_id, database: {
+            "canActivateApiWrites": False,
+            "steps": [
+                {"id": "settings", "label": "Complete marketplace settings", "state": "pending"},
+                {"id": "activation", "label": "Validate API writes", "state": "pending"},
+            ],
+        },
+    )
+
+    response = app.test_client().post(
+        "/api/shops/onboarding/activate-api",
+        json={"shopId": 1, "confirmation": "ENABLE-API-WRITES-1"},
+        headers={"Authorization": "Bearer secret"},
+    )
+
+    assert response.status_code == 400
+    assert "Complete marketplace settings" in response.get_json()["error"]
+
+
+def test_onboarding_final_confirmation_enables_api_and_automatic_sync_together(
+    tmp_path, monkeypatch
+):
+    app = _app(tmp_path)
+    calls = []
+    statuses = iter(
+        [
+            {
+                "canActivateApiWrites": True,
+                "steps": [{"id": "activation", "label": "Validate API writes", "state": "pending"}],
+            },
+            {
+                "canActivateApiWrites": False,
+                "complete": True,
+                "steps": [{"id": "activation", "label": "Validate API writes", "state": "complete"}],
+            },
+        ]
+    )
+    monkeypatch.setattr(
+        shop_overview_api_module,
+        "_onboarding_status_payload",
+        lambda shop_id, database: next(statuses),
+    )
+    monkeypatch.setattr(
+        shop_overview_api_module,
+        "ensure_api_activation_allowed",
+        lambda shop_id, database: calls.append(("guard", shop_id)),
+    )
+    monkeypatch.setattr(
+        shop_overview_api_module,
+        "configure_shop_integration_mode",
+        lambda shop_id, mode, database: calls.append(("mode", shop_id, mode)),
+    )
+    monkeypatch.setattr(
+        shop_overview_api_module,
+        "configure_shop_api",
+        lambda shop_id, enabled, mode, max_updates_per_run, allow_zero_quantity, database:
+            calls.append(("api", shop_id, enabled, mode, max_updates_per_run, allow_zero_quantity)),
+    )
+    monkeypatch.setattr(
+        shop_overview_api_module,
+        "configure_automatic_sync",
+        lambda shop_id, enabled, database: calls.append(("automatic", shop_id, enabled)),
+    )
+    monkeypatch.setattr(
+        shop_overview_api_module,
+        "save_shop_integration_settings",
+        lambda settings, database: calls.append(
+            ("integration", settings.shop_id, settings.integration_validated)
+        ),
+    )
+    monkeypatch.setattr(shop_overview_api_module, "record_activity_event", lambda *args, **kwargs: None)
+
+    response = app.test_client().post(
+        "/api/shops/onboarding/activate-api",
+        json={"shopId": 1, "confirmation": "ENABLE-API-WRITES-1"},
+        headers={"Authorization": "Bearer secret"},
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["complete"] is True
+    assert calls == [
+        ("guard", 1),
+        ("mode", 1, "api"),
+        ("api", 1, True, "api", 50, True),
+        ("automatic", 1, True),
+        ("integration", 1, True),
+    ]
 
 
 def test_onboarding_default_marketplace_must_exist_in_the_shop_repository(tmp_path):

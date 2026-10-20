@@ -32,6 +32,7 @@ def create_zip(files):
     now = datetime.datetime.now()
     backup_dir = "backups"
     os.makedirs(backup_dir, exist_ok=True)
+    _share_with_parent_owner(backup_dir, 0o775)
     zip_name = os.path.join(backup_dir, f"backup_{now.strftime('%Y-%m-%d_%H-%M-%S')}.zip")
 
     try:
@@ -52,3 +53,13 @@ def delete_file(file):
     if os.path.exists(file):
         os.remove(file)
         console(LogLevel.INFO, f"{file} deleted")
+
+
+def _share_with_parent_owner(path, mode):
+    """A root cron must not leave a shared directory closed to the web user."""
+
+    if os.geteuid() != 0:
+        return
+    parent = os.stat(os.path.dirname(os.path.abspath(path)))
+    os.chown(path, parent.st_uid, parent.st_gid)
+    os.chmod(path, mode)

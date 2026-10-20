@@ -199,6 +199,52 @@ def save_marketplace_item_location(
     return location
 
 
+def import_existing_marketplace_item_location(
+    shop_id: int,
+    marketplace_id: str,
+    merchant_location_key: str,
+    *,
+    database: str | Path = DATABASE,
+    client=None,
+    now: int | None = None,
+) -> MarketplaceItemLocation:
+    """Import an existing eBay location without modifying it remotely."""
+
+    connection = get_shop_connection(shop_id, database=str(database))
+    if connection is None:
+        raise ListingContractError(f"shop {shop_id} has no connected eBay account")
+    marketplace = str(marketplace_id or "").strip().upper()
+    key = str(merchant_location_key or "").strip()
+    if marketplace not in SUPPORTED_MARKETPLACES or not key:
+        raise ListingContractError("an eBay marketplace and inventory location are required")
+    inventory = client or EbayInventoryClient(
+        lambda force_refresh=False: get_valid_access_token(
+            shop_id, force_refresh=force_refresh, database=str(database)
+        )
+    )
+    remote = inventory.get_inventory_location(key, marketplace)
+    if not isinstance(remote, dict):
+        raise ListingContractError(f"eBay inventory location {key} is no longer available")
+    location_value = remote.get("location") if isinstance(remote.get("location"), dict) else {}
+    address = location_value.get("address") if isinstance(location_value.get("address"), dict) else {}
+    value = {
+        "name": remote.get("name") or location_value.get("name") or key,
+        "addressLine1": address.get("addressLine1"),
+        "addressLine2": address.get("addressLine2"),
+        "city": address.get("city"),
+        "stateOrProvince": address.get("stateOrProvince"),
+        "postalCode": address.get("postalCode"),
+        "country": address.get("country"),
+    }
+    imported = build_marketplace_item_location(
+        connection.account_id, marketplace, value, existing_key=key
+    )
+    return save_marketplace_item_location(
+        replace(imported, last_synced_at=int(time.time()) if now is None else int(now)),
+        database=database,
+    )
+
+
 def configure_marketplace_item_location(
     shop_id: int,
     marketplace_id: str,

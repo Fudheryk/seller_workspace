@@ -100,6 +100,35 @@ def test_audit_prefers_seller_hub_active_list_and_resolves_new_marketplace(monke
     assert result.entries[0].state == "new"
 
 
+def test_active_list_administrative_signal_overrides_active_membership(monkeypatch):
+    monkeypatch.setattr(audit, "get_shop_connection", lambda *args, **kwargs: SimpleNamespace(account_id=7))
+    monkeypatch.setattr(
+        audit, "get_shop_listing_routes",
+        lambda *args, **kwargs: (EbayListingRoute(1, "123", 7, "EBAY_DE", "trading"),),
+    )
+
+    class Client:
+        def get_my_ebay_active_listings(self):
+            return (EbaySellerListing(
+                "123", "sku", "EBAY_DE", "Heat press", 1,
+                listing_status="Active", listing_on_hold=True,
+            ),)
+
+        def get_administratively_ended_listings(self):
+            return ()
+
+        def get_listing_administrative_status(self, item_id):
+            return SimpleNamespace(
+                item_id=item_id, admin_ended=False, listing_on_hold=True,
+                listing_status="Active", policy_id="P", policy_text="Safety",
+            )
+
+    result = audit.audit_shop_seller_listings(1, database=":memory:", client=Client())
+    entry = result.entries[0]
+    assert entry.state == "EBAY_RESTRICTION_ACTIVE"
+    assert entry.restriction_substatus == "correctable"
+
+
 def test_api_audit_is_persisted_in_unified_repository(monkeypatch, tmp_path):
     database = tmp_path / "audit.db"
     with sqlite3.connect(database) as conn:
@@ -131,7 +160,8 @@ def test_api_audit_is_persisted_in_unified_repository(monkeypatch, tmp_path):
                 "333", "EBAY_GB", "", "trading", "ended_or_missing"
             ),
             audit.SellerListingAuditEntry(
-                "444", "EBAY_DE", "", "trading", "policy_violation"
+                "444", "EBAY_DE", "", "trading", "EBAY_RESTRICTION_ACTIVE",
+                restriction_substatus="removed",
             ),
         ),
     )
@@ -149,13 +179,54 @@ def test_api_audit_is_persisted_in_unified_repository(monkeypatch, tmp_path):
     assert known.ebay_account_id == 7
     assert get_discovered_listing(1, "222", database=database).link_status == "untracked"
     assert get_discovered_listing(1, "333", database=database) is None
-    assert get_discovered_listing(1, "444", database=database) is None
-    assert get_listing_protection(1, "333", database=database) is None
-    assert get_listing_protection(1, "444", database=database) is None
+    assert get_discovered_listing(1, "444", database=database) is not None
+    assert get_listing_protection(1, "333", database=database).reason == REMOTE_ENDED
+    assert get_listing_protection(1, "444", database=database).reason == POLICY_VIOLATION
     with sqlite3.connect(database) as conn:
         assert conn.execute(
             "SELECT 1 FROM ebayActivityEvents WHERE subjectId IN ('333','444')"
         ).fetchall() == [(1,), (1,)]
+
+
+def test_enrollment_audit_keeps_ended_candidates_for_operator_review(monkeypatch, tmp_path):
+    database = tmp_path / "enrollment-audit.db"
+    with sqlite3.connect(database) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE shops (id INTEGER PRIMARY KEY);
+            CREATE TABLE listings (shopId INTEGER, productId INTEGER, ebayId TEXT);
+            INSERT INTO shops VALUES (1);
+            INSERT INTO listings VALUES (1, 42, '333');
+            """
+        )
+    monkeypatch.setattr(
+        audit,
+        "get_shop_connection",
+        lambda *args, **kwargs: SimpleNamespace(account_id=7),
+    )
+    result = audit.SellerListingAudit(
+        1,
+        0,
+        (audit.SellerListingAuditEntry(
+            "333", "EBAY_GB", "", "trading", "ended_or_missing"
+        ),),
+    )
+
+    persisted = audit.persist_seller_listing_audit(
+        result,
+        observed_at=int(time.time()),
+        purge_ended=False,
+        database=database,
+    )
+
+    assert persisted[0]["candidateState"] == "ended_or_missing"
+    with sqlite3.connect(database) as conn:
+        assert conn.execute(
+            "SELECT productId FROM listings WHERE shopId=1 AND ebayId='333'"
+        ).fetchone() == (42,)
+        assert conn.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name='ebayListingProtections'"
+        ).fetchone() == (0,)
 
 
 def test_audit_promotes_only_api_confirmed_admin_ended_listing_to_policy_violation(monkeypatch):
@@ -183,7 +254,8 @@ def test_audit_promotes_only_api_confirmed_admin_ended_listing_to_policy_violati
             )
 
     result = audit.audit_shop_seller_listings(1, database=":memory:", client=Client())
-    assert result.entries[0].state == "policy_violation"
+    assert result.entries[0].state == "EBAY_RESTRICTION_ACTIVE"
+    assert result.entries[0].restriction_substatus == "removed"
     assert result.entries[0].policy_id == "12345"
 
 
@@ -218,7 +290,7 @@ def test_audit_includes_admin_ended_listings_absent_from_local_routes(monkeypatc
     assert len(result.entries) == 1
     entry = result.entries[0]
     assert entry.ebay_id == "395678371744"
-    assert entry.state == "policy_violation"
+    assert entry.state == "EBAY_RESTRICTION_ACTIVE"
     assert entry.title == "VEVOR sprayer"
     assert entry.marketplace_id == "EBAY_FR"
     assert entry.image_url == "https://i.ebayimg.com/x.jpg"
@@ -276,7 +348,7 @@ def test_audit_recovers_published_inventory_route_after_operational_cleanup(monk
     assert result.entries[0].ebay_id == "398363207046"
     assert result.entries[0].sku == "durable-sku"
     assert result.entries[0].api_model == "inventory"
-    assert result.entries[0].state == "policy_violation"
+    assert result.entries[0].state == "EBAY_RESTRICTION_ACTIVE"
 
 
 def test_audit_does_not_prune_unconfirmed_missing_discovery(monkeypatch, tmp_path):

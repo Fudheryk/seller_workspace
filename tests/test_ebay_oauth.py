@@ -99,9 +99,11 @@ def test_callback_saves_disabled_connection_and_rejects_state_replay(tmp_path, m
 
     assert response.status_code == 200
     assert exchanged_codes == ["v^1.1#encoded"]
-    assert response.get_json()["apiEnabled"] is False
-    assert response.get_json()["discoveryStatus"] == "pending"
-    assert EA.get_shop_connection(11, database).update_mode == "csv"
+    assert response.content_type == "text/html; charset=utf-8"
+    assert "eBay account connected" in response.get_data(as_text=True)
+    assert "/shops/11/onboarding?connected=1" in response.get_data(as_text=True)
+    assert "access-token" not in response.get_data(as_text=True)
+    assert EA.get_shop_connection(11, database).update_mode == "dry_run"
     assert "sell.marketing" in EA.get_shop_connection(11, database).scopes
     assert EA.get_shop_enrollment_discovery(11, database=database).status == "pending"
     assert client.get(f"/ebay/oauth/callback?code=code&state={state}").status_code == 400

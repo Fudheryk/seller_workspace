@@ -7,6 +7,7 @@ Ce document est la roadmap active du produit. La roadmap historique
 techniques, les migrations et les travaux déjà réalisés.
 Le programme ultérieur de mesure, de retrait et de découverte est
 `EBAY_PERFORMANCE_ROADMAP.md`. Il ne remplace pas les priorités de ce document.
+Son interface est un critère de chacun de ses jalons, pas une phase de celui-ci.
 
 ## 1. Promesse produit
 

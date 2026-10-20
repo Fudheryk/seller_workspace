@@ -123,6 +123,35 @@ def _error(message: str, status: int, extra: dict | None = None):
     return _cors(jsonify(payload)), status
 
 
+def _inventory_publication_error(exc: EbayInventoryRequestError) -> tuple[str, int, dict]:
+    """Keep permanent seller-policy errors out of the automatic retry loop."""
+    error_ids = tuple(str(value) for value in exc.error_ids)
+    extra = {
+        "retryable": exc.transient,
+        "ebayErrorIds": list(error_ids),
+        "ebayRequestId": exc.request_id or None,
+    }
+    if "21920443" in error_ids:
+        extra.update({
+            "code": "seller_return_policy_non_compliant",
+            "retryable": False,
+            "ebayMessage": str(exc),
+            "operatorAction": (
+                "Use an eBay UK return policy with a return window of at least 30 days "
+                "and return postage paid by the seller, then retry listing preparation."
+            ),
+        })
+        return (
+            "Politique de retour eBay UK incompatible (21920443). Pour cette catégorie "
+            "Parts & Accessories, sélectionnez une politique d’au moins 30 jours avec "
+            "les frais de retour payés par le vendeur, puis cliquez sur « Relancer la "
+            "préparation ». Aucun champ produit n’est à modifier.",
+            409,
+            extra,
+        )
+    return str(exc), 502, extra
+
+
 def _taxonomy():
     configured = current_app.config.get("EBAY_LISTING_TAXONOMY")
     if configured is not None:
@@ -1353,15 +1382,8 @@ def prepare_extension_publication():
     except (ListingContractError, ListingValidationError, ValueError) as exc:
         return _error(str(exc), 422)
     except EbayInventoryRequestError as exc:
-        return _error(
-            str(exc),
-            502,
-            {
-                "retryable": exc.transient,
-                "ebayErrorIds": list(exc.error_ids),
-                "ebayRequestId": exc.request_id or None,
-            },
-        )
+        message, status, extra = _inventory_publication_error(exc)
+        return _error(message, status, extra)
     except (EbayApiError, EbayConfigurationError) as exc:
         return _error(str(exc), 502)
 

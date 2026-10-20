@@ -19,6 +19,8 @@
       <a href="{{ url_for('web_auth_api.listings_page', shop_id=shop_id) }}">Listings</a>
       <a href="{{ url_for('web_auth_api.review_page', shop_id=shop_id) }}">Review</a>
       <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}">Aspects</a>
+      <a href="{{ url_for('web_auth_api.performance_page', shop_id=shop_id) }}">Performance</a>
+      <a href="{{ url_for('web_auth_api.alerts_page', shop_id=shop_id) }}">Alerte</a>
       <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}">Audit</a>
       <a href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}" aria-current="page">Settings</a>
     </nav>
@@ -53,13 +55,20 @@
           <div class="selling-limit-control">
             <label for="sellingLimitGuard">Operational ceiling</label>
             <output id="sellingLimitGuardValue" for="sellingLimitGuard">—</output>
-            <input id="sellingLimitGuard" type="range" min="500" max="100000" step="500">
+            <input id="sellingLimitGuard" type="range" min="500" max="500" step="500">
           </div>
           <div id="sellingLimitSummary" class="selling-limit-summary" aria-live="polite"></div>
           <p id="sellingLimitError" class="form-error" hidden></p>
         </section>
 
-        <section class="overview-panel settings-wide-card location-card">
+        <section id="business-policies" class="overview-panel settings-wide-card policy-card">
+          <div class="settings-card-heading"><div><p class="settings-eyebrow">eBay Business Policies</p><h2>Publication policies</h2><p class="muted-copy">Read the live policy titles and rules for each marketplace. The standard return is buyer-paid; the seller-paid fallback is used automatically only when eBay requires it for the product category.</p></div></div>
+          <div id="policyTabs" class="marketplace-tabs" role="tablist" aria-label="Policy marketplaces"></div>
+          <div id="businessPolicies" aria-live="polite"><p class="muted-copy">Loading policies from eBay…</p></div>
+          <p id="policyError" class="form-error" hidden></p>
+        </section>
+
+        <section id="marketplace-settings" class="overview-panel settings-wide-card location-card">
           <div class="settings-card-heading"><div><p class="settings-eyebrow">Marketplace overrides</p><h2>Locations and pricing</h2><p class="muted-copy">Select a marketplace. Open only the section you need to change.</p></div></div>
           <div id="itemLocationTabs" class="marketplace-tabs" role="tablist" aria-label="eBay marketplaces"></div>
           <div id="itemLocations"></div>

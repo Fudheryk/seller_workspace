@@ -85,7 +85,7 @@ def initialize_ebay_account_tables(database: str | None = None) -> None:
                 marketplaceId TEXT NOT NULL,
                 siteId INTEGER NOT NULL,
                 enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0, 1)),
-                updateMode TEXT NOT NULL DEFAULT 'csv'
+                updateMode TEXT NOT NULL DEFAULT 'dry_run'
                     CHECK(updateMode IN ('dry_run', 'api', 'csv', 'both')),
                 maxUpdatesPerRun INTEGER NOT NULL DEFAULT 1 CHECK(maxUpdatesPerRun > 0),
                 maxPriceChangePercent REAL NOT NULL DEFAULT 20 CHECK(maxPriceChangePercent >= 0),
@@ -494,14 +494,16 @@ def save_oauth_connection(
 
         conn.execute(
             """
-            INSERT INTO shopEbayAccounts (shopId, ebayAccountId, marketplaceId, siteId)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO shopEbayAccounts (
+                shopId, ebayAccountId, marketplaceId, siteId, enabled, updateMode
+            )
+            VALUES (?, ?, ?, ?, 0, 'dry_run')
             ON CONFLICT(shopId) DO UPDATE SET
                 ebayAccountId = excluded.ebayAccountId,
                 marketplaceId = excluded.marketplaceId,
                 siteId = excluded.siteId,
                 enabled = 0,
-                updateMode = 'csv',
+                updateMode = 'dry_run',
                 updated = strftime('%s', 'now')
             """,
             (shop_id, account_id, marketplace_id, site_id),
@@ -564,7 +566,7 @@ def configure_shop_api(
     allow_zero_quantity: bool,
     database: str | None = None,
 ) -> None:
-    if update_mode not in {"api", "csv", "both"}:
+    if update_mode not in {"api", "dry_run", "csv", "both"}:
         raise EbayConfigurationError(f"Unsupported eBay update mode: {update_mode}")
     if max_updates_per_run < 1:
         raise EbayConfigurationError("max_updates_per_run must be greater than zero")

@@ -407,6 +407,29 @@ def test_get_my_ebay_active_listings_matches_seller_hub_and_reads_routing_market
     assert request.find(f"{{{NS}}}ActiveList/{{{NS}}}Include").text == "true"
 
 
+def test_get_my_ebay_active_listings_keeps_administrative_fields():
+    payload = ElementTree.fromstring(my_ebay_active_response([{"ItemID": "123", "Title": "Held", "Quantity": "1"}]))
+    item = payload.find(f".//{{{NS}}}Item")
+    selling = item.find(f"{{{NS}}}SellingStatus")
+    if selling is None:
+        selling = ElementTree.SubElement(item, f"{{{NS}}}SellingStatus")
+    ElementTree.SubElement(selling, f"{{{NS}}}ListingStatus").text = "Active"
+    ElementTree.SubElement(selling, f"{{{NS}}}ListingOnHold").text = "true"
+    ElementTree.SubElement(selling, f"{{{NS}}}AdminEnded").text = "false"
+    violation = ElementTree.SubElement(item, f"{{{NS}}}ItemPolicyViolation")
+    ElementTree.SubElement(violation, f"{{{NS}}}PolicyID").text = "P1"
+    ElementTree.SubElement(violation, f"{{{NS}}}PolicyText").text = "Product safety"
+    client = EbayClient(
+        EbayConfig(site_id=71, access_token="token"),
+        session=FakeSession([FakeResponse(ElementTree.tostring(payload, encoding="utf-8"))]),
+    )
+    listing = client.get_my_ebay_active_listings()[0]
+    assert listing.listing_status == "Active"
+    assert listing.listing_on_hold is True
+    assert listing.admin_ended is False
+    assert (listing.policy_id, listing.policy_text) == ("P1", "Product safety")
+
+
 def test_get_active_listings_derives_zero_stock_in_the_same_bulk_call():
     session = FakeSession(
         [

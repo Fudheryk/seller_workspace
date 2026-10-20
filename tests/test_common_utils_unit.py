@@ -83,6 +83,21 @@ def test_create_zip_and_delete_file(tmp_path, monkeypatch):
     assert not (tmp_path / zip_name).exists()
 
 
+def test_root_backup_returns_the_directory_to_the_parent_owner(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(BS, "console", lambda *args, **kwargs: None)
+    monkeypatch.setattr(BS.os, "geteuid", lambda: 0)
+    calls = {}
+    monkeypatch.setattr(BS.os, "chown", lambda path, uid, gid: calls.setdefault("chown", (path, uid, gid)))
+    monkeypatch.setattr(BS.os, "chmod", lambda path, mode: calls.setdefault("chmod", (path, mode)))
+    source = tmp_path / "example.txt"
+    source.write_text("backup me", encoding="utf-8")
+    BS.create_zip([str(source)])
+    parent = tmp_path.stat()
+    assert calls["chown"][1:] == (parent.st_uid, parent.st_gid)
+    assert calls["chmod"][1] == 0o775
+
+
 def test_generate_reference_uses_domain_cache(tmp_path, monkeypatch):
     db_path = tmp_path / "database.db"
     conn = sqlite3.connect(db_path)

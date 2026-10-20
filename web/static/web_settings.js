@@ -16,7 +16,12 @@ const sellingLimitGuard = document.querySelector("#sellingLimitGuard");
 const sellingLimitGuardValue = document.querySelector("#sellingLimitGuardValue");
 const sellingLimitSummary = document.querySelector("#sellingLimitSummary");
 const sellingLimitError = document.querySelector("#sellingLimitError");
+const policyTabs = document.querySelector("#policyTabs");
+const businessPolicies = document.querySelector("#businessPolicies");
+const policyError = document.querySelector("#policyError");
 let selectedMarketplaceId = null;
+let selectedPolicyMarketplaceId = null;
+let policyMarketplaces = [];
 
 const marketplaceNames = {
   EBAY_FR: "France",
@@ -88,6 +93,197 @@ function settingsGroup(title, description, children) {
   content.append(...children);
   group.append(summary, content);
   return group;
+}
+
+function policySelect(label, name, resources, selected, preferredPayer = "") {
+  const wrapper = document.createElement("label");
+  wrapper.className = "policy-selector";
+  const title = document.createElement("span");
+  title.textContent = label;
+  const select = document.createElement("select");
+  select.name = name;
+  const payerMetadata = resources.some((resource) => resource.details?.returnShippingCostPayer);
+  const choices = preferredPayer && payerMetadata
+    ? resources.filter((resource) =>
+        String(resource.details?.returnShippingCostPayer || "").toUpperCase() === preferredPayer
+      )
+    : resources;
+  const preferred = choices.find((resource) =>
+    String(resource.details?.returnShippingCostPayer || "").toUpperCase() === preferredPayer
+  );
+  const selectedIsCompatible = choices.some((resource) => resource.resource_id === selected);
+  const effective = (selectedIsCompatible ? selected : "") || preferred?.resource_id || choices[0]?.resource_id || "";
+  if (!choices.length) select.append(new Option("Required policy not available on eBay", ""));
+  for (const resource of choices) {
+    select.append(new Option(`${resource.name} · ${resource.resource_id}`, resource.resource_id));
+  }
+  select.value = effective;
+  select.disabled = !choices.length;
+  const details = document.createElement("div");
+  details.className = "policy-readonly-details";
+  const render = () => renderPolicyDetails(details, choices.find((item) => item.resource_id === select.value));
+  select.addEventListener("change", render);
+  wrapper.append(title, select, details);
+  render();
+  return wrapper;
+}
+
+function renderPolicyDetails(target, resource) {
+  target.replaceChildren();
+  if (!resource) return;
+  const details = resource.details || {};
+  const rows = [];
+  if ("immediatePay" in details) rows.push(["Immediate payment", details.immediatePay ? "Required" : "Not required"]);
+  if (details.paymentMethods?.length) rows.push(["Payment methods", details.paymentMethods.map((method) => method.paymentMethodType || method).join(" · ")]);
+  if (details.handlingTime) rows.push(["Handling time", durationLabel(details.handlingTime)]);
+  if ("returnsAccepted" in details) rows.push(["Returns", details.returnsAccepted ? "Accepted" : "Not accepted"]);
+  if (details.returnPeriod) rows.push(["Return period", durationLabel(details.returnPeriod)]);
+  if (details.returnShippingCostPayer) rows.push([
+    "Return shipping", details.returnShippingCostPayer === "BUYER" ? "Paid by buyer" : "Paid by seller"
+  ]);
+  if (details.refundMethod) rows.push(["Refund", details.refundMethod]);
+  if (details.returnMethod) rows.push(["Return method", details.returnMethod]);
+  if (details.description) rows.push(["Description", details.description]);
+  const services = (details.shippingOptions || []).flatMap((option) => option.shippingServices || []);
+  if (services.length) rows.push([
+    "Shipping services",
+    services.map((service) => {
+      const cost = service.freeShipping ? "free" : service.shippingCost?.value
+        ? `${service.shippingCost.value} ${service.shippingCost.currency || ""}`.trim() : "calculated";
+      return `${service.shippingServiceCode || service.shippingCarrierCode || "Service"} · ${cost}`;
+    }).join(" · ")
+  ]);
+  if (!rows.length) rows.push(["Policy", "No additional readable rule was returned by eBay."]);
+  const dl = document.createElement("dl");
+  for (const [label, value] of rows) {
+    const row = document.createElement("div");
+    const dt = document.createElement("dt");
+    const dd = document.createElement("dd");
+    dt.textContent = label;
+    dd.textContent = String(value);
+    row.append(dt, dd);
+    dl.append(row);
+  }
+  target.append(dl);
+}
+
+function durationLabel(value) {
+  if (!value || typeof value !== "object") return String(value || "—");
+  return `${value.value ?? "—"} ${String(value.unit || "").toLowerCase()}`.trim();
+}
+
+function renderBusinessPolicies(values) {
+  policyMarketplaces = values || [];
+  if (!policyMarketplaces.some((value) => value.marketplaceId === selectedPolicyMarketplaceId)) {
+    selectedPolicyMarketplaceId = policyMarketplaces.find((value) => value.configured)?.marketplaceId
+      || policyMarketplaces[0]?.marketplaceId || null;
+  }
+  policyTabs.replaceChildren();
+  businessPolicies.replaceChildren();
+  for (const marketplace of policyMarketplaces) {
+    if (!marketplace.draft && marketplace.configured) {
+      const returns = marketplace.returnPolicies || [];
+      const byPayer = (payer) => returns.find((resource) =>
+        String(resource.details?.returnShippingCostPayer || "").toUpperCase() === payer
+      )?.resource_id || "";
+      marketplace.draft = {
+        paymentPolicyId: marketplace.configured.payment_policy_id || marketplace.paymentPolicies[0]?.resource_id || "",
+        fulfillmentPolicyId: marketplace.configured.fulfillment_policy_id || marketplace.fulfillmentPolicies[0]?.resource_id || "",
+        returnPolicyId: marketplace.configured.return_policy_id || byPayer("BUYER"),
+        fallbackReturnPolicyId: marketplace.configured.fallback_return_policy_id || byPayer("SELLER"),
+      };
+      marketplace.originalDraft = {
+        paymentPolicyId: marketplace.configured.payment_policy_id || "",
+        fulfillmentPolicyId: marketplace.configured.fulfillment_policy_id || "",
+        returnPolicyId: marketplace.configured.return_policy_id || "",
+        fallbackReturnPolicyId: marketplace.configured.fallback_return_policy_id || "",
+      };
+    }
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.className = "marketplace-tab";
+    tab.dataset.localAction = "true";
+    tab.dataset.marketplaceId = marketplace.marketplaceId;
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", String(marketplace.marketplaceId === selectedPolicyMarketplaceId));
+    const name = document.createElement("span");
+    name.textContent = marketplaceNames[marketplace.marketplaceId] || marketplace.marketplaceId;
+    const status = document.createElement("small");
+    status.textContent = marketplace.configured ? "Configured" : marketplace.error ? "Unavailable" : "Not linked";
+    tab.append(name, status);
+    tab.addEventListener("click", () => {
+      rememberVisiblePolicySelection();
+      selectedPolicyMarketplaceId = marketplace.marketplaceId;
+      renderBusinessPolicies(policyMarketplaces);
+    });
+    policyTabs.append(tab);
+
+    if (marketplace.marketplaceId !== selectedPolicyMarketplaceId) continue;
+    const panel = document.createElement("fieldset");
+    panel.className = "policy-marketplace-panel";
+    panel.dataset.marketplaceId = marketplace.marketplaceId;
+    const legend = document.createElement("legend");
+    legend.textContent = `${marketplaceNames[marketplace.marketplaceId] || marketplace.marketplaceId} · ${marketplace.marketplaceId}`;
+    panel.append(legend);
+    if (marketplace.error) {
+      const error = document.createElement("p");
+      error.className = "form-error";
+      error.textContent = marketplace.error;
+      panel.append(error);
+    } else {
+      const config = marketplace.draft || {};
+      panel.append(
+        policySelect("Payment", "paymentPolicyId", marketplace.paymentPolicies, config.paymentPolicyId),
+        policySelect("Shipping", "fulfillmentPolicyId", marketplace.fulfillmentPolicies, config.fulfillmentPolicyId),
+        policySelect("Return · default (buyer pays)", "returnPolicyId", marketplace.returnPolicies, config.returnPolicyId, "BUYER"),
+        policySelect("Return · fallback (seller pays)", "fallbackReturnPolicyId", marketplace.returnPolicies, config.fallbackReturnPolicyId, "SELLER"),
+      );
+      if (!marketplace.configured) {
+        for (const select of panel.querySelectorAll("select")) select.disabled = true;
+        const hint = document.createElement("p");
+        hint.className = "settings-inline-hint policy-span";
+        hint.textContent = "Complete this marketplace in onboarding before assigning policies here.";
+        panel.append(hint);
+      }
+    }
+    businessPolicies.append(panel);
+  }
+}
+
+function rememberVisiblePolicySelection() {
+  const panel = businessPolicies.querySelector("fieldset[data-marketplace-id]");
+  if (!panel) return;
+  const marketplace = policyMarketplaces.find((item) => item.marketplaceId === panel.dataset.marketplaceId);
+  if (!marketplace?.configured) return;
+  const value = (name) => panel.querySelector(`[name="${name}"]`)?.value || "";
+  marketplace.draft = {
+    paymentPolicyId: value("paymentPolicyId"),
+    fulfillmentPolicyId: value("fulfillmentPolicyId"),
+    returnPolicyId: value("returnPolicyId"),
+    fallbackReturnPolicyId: value("fallbackReturnPolicyId"),
+  };
+}
+
+function collectBusinessPolicies() {
+  rememberVisiblePolicySelection();
+  return policyMarketplaces
+    .filter((marketplace) => marketplace.configured && marketplace.draft
+      && Object.values(marketplace.draft).every(Boolean)
+      && JSON.stringify(marketplace.draft) !== JSON.stringify(marketplace.originalDraft))
+    .map((marketplace) => ({ marketplaceId: marketplace.marketplaceId, ...marketplace.draft }));
+}
+
+async function loadBusinessPolicies() {
+  try {
+    const response = await fetch(`/api/shops/settings/business-policies?shopId=${shopId}`, { credentials: "same-origin" });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || "Unable to read eBay policies.");
+    renderBusinessPolicies(payload.marketplaces || []);
+    policyError.hidden = true;
+  } catch (error) {
+    policyError.textContent = error.message;
+    policyError.hidden = false;
+  }
 }
 
 function renderItemLocations(locations) {
@@ -279,8 +475,9 @@ function fillSellingLimit(limit) {
   const currency = limit.currency || "GBP";
   sellingLimitGuard.dataset.currency = currency;
   sellingLimitGuard.min = limit.minimumAmount || "500";
-  sellingLimitGuard.max = limit.maximumAmount || "100000";
-  sellingLimitGuard.value = limit.guardAmount || "95000";
+  sellingLimitGuard.max = limit.maximumAmount || limit.guardAmount || "500";
+  sellingLimitGuard.step = "500";
+  sellingLimitGuard.value = limit.guardAmount || sellingLimitGuard.max;
   sellingLimitGuardValue.textContent = formatMoney(sellingLimitGuard.value, currency);
   const ebay = limit.ebayLimit || {};
   const usage = limit.usage || {};
@@ -384,6 +581,7 @@ form.addEventListener("submit", async (event) => {
       itemLocations: collectItemLocations(),
       marketplaceProfitSettings: collectMarketplaceProfitSettings(),
       marketplaceStockSettings: collectMarketplaceStockSettings(),
+      businessPolicies: collectBusinessPolicies(),
     }),
   });
   const payload = await response.json().catch(() => ({}));
@@ -394,6 +592,7 @@ form.addEventListener("submit", async (event) => {
     return;
   }
   fill(payload);
+  await loadBusinessPolicies();
   document.querySelector("#settingsSuccess").hidden = false;
 });
 
@@ -402,3 +601,4 @@ document.querySelector("#logoutButton").addEventListener("click", async () => {
   location.replace("/login");
 });
 load();
+loadBusinessPolicies();

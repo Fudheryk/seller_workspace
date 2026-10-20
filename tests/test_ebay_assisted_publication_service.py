@@ -10,6 +10,8 @@ from projects.seller_workspace.services.ebay.listing.assisted_publication_servic
 )
 from projects.seller_workspace.services.ebay.listing.models import ListingContractError
 from projects.seller_workspace.services.ebay.listing.publisher import PublicationDryRun
+from projects.seller_workspace.services.ebay.listing.seller_config import SellerMarketplaceConfig
+from projects.seller_workspace.services.ebay.client import EbayApiError
 
 
 def test_fee_summary_uses_listing_fee_as_total_without_double_counting():
@@ -135,6 +137,53 @@ def test_pending_can_resume_publish_without_waiting_for_fee_status():
     assert assisted_service._pending_can_resume_publish(publishing) is True
     assert assisted_service._pending_can_resume_publish(validating) is False
     assert assisted_service._pending_can_resume_publish(None) is False
+
+
+def test_trading_verification_retries_with_seller_paid_return_fallback():
+    class Verifier:
+        def __init__(self):
+            self.requests = []
+
+        def verify(self, request):
+            self.requests.append(request)
+            if b"return-buyer" in request:
+                raise EbayApiError("21920443: non-compliant domestic return policy")
+            return SimpleNamespace(warnings=())
+
+    verifier = Verifier()
+    seller = SellerMarketplaceConfig(
+        ebay_account_id=2,
+        marketplace_id="EBAY_GB",
+        payment_policy_id="payment",
+        fulfillment_policy_id="shipping",
+        return_policy_id="return-buyer",
+        inventory_location_key="location",
+        enabled=True,
+        fallback_return_policy_id="return-seller",
+    )
+    preparation = SimpleNamespace(payload={
+        "product": {"title": "Product", "description": "Description", "imageUrls": [], "aspects": []},
+        "pricingSummary": {"price": {"currency": "GBP", "value": "10.00"}},
+        "categoryId": "123",
+        "condition": "NEW",
+    })
+
+    result, selected, fallback_used = assisted_service._verify_with_return_policy_fallback(
+        verifier,
+        sku="SKU-1",
+        marketplace_id="EBAY_GB",
+        preparation=preparation,
+        seller_config=seller,
+        location={"location": {"address": {"country": "GB", "city": "London", "postalCode": "SW1A 1AA"}}},
+        quantity=1,
+    )
+
+    assert result.warnings == ()
+    assert fallback_used is True
+    assert selected.return_policy_id == "return-seller"
+    assert len(verifier.requests) == 2
+    assert b"return-buyer" in verifier.requests[0]
+    assert b"return-seller" in verifier.requests[1]
 
 
 def test_prepare_resumes_publish_before_setting_validating():

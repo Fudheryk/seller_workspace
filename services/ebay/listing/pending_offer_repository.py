@@ -170,6 +170,34 @@ class PendingOfferRepository:
             )
         return self._required_by_draft(offer.listing_draft_id)
 
+    def upgrade_offer_payload(
+        self, offer: StoredPendingOffer, offer_payload: dict[str, Any], *,
+        event_type: str, details: dict,
+    ) -> StoredPendingOffer:
+        """Persist an audited offer-only fallback before an Offer exists remotely."""
+
+        if offer.status != "INVENTORY_ITEM_CREATED":
+            raise ListingContractError(
+                "offer payload can only change before the remote Offer is created"
+            )
+        encoded = _encode(offer_payload)
+        with sqlite3.connect(self.database) as conn:
+            cursor = conn.execute(
+                """UPDATE ebayPendingReviewOffers
+                   SET offerPayloadJson = ?, offerPayloadHash = ?, lastError = NULL,
+                       updated = strftime('%s', 'now')
+                   WHERE listingDraftId = ? AND status = ?""",
+                (encoded, _hash(encoded), offer.listing_draft_id, offer.status),
+            )
+            if cursor.rowcount != 1:
+                raise ListingContractError(
+                    "pending offer changed concurrently; reload its status"
+                )
+            self._event(
+                conn, offer.listing_draft_id, event_type, offer.status, offer.status, details
+            )
+        return self._required_by_draft(offer.listing_draft_id)
+
     def upgrade_payloads(
         self,
         offer: StoredPendingOffer,

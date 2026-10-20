@@ -23,6 +23,25 @@ from projects.seller_workspace.services.ebay.service import get_shop_ebay_market
 OAUTH_STATE_LIFETIME_SECONDS = 600
 
 
+def _oauth_completion_page(shop_id: int) -> tuple[str, int, dict[str, str]]:
+    """Return a small, non-sensitive landing page for the OAuth popup.
+
+    The onboarding page polls the server independently, so the popup does not
+    need access to its opener (and can keep ``noopener``).  A visible fallback
+    link is kept for browsers that refuse to close a script-opened tab.
+    """
+
+    onboarding_url = f"/shops/{int(shop_id)}/onboarding?connected=1"
+    html = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>eBay connected</title>
+<style>body{{margin:0;background:#f5f7fb;color:#101936;font:16px system-ui,sans-serif}}main{{max-width:520px;margin:12vh auto;padding:32px;background:#fff;border:1px solid #dce3f0;border-radius:14px;box-shadow:0 12px 35px #18254a14}}h1{{margin-top:0}}a{{color:#075ce5;font-weight:700}}</style></head>
+<body><main><h1>eBay account connected</h1><p>Read-only discovery has started. You can return to the onboarding tab; it will update automatically.</p>
+<p><a href="{onboarding_url}">Continue onboarding</a></p></main>
+<script>window.setTimeout(function(){{ window.close(); }}, 1400);</script></body></html>"""
+    return html, 200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"}
+
+
 def _exchange_authorization_code(code: str, session=None) -> dict:
     config = load_ebay_oauth_config()
     credentials = base64.b64encode(f"{config.client_id}:{config.client_secret}".encode("utf-8")).decode("ascii")
@@ -187,16 +206,4 @@ correspondante est recue.</p>
             console(LogLevel.ERROR, f"eBay OAuth callback failed for shop {shop_id}: {exc}")
             return jsonify({"error": "unable to connect the eBay account"}), 502
         console(LogLevel.INFO, f"eBay account {account_id} connected to shop {shop_id}; API remains disabled")
-        return jsonify(
-            {
-                "connected": True,
-                "shopId": shop_id,
-                "apiEnabled": False,
-                "updateMode": "csv",
-                "discoveryStatus": "pending",
-                "message": (
-                    "eBay account connected; marketplace discovery scheduled; "
-                    "CSV remains active until API activation"
-                ),
-            }
-        )
+        return _oauth_completion_page(shop_id)

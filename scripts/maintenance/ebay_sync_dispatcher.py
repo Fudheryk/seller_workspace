@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import os
+import signal
+import socket
 import sys
 import time
 from pathlib import Path
@@ -38,9 +40,6 @@ from projects.seller_workspace.services.ebay.accounts import (  # noqa: E402
 from projects.seller_workspace.services.ebay.listing.marketplace_discovery import (  # noqa: E402
     discover_shop_seller_marketplaces,
 )
-from projects.seller_workspace.services.ebay.listing_protection import (  # noqa: E402
-    isolate_missing_listings_after_discovery,
-)
 from projects.seller_workspace.services.ebay.initial_scrape import (  # noqa: E402
     claim_due_initial_scrapes,
     complete_retrying_initial_scrapes,
@@ -53,6 +52,50 @@ from projects.seller_workspace.services.ebay.listing_audit import (  # noqa: E40
 )
 from projects.seller_workspace.services.ebay.service import update_changed_shop_listings  # noqa: E402
 from projects.seller_workspace.shop.export import get_shop_update_rows, get_shop_update_rows_for_products  # noqa: E402
+
+
+def _log(message: str) -> None:
+    print(message, flush=True)
+
+
+class _OpenWork:
+    def __init__(self) -> None:
+        self.expired = False
+        self.shops: list[int] = []
+        self.initial: list = []
+        self.enrollment: list[int] = []
+
+
+_active_work: _OpenWork | None = None
+
+
+def _on_dispatcher_term(signum, _frame) -> None:
+    if _active_work is not None:
+        _active_work.expired = True
+    _log(f"Dispatcher expired: signal {signum}")
+    raise SystemExit(124)
+
+
+def _release_open_work(work: _OpenWork, current_time: int) -> None:
+    for shop_id in list(work.enrollment):
+        try:
+            finish_shop_enrollment_discovery(
+                shop_id, success=False, error="dispatcher expired", now=current_time,
+            )
+        except Exception as exc:
+            _log(f"Shop {shop_id}: could not release enrollment after expiration: {exc}")
+    if work.initial:
+        try:
+            finish_initial_scrapes(work.initial, error="dispatcher expired", now=current_time)
+        except Exception as exc:
+            _log(f"Could not release initial scrapes after expiration: {exc}")
+    for shop_id in list(work.shops):
+        try:
+            finish_automatic_sync(
+                shop_id, success=False, error="dispatcher expired", now=current_time,
+            )
+        except Exception as exc:
+            _log(f"Shop {shop_id}: could not release automatic sync after expiration: {exc}")
 
 
 def _publish(shop_id: int, product_ids=None, *, observed_at: int | None = None) -> None:
@@ -83,7 +126,13 @@ def _run_enrollment_discovery(shop_id: int, current_time: int) -> bool:
     try:
         marketplaces = discover_shop_seller_marketplaces(shop_id, refresh=True)
         audit_result = audit_shop_seller_listings(shop_id)
-        persist_seller_listing_audit(audit_result, observed_at=current_time)
+        # Initial OAuth enrollment is observational. A wrong seller/site scope
+        # or a transient empty eBay response must never purge the local roster.
+        persist_seller_listing_audit(
+            audit_result,
+            observed_at=current_time,
+            purge_ended=False,
+        )
         audit = audit_result.to_dict()
         finish_shop_enrollment_discovery(
             shop_id,
@@ -92,11 +141,10 @@ def _run_enrollment_discovery(shop_id: int, current_time: int) -> bool:
             listing_audit=audit,
             now=current_time,
         )
-        isolated = isolate_missing_listings_after_discovery(shop_id)
         print(
             f"Shop {shop_id}: enrollment discovery completed; "
             f"{audit['remoteActiveCount']} active eBay listing(s) observed; "
-            f"{isolated} ended or missing listing(s) isolated"
+            "ended or missing candidates retained for operator review"
         )
         return True
     except Exception as exc:
@@ -105,42 +153,70 @@ def _run_enrollment_discovery(shop_id: int, current_time: int) -> bool:
         return False
 
 
-def run_dispatch(now: int | None = None) -> int:
-    current_time = int(time.time()) if now is None else int(now)
+def _dispatch_body(current_time: int, work: _OpenWork) -> int:
     from projects.seller_workspace.services.ebay.performance_collection import (
         run_due_ad_report,
+        run_due_daily_traffic_retry,
         run_due_performance_retry,
     )
 
+    _log("Dispatcher step daily-traffic-watch start")
+    try:
+        from datetime import datetime, timezone
+        from projects.seller_workspace.services.ebay.performance_collection import watch_missed_daily_traffic
+        watched = watch_missed_daily_traffic(datetime.fromtimestamp(current_time, timezone.utc))
+        _log(f"Daily traffic watch opened={watched.get('opened')} closed={watched.get('closed')}")
+    except Exception as exc:
+        _log(f"Daily traffic watch failed: {exc}")
+    _log("Dispatcher step daily-traffic-watch end")
+    _log("Dispatcher step daily-traffic-retry start")
+    try:
+        daily_retry = run_due_daily_traffic_retry(now=current_time)
+    except Exception as exc:
+        daily_retry = None
+        _log(f"Daily traffic retry failed: {exc}")
+    _log("Dispatcher step daily-traffic-retry end")
+    if daily_retry is not None:
+        _log(
+            f"Daily traffic retry {daily_retry.get('status')}: "
+            f"{daily_retry.get('marketplaceId')} {daily_retry.get('day')} "
+            f"calls={daily_retry.get('calls')} {daily_retry.get('reason', '')}"
+        )
+
+    _log("Dispatcher step historical-backfill start")
     try:
         performance_retry = run_due_performance_retry(now=current_time)
     except Exception as exc:
         performance_retry = None
-        print(f"Listing performance retry failed: {exc}", file=sys.stderr)
+        _log(f"Listing performance retry failed: {exc}")
+    _log("Dispatcher step historical-backfill end")
+    _log("Dispatcher step advertising-report start")
     try:
         ad_report = run_due_ad_report(now=current_time)
     except Exception as exc:
         ad_report = None
-        print(f"Advertising report failed: {exc}", file=sys.stderr)
+        _log(f"Advertising report failed: {exc}")
+    _log("Dispatcher step advertising-report end")
     if ad_report is not None:
-        print(
+        _log(
             f"Shop {ad_report['shopId']}: advertising {ad_report['day']} "
             f"{ad_report['marketplaceId']} {ad_report['status']}"
         )
     if performance_retry is not None:
         status = performance_retry.get("status")
         if status in {"deferred", "suspended"}:
-            print(
+            _log(
                 f"Analytics backfill {status}: {performance_retry.get('reason', '')} "
                 f"day={performance_retry.get('day')} "
                 f"remaining={performance_retry.get('remaining')} "
                 f"next={performance_retry.get('nextRetryAt')}"
             )
         else:
-            print(
+            _log(
                 f"Shop {performance_retry['shopId']}: listing performance {performance_retry['day']} "
                 f"{performance_retry['status']}"
             )
+    _log("Dispatcher step claims start")
     # Historical CAPTCHA retries must not reintroduce Amazon into the server
     # scraper now that all Amazon storefronts are browser-only.
     due_retries = [
@@ -148,17 +224,29 @@ def run_dispatch(now: int | None = None) -> int:
     ]
     due_product_ids = get_due_active_listing_product_ids(now=current_time)
     initial_scrapes = claim_due_initial_scrapes(now=current_time)
+    work.initial = list(initial_scrapes)
     due_product_ids = sorted(set(due_product_ids) | {request.product_id for request in initial_scrapes})
     due_shop_ids = claim_due_shop_ids(now=current_time)
+    work.shops = list(due_shop_ids)
     enrollment_shop_ids = claim_due_shop_enrollment_discoveries(now=current_time)
-    failed = any(not _run_enrollment_discovery(shop_id, current_time) for shop_id in enrollment_shop_ids)
+    work.enrollment = list(enrollment_shop_ids)
+    _log("Dispatcher step claims end")
+    _log("Dispatcher step enrollment start")
+    failed = False
+    for shop_id in enrollment_shop_ids:
+        failed = not _run_enrollment_discovery(shop_id, current_time) or failed
+        work.enrollment.remove(shop_id)
+    _log("Dispatcher step enrollment end")
     if not due_retries and not due_product_ids and not due_shop_ids:
         if enrollment_shop_ids:
+            _log(f"Dispatcher end status={int(failed)}")
             return int(failed)
-        print("Nothing due: no scraping or eBay API call")
+        _log("Nothing due: no scraping or eBay API call")
+        _log("Dispatcher end status=0")
         return 0
 
     retry_attempts = {retry.product_id: retry.attempt_index for retry in due_retries}
+    _log("Dispatcher step scrape start")
     try:
         scrape_result = scrape_selected_products(
             [],
@@ -167,10 +255,14 @@ def run_dispatch(now: int | None = None) -> int:
         )
     except Exception as exc:
         finish_initial_scrapes(initial_scrapes, error=str(exc), now=current_time)
-        for shop_id in due_shop_ids:
+        work.initial = []
+        for shop_id in list(work.shops):
             finish_automatic_sync(shop_id, success=False, error=str(exc), now=current_time)
-        print(f"Scrape batch failed: {exc}", file=sys.stderr)
+            work.shops.remove(shop_id)
+        _log(f"Scrape batch failed: {exc}")
+        _log("Dispatcher end status=1")
         return 1
+    _log("Dispatcher step scrape end")
 
     finish_initial_scrapes(
         initial_scrapes,
@@ -178,16 +270,20 @@ def run_dispatch(now: int | None = None) -> int:
         captcha_product_ids=getattr(scrape_result, "captcha_product_ids", ()),
         now=current_time,
     )
+    work.initial = []
     refresh_retrying_initial_scrapes(getattr(scrape_result, "captcha_product_ids", ()), now=current_time)
 
-    for shop_id in due_shop_ids:
+    _log("Dispatcher step publish start")
+    for shop_id in list(work.shops):
         try:
             _publish(shop_id, observed_at=current_time)
             finish_automatic_sync(shop_id, success=True, now=current_time)
         except Exception as exc:
             failed = True
             finish_automatic_sync(shop_id, success=False, error=str(exc), now=current_time)
-            print(f"Shop {shop_id}: automatic eBay update failed: {exc}", file=sys.stderr)
+            _log(f"Shop {shop_id}: automatic eBay update failed: {exc}")
+        work.shops.remove(shop_id)
+    _log("Dispatcher step publish end")
 
     retry_success_ids = list(scrape_result.retry_success_product_ids)
     if retry_success_ids:
@@ -198,9 +294,31 @@ def run_dispatch(now: int | None = None) -> int:
                 _publish(shop_id, retry_success_ids)
             except Exception as exc:
                 failed = True
-                print(f"Shop {shop_id}: eBay update after CAPTCHA retry failed: {exc}", file=sys.stderr)
+                _log(f"Shop {shop_id}: eBay update after CAPTCHA retry failed: {exc}")
+    _log(f"Dispatcher end status={int(failed)}")
     return int(failed)
 
 
+def run_dispatch(now: int | None = None) -> int:
+    global _active_work
+    current_time = int(time.time()) if now is None else int(now)
+    work = _OpenWork()
+    _active_work = work
+    previous_term = signal.getsignal(signal.SIGTERM)
+    signal.signal(signal.SIGTERM, _on_dispatcher_term)
+    _log("Dispatcher start")
+    try:
+        return _dispatch_body(current_time, work)
+    finally:
+        try:
+            if work.expired:
+                _release_open_work(work, current_time)
+                _log("Dispatcher end status=expired")
+        finally:
+            signal.signal(signal.SIGTERM, previous_term)
+            _active_work = None
+
+
 if __name__ == "__main__":
+    socket.setdefaulttimeout(30)
     raise SystemExit(run_dispatch())

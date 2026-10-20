@@ -28,6 +28,7 @@ const logout = document.querySelector("#logoutButton");
 const refreshListings = document.querySelector("#refreshListings");
 const syncAllListings = document.querySelector("#syncAllListings");
 const syncSelectedListings = document.querySelector("#syncSelectedListings");
+const forceSupplierScrape = document.querySelector("#forceSupplierScrape");
 const refreshListingsStatus = document.querySelector("#refreshListingsStatus");
 const selectAllListings = document.querySelector("#selectAllListings");
 const bulkListingActions = document.querySelector("#bulkListingActions");
@@ -115,7 +116,6 @@ const listingHashFilters = {
   restricted: "restricted",
 };
 
-const ebayDomains = { EBAY_AU: "ebay.com.au", EBAY_FR: "ebay.fr", EBAY_DE: "ebay.de", EBAY_GB: "ebay.co.uk", EBAY_US: "ebay.com" };
 const marketplaceFlags = {
   EBAY_FR: { label: "eBay FR", svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3 2"><rect width="1" height="2" fill="#0055A4"/><rect x="1" width="1" height="2" fill="#fff"/><rect x="2" width="1" height="2" fill="#EF4135"/></svg>' },
   EBAY_DE: { label: "eBay DE", svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 5 3"><rect width="5" height="1" fill="#000"/><rect y="1" width="5" height="1" fill="#DD0000"/><rect y="2" width="5" height="1" fill="#FFCE00"/></svg>' },
@@ -151,9 +151,7 @@ function statusFor(listing) {
 }
 
 function ebayUrl(listing) {
-  const domain = ebayDomains[listing.marketplaceId];
-  if (!listing.ebayId) return null;
-  return `https://www.${domain || "ebay.com"}/itm/${encodeURIComponent(listing.ebayId)}`;
+  return ebayItemUrl(listing.marketplaceId, listing.ebayId);
 }
 
 function marketplaceLabel(marketplaceId) {
@@ -1791,11 +1789,13 @@ async function synchronizePriceAndStock(itemIds = null) {
     ? `Synchronisation de ${itemIds.length} annonce(s)…`
     : "Synchronisation de toutes les annonces suivies…";
   try {
+    const body = selected ? { shopId, itemIds } : { shopId, all: true };
+    if (forceSupplierScrape?.checked) body.forceScrape = true;
     const response = await fetch("/api/shops/listings/sync", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(selected ? { shopId, itemIds } : { shopId, all: true }),
+      body: JSON.stringify(body),
     });
     if (response.status === 401) { window.location.replace("/login"); return; }
     let result = await response.json().catch(() => ({}));
@@ -1823,6 +1823,7 @@ function applyGlobalSyncStatus(state) {
   const busy = Boolean(state?.inProgress);
   syncAllListings.disabled = busy;
   refreshListings.disabled = busy;
+  if (forceSupplierScrape) forceSupplierScrape.disabled = busy;
   if (syncSelectedListings) syncSelectedListings.disabled = busy || selectedItems.size === 0;
   if (!busy) return;
   const progress = state.progress?.total

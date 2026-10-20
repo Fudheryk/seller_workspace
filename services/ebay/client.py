@@ -43,6 +43,11 @@ class EbaySellerListing:
     category_id: str = ""
     category_name: str = ""
     image_url: str = ""
+    listing_status: str = ""
+    listing_on_hold: bool = False
+    admin_ended: bool = False
+    policy_id: str = ""
+    policy_text: str = ""
 
 
 @dataclass(frozen=True)
@@ -59,6 +64,7 @@ class EbayListingContent:
     payment_policy_id: str = ""
     fulfillment_policy_id: str = ""
     return_policy_id: str = ""
+    start_time: str = ""
 
 
 @dataclass(frozen=True)
@@ -81,6 +87,7 @@ class EbayListingAdministrativeStatus:
     sku: str = ""
     marketplace_id: str = ""
     image_url: str = ""
+    policy_error_code: str = ""
 
 
 @dataclass(frozen=True)
@@ -410,6 +417,11 @@ class EbayClient:
                                 item, "PrimaryCategory", "CategoryName"
                             ),
                             image_url=_listing_image_url(item),
+                            listing_status=_nested_child_text(item, "SellingStatus", "ListingStatus"),
+                            listing_on_hold=_nested_child_text(item, "SellingStatus", "ListingOnHold").lower() == "true",
+                            admin_ended=_nested_child_text(item, "SellingStatus", "AdminEnded").lower() == "true",
+                            policy_id=_nested_child_text(item, "ItemPolicyViolation", "PolicyID"),
+                            policy_text=_nested_child_text(item, "ItemPolicyViolation", "PolicyText"),
                         )
                     )
             page_number += 1
@@ -489,6 +501,11 @@ class EbayClient:
                             category_id=_nested_child_text(item, "PrimaryCategory", "CategoryID"),
                             category_name=_nested_child_text(item, "PrimaryCategory", "CategoryName"),
                             image_url=_listing_image_url(item),
+                            listing_status=_nested_child_text(item, "SellingStatus", "ListingStatus"),
+                            listing_on_hold=_nested_child_text(item, "SellingStatus", "ListingOnHold").lower() == "true",
+                            admin_ended=_nested_child_text(item, "SellingStatus", "AdminEnded").lower() == "true",
+                            policy_id=_nested_child_text(item, "ItemPolicyViolation", "PolicyID"),
+                            policy_text=_nested_child_text(item, "ItemPolicyViolation", "PolicyText"),
                         )
                     )
             page_number += 1
@@ -580,6 +597,7 @@ class EbayClient:
             return_policy_id=_seller_profile_id(
                 item, "SellerReturnProfile", "ReturnProfileID"
             ),
+            start_time=_nested_child_text(item, "ListingDetails", "StartTime"),
         )
 
     def revise_fixed_price_content(
@@ -739,18 +757,21 @@ class EbayClient:
         policy_text = _child_text(violation, "PolicyText")
         if not policy_text and policy_error is not None:
             policy_text = _child_text(policy_error, "LongMessage") or _child_text(policy_error, "ShortMessage")
+        policy_error_code = _child_text(policy_error, "ErrorCode")
         return EbayListingAdministrativeStatus(
             _child_text(item, "ItemID") or normalized_item_id,
-            policy_error is not None
+            policy_error_code == "21920397"
             or _nested_child_text(item, "SellingStatus", "AdminEnded").lower() == "true",
             _nested_child_text(item, "SellingStatus", "ListingStatus"),
-            _nested_child_text(item, "SellingStatus", "ListingOnHold").lower() == "true",
+            policy_error_code in {"21920396", "21920398"}
+            or _nested_child_text(item, "SellingStatus", "ListingOnHold").lower() == "true",
             _child_text(violation, "PolicyID"),
             policy_text,
             title=_child_text(item, "Title"),
             sku=_child_text(item, "SKU"),
             marketplace_id=_marketplace_from_site(_child_text(item, "Site")),
             image_url=_listing_image_url(item),
+            policy_error_code=policy_error_code,
         )
 
     def get_administratively_ended_listings(

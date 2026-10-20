@@ -11,14 +11,15 @@ from projects.seller_workspace.services.ebay.exchange_rates import EurReferenceR
 from projects.seller_workspace.services.ebay.listing.models import ListingContractError
 
 MIN_GUARD_AMOUNT = Decimal("500")
-MAX_GUARD_AMOUNT = Decimal("100000")
-DEFAULT_GUARD_AMOUNT = Decimal("95000")
+# Previous releases capped the UI and server at this amount. It remains only
+# as a migration marker so already-clamped shops can return to eBay's real cap.
+LEGACY_MAX_GUARD_AMOUNT = Decimal("100000")
 USAGE_FRESH_SECONDS = 15 * 60
 
 SELLING_LIMIT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS ebayShopSellingLimits (
     shopId INTEGER PRIMARY KEY,
-    guardAmount TEXT NOT NULL DEFAULT '95000',
+    guardAmount TEXT NOT NULL DEFAULT '500',
     guardCurrency TEXT NOT NULL DEFAULT 'GBP',
     guardUserConfigured INTEGER NOT NULL DEFAULT 0,
     ebayAmount TEXT,
@@ -109,7 +110,9 @@ def save_selling_limit_guard(shop_id: int, amount_value: object, currency: objec
     requested_currency = str(currency or account_currency).strip().upper()
     if requested_currency != account_currency:
         raise ListingContractError("selling limit guard currency must match the eBay account currency")
-    upper_bound = min(MAX_GUARD_AMOUNT, Decimal(str(row[3]))) if row[3] not in {None, ""} else MAX_GUARD_AMOUNT
+    # Before the first successful API refresh, do not invent an account cap:
+    # the only safe upper bound is the currently stored guard (500 for a new shop).
+    upper_bound = Decimal(str(row[3] if row[3] not in {None, ""} else row[0]))
     if amount < MIN_GUARD_AMOUNT or amount > upper_bound:
         raise ListingContractError(f"selling limit guard must be between 500 and {upper_bound:f} {account_currency}")
     with connect_database(database) as conn:
@@ -187,20 +190,26 @@ def refresh_ebay_selling_limit(
                FROM ebayShopSellingLimits WHERE shopId=?""", (int(shop_id),)
         ).fetchone()
         if amount is not None and currency:
-            upper_bound = min(MAX_GUARD_AMOUNT, amount)
-            if bool(current[2]):
+            upper_bound = amount
+            guard_user_configured = bool(current[2])
+            if guard_user_configured:
                 guard = Decimal(str(current[0]))
                 if str(current[1] or currency).upper() != currency:
                     reference = rates if rates is not None else get_eur_reference_rates()
                     guard = convert_currency(guard, current[1], currency, reference) or upper_bound * Decimal("0.95")
+                elif guard == LEGACY_MAX_GUARD_AMOUNT and amount > LEGACY_MAX_GUARD_AMOUNT:
+                    # This exact value was the former hard ceiling. Once eBay
+                    # reports a larger real limit, restore the intended 95% default.
+                    guard = upper_bound * Decimal("0.95")
+                    guard_user_configured = False
             else:
                 guard = amount * Decimal("0.95")
             guard = max(MIN_GUARD_AMOUNT, min(guard.quantize(Decimal("1")), upper_bound))
             conn.execute(
-                """UPDATE ebayShopSellingLimits SET guardAmount=?, guardCurrency=?,
+                """UPDATE ebayShopSellingLimits SET guardAmount=?, guardCurrency=?, guardUserConfigured=?,
                        ebayAmount=?, ebayCurrency=?, ebayQuantity=?, fetchedAt=?,
                        lastError=NULL, updated=? WHERE shopId=?""",
-                (format(guard, "f"), currency, format(amount, "f"), currency,
+                (format(guard, "f"), currency, int(guard_user_configured), format(amount, "f"), currency,
                  quantity, now, now, int(shop_id)),
             )
         elif limit_error:
@@ -255,7 +264,7 @@ def get_selling_limit_settings(shop_id: int, *, database: str | Path = DATABASE,
     quantity_used = max(0, quantity_limit - quantity_remaining) if quantity_limit is not None and quantity_remaining is not None else None
     reference = rates if rates is not None else (get_eur_reference_rates() if row[8] else None)
     catalog_exposure = _catalog_exposure(shop_id, database, currency, reference)
-    maximum = min(MAX_GUARD_AMOUNT, limit) if limit is not None else MAX_GUARD_AMOUNT
+    maximum = limit if limit is not None else max(MIN_GUARD_AMOUNT, Decimal(str(row[0])))
     return {
         "currency": currency,
         "guardAmount": format(Decimal(str(row[0])), "f"),

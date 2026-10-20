@@ -40,6 +40,29 @@ class Taxonomy:
         return CategoryCandidate("2", "Floor mats", ("Home", "Floor mats"), True)
 
 
+def test_non_compliant_uk_return_policy_is_actionable_and_not_retried():
+    from projects.seller_workspace.services.ebay.inventory_client import EbayInventoryRequestError
+    from projects.seller_workspace.services.ebay.listing.assisted_chat_api import (
+        _inventory_publication_error,
+    )
+
+    error = EbayInventoryRequestError(
+        "21920443: non-compliant domestic return policy",
+        status_code=400,
+        request_id="request-1",
+        error_ids=("21920443",),
+    )
+
+    message, status, extra = _inventory_publication_error(error)
+
+    assert status == 409
+    assert "Aucun champ produit" in message
+    assert extra["code"] == "seller_return_policy_non_compliant"
+    assert extra["retryable"] is False
+    assert extra["ebayErrorIds"] == ["21920443"]
+    assert extra["ebayRequestId"] == "request-1"
+
+
 def _app(tmp_path, taxonomy=None):
     database = tmp_path / "assisted-chat.db"
     with sqlite3.connect(database) as conn:

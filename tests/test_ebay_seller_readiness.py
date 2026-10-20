@@ -43,7 +43,12 @@ def complete_responses():
         "/sell/account/v1/fulfillment_policy": {
             "fulfillmentPolicies": [{"fulfillmentPolicyId": "ship-1", "name": "Shipping"}]
         },
-        "/sell/account/v1/return_policy": {"returnPolicies": [{"returnPolicyId": "return-1", "name": "Returns"}]},
+        "/sell/account/v1/return_policy": {"returnPolicies": [{
+            "returnPolicyId": "return-1", "name": "Returns",
+            "returnsAccepted": True,
+            "returnPeriod": {"value": 30, "unit": "DAY"},
+            "returnShippingCostPayer": "BUYER",
+        }]},
         "/sell/inventory/v1/location": {
             "locations": [
                 {
@@ -69,6 +74,7 @@ def test_readiness_reads_all_policies_and_locations(monkeypatch):
 
     assert report.ready is True
     assert report.payment_policies[0].resource_id == "pay-1"
+    assert report.return_policies[0].details["returnShippingCostPayer"] == "BUYER"
     assert report.inventory_locations[0].resource_id == "warehouse-1"
     assert [path for path, _ in client.calls] == [
         "/sell/account/v1/payment_policy",

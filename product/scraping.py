@@ -15,6 +15,8 @@ from projects.seller_workspace.providers import vevor as VV
 from projects.seller_workspace.providers.result import ProductScrapeResult
 
 MAX_UNAVAIL_DAYS = 31
+# Connect and read limits. Without them one supplier socket can hold the dispatcher.
+SCRAPE_HTTP_TIMEOUT = (5, 20)
 
 http_session = requests.Session()
 _fetch_diagnostics = threading.local()
@@ -101,11 +103,11 @@ def fetch_response(url, online, unavailableDays):
         }
         try:
             console(LogLevel.INFO, f"URL: {url} attempts remaining: {max_attempts - attempt}", False)
-            response = http_session.get(url, headers=headers)
+            response = http_session.get(url, headers=headers, timeout=SCRAPE_HTTP_TIMEOUT)
             response.raise_for_status()
             if is_vevor_url(url) and is_vevor_waf_challenge(response):
                 console(LogLevel.WARN, "VEVOR AWS WAF challenge detected, retrying SEO HTML fetch", False)
-                response = http_session.get(url, headers=get_vevor_seo_headers())
+                response = http_session.get(url, headers=get_vevor_seo_headers(), timeout=SCRAPE_HTTP_TIMEOUT)
                 response.raise_for_status()
                 if is_vevor_waf_challenge(response):
                     raise requests.RequestException("VEVOR AWS WAF challenge")

@@ -32,6 +32,17 @@ class SellingSummaryClient:
         return EbaySellingSummary(Decimal("7452.89"), "GBP", 9174)
 
 
+class BillionPrivilegeClient:
+    def get_json(self, path):
+        assert path == "/sell/account/v1/privilege/"
+        return {
+            "sellingLimit": {
+                "amount": {"value": "1000000000", "currency": "GBP"},
+                "quantity": 1000000000,
+            }
+        }
+
+
 def database(tmp_path):
     path = tmp_path / "selling-limit.db"
     with sqlite3.connect(path) as conn:
@@ -55,6 +66,36 @@ def test_ebay_limit_defaults_guard_to_95_percent(tmp_path):
     assert payload["usage"]["amountRemaining"] == "7452.89"
     assert payload["usage"]["quantityUsed"] == 826
     assert payload["usage"]["quantityRemaining"] == 9174
+
+
+def test_real_ebay_limit_is_not_capped_at_legacy_100k(tmp_path):
+    path = database(tmp_path)
+
+    payload = refresh_ebay_selling_limit(
+        1, database=path, client=BillionPrivilegeClient(),
+        trading_client=SellingSummaryClient(), rates=RATES,
+    )
+
+    assert payload["maximumAmount"] == "1000000000"
+    assert payload["guardAmount"] == "950000000"
+
+
+def test_legacy_100k_guard_is_lifted_to_95_percent_of_real_limit(tmp_path):
+    path = database(tmp_path)
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            """UPDATE ebayShopSellingLimits
+               SET guardAmount='100000', guardCurrency='GBP', guardUserConfigured=1
+               WHERE shopId=1"""
+        )
+
+    payload = refresh_ebay_selling_limit(
+        1, database=path, client=BillionPrivilegeClient(),
+        trading_client=SellingSummaryClient(), rates=RATES, force=True,
+    )
+
+    assert payload["maximumAmount"] == "1000000000"
+    assert payload["guardAmount"] == "950000000"
 
 
 def test_price_and_stock_increases_are_blocked_before_global_guard(tmp_path):

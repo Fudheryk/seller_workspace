@@ -853,7 +853,7 @@ function isOperatorOnlyError(error) {
     || error?.code === "composer_submit_unavailable"
     || error?.code === "prompt_not_accepted"
   ) return true;
-  return /Connectez-vous à ChatGPT|Aucun onglet actif|déjà été capturée|draft lineage|lineage already exists/i.test(message);
+  return /21920443|Connectez-vous à ChatGPT|Aucun onglet actif|déjà été capturée|draft lineage|lineage already exists/i.test(message);
 }
 
 function validationCorrectionPrompt(error, originalPrompt, { reuseTab, previousJson, kind } = {}) {

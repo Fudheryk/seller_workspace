@@ -108,8 +108,9 @@ def test_get_shop_ebay_site_id_rejects_non_ebay_platform(tmp_path, monkeypatch):
         ES.get_shop_ebay_site_id(11)
 
 
-def test_update_shop_listings_converts_csv_rows_to_typed_updates():
+def test_update_shop_listings_converts_csv_rows_to_typed_updates(monkeypatch):
     captured = {}
+    monkeypatch.setattr(ES, "assert_listings_writable", lambda *args, **kwargs: None)
 
     class Client:
         def revise_inventory(self, values):
@@ -520,21 +521,10 @@ def test_policy_removed_inventory_listing_is_isolated_without_ebay_write(monkeyp
         1, "123", 7, "EBAY_DE", "inventory", "offer-1", "sku-1"
     )
     monkeypatch.setattr(ES, "get_listing_routes", lambda *args, **kwargs: {"123": route})
-    protected = []
-    archived = []
+    detections = []
     monkeypatch.setattr(
-        ES,
-        "protect_listing",
-        lambda *args, **kwargs: protected.append((args, kwargs)),
-    )
-    monkeypatch.setattr(
-        ES,
-        "archive_listing",
-        lambda *args, **kwargs: archived.append((args, kwargs)),
-    )
-    monkeypatch.setattr(
-        "projects.seller_workspace.services.ebay.activity.record_activity_event",
-        lambda *args, **kwargs: None,
+        "projects.seller_workspace.services.ebay.listing_restrictions.record_restriction_detection",
+        lambda *args, **kwargs: detections.append((args, kwargs)),
     )
 
     class InventoryClient:
@@ -560,9 +550,9 @@ def test_policy_removed_inventory_listing_is_isolated_without_ebay_write(monkeyp
     )
 
     assert "25097" in result.errors["123"]
-    assert protected[0][0][:3] == (1, "123", ES.POLICY_VIOLATION)
-    assert protected[0][1]["source"] == "ebay_inventory_update"
-    assert archived[0][0][:3] == (1, "123", "restricted")
+    assert detections[0][0][:2] == (1, "123")
+    assert detections[0][1]["source"] == "ebay_inventory_update"
+    assert detections[0][1]["substatus"] == "removed"
     assert any("archived as Restricted" in warning for warning in result.warnings)
 
 

@@ -75,3 +75,27 @@ def test_restriction_history_is_backfilled_with_policy_text(tmp_path):
     assert rows[0]["marketplaceId"] == "EBAY_DE"
     assert rows[0]["history"]["reasonCode"] == "P-1"
     assert rows[0]["history"]["reasonText"] == "Product safety policy"
+    assert rows[0]["protection"]["reason"] == "ebay_policy_violation"
+
+
+def test_require_compliance_manual_end_appears_in_restricted_history(tmp_path):
+    database = _database(tmp_path)
+    archive_listing(
+        1, "123", "manual_ended", reason_code="RequireCompliance",
+        reason_text="Require compliance", database=database,
+    )
+    archive_listing(
+        1, "124", "manual_ended", reason_code="CostTooHigh",
+        reason_text="Cost too high", marketplace_id="EBAY_FR", database=database,
+    )
+
+    restricted, restricted_total = list_listing_history(1, "restricted", database=database)
+    manual, manual_total = list_listing_history(1, "manual_ended", database=database)
+
+    assert restricted_total == 1
+    assert restricted[0]["ebayId"] == "123"
+    assert restricted[0]["history"]["state"] == "manual_ended"
+    assert restricted[0]["history"]["reasonText"] == "Require compliance"
+    assert restricted[0]["protection"] is None
+    assert manual_total == 2
+    assert {row["ebayId"] for row in manual} == {"123", "124"}

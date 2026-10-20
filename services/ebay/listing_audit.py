@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import re
+import time
 from pathlib import Path
 
 from projects.seller_workspace.core.database import DATABASE, sqlite3
@@ -9,6 +11,11 @@ from projects.seller_workspace.services.ebay.client import EbayApiError, EbayCli
 from projects.seller_workspace.services.ebay.config import load_ebay_config
 from projects.seller_workspace.services.ebay.listing.models import ListingContractError
 from projects.seller_workspace.services.ebay.listing_history import archive_listing
+from projects.seller_workspace.services.ebay.listing_restrictions import (
+    RESTRICTION_ACTIVE,
+    record_restriction_detection,
+    restriction_substatus,
+)
 from projects.seller_workspace.services.ebay.discovered_listings import (
     DiscoveredListingObservation,
     purge_ended_listing_references,
@@ -41,6 +48,7 @@ class SellerListingAuditEntry:
     policy_id: str = ""
     policy_text: str = ""
     administrative_checked: bool = False
+    restriction_substatus: str = ""
     image_url: str = ""
 
     def to_dict(self) -> dict:
@@ -61,7 +69,52 @@ class SellerListingAuditEntry:
             "policyId": self.policy_id,
             "policyText": self.policy_text,
             "administrativeChecked": self.administrative_checked,
+            "restrictionSubstatus": self.restriction_substatus,
         }
+
+
+_RISK_PATTERN = re.compile(
+    r"ultraschall|ultrasonic|ultrason|air\s+jack|cric\s+pneumatique|"
+    r"druckluftwagenheber|pneumatischer\s+wagenheber|geländer|guardrail|"
+    r"garde[- ]corps|balustrade|heat\s+press|hitzepresse|transferpresse|presse\s+à\s+chaud",
+    re.IGNORECASE,
+)
+_ADMIN_CHECK_SECONDS = 86400
+_ROTATING_SAMPLE_SIZE = 20
+
+
+def _planned_get_item_checks(shop_id: int, remote, *, now: int, database) -> set[str]:
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS ebayListingAdministrativeChecks (
+                   shopId INTEGER NOT NULL, ebayId TEXT NOT NULL, lastCheckedAt INTEGER NOT NULL,
+                   result TEXT NOT NULL DEFAULT '', PRIMARY KEY(shopId, ebayId))"""
+        )
+        checked = {str(row[0]): int(row[1]) for row in conn.execute(
+            "SELECT ebayId, lastCheckedAt FROM ebayListingAdministrativeChecks WHERE shopId=?", (int(shop_id),)
+        )}
+    due = [item for item in remote if now - checked.get(str(item.item_id), 0) >= _ADMIN_CHECK_SECONDS]
+    risky = [item for item in due if _RISK_PATTERN.search(str(item.title or ""))]
+    remainder = sorted(
+        (item for item in due if item not in risky),
+        key=lambda item: (checked.get(str(item.item_id), 0), str(item.item_id)),
+    )[:_ROTATING_SAMPLE_SIZE]
+    return {str(item.item_id) for item in (*risky, *remainder)}
+
+
+def _remember_admin_check(shop_id: int, ebay_id: str, result: str, *, now: int, database) -> None:
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS ebayListingAdministrativeChecks (
+                   shopId INTEGER NOT NULL, ebayId TEXT NOT NULL, lastCheckedAt INTEGER NOT NULL,
+                   result TEXT NOT NULL DEFAULT '', PRIMARY KEY(shopId, ebayId))"""
+        )
+        conn.execute(
+            """INSERT INTO ebayListingAdministrativeChecks(shopId, ebayId, lastCheckedAt, result)
+               VALUES (?, ?, ?, ?) ON CONFLICT(shopId, ebayId) DO UPDATE SET
+               lastCheckedAt=excluded.lastCheckedAt, result=excluded.result""",
+            (int(shop_id), str(ebay_id), int(now), str(result)),
+        )
 
 
 @dataclass(frozen=True)
@@ -104,6 +157,11 @@ def audit_shop_seller_listings(
         seller_hub_reader()
         if callable(seller_hub_reader)
         else trading.get_active_listings()
+    )
+    audit_now = int(time.time())
+    planned_checks = (
+        _planned_get_item_checks(shop_id, remote, now=audit_now, database=database)
+        if callable(seller_hub_reader) else set()
     )
     local = {
         route.ebay_id: route
@@ -247,6 +305,13 @@ def audit_shop_seller_listings(
         if not marketplace_id:
             marketplace_id = "EBAY_UNKNOWN"
             state = "inconsistent"
+        direct_restriction = bool(
+            getattr(listing, "admin_ended", False)
+            or getattr(listing, "listing_on_hold", False)
+            or str(getattr(listing, "listing_status", "")).strip().casefold() in {"ended", "completed"}
+        )
+        if direct_restriction:
+            state = RESTRICTION_ACTIVE
         entries.append(
             SellerListingAuditEntry(
                 listing.item_id,
@@ -262,6 +327,14 @@ def audit_shop_seller_listings(
                 listing.category_id,
                 listing.category_name,
                 image_url=listing.image_url,
+                policy_id=str(getattr(listing, "policy_id", "") or ""),
+                policy_text=str(getattr(listing, "policy_text", "") or ""),
+                administrative_checked=direct_restriction,
+                restriction_substatus=(restriction_substatus(
+                    admin_ended=bool(getattr(listing, "admin_ended", False)),
+                    listing_on_hold=bool(getattr(listing, "listing_on_hold", False)),
+                    listing_status=str(getattr(listing, "listing_status", "") or ""),
+                ) if direct_restriction else ""),
             )
         )
     admin_by_id = {}
@@ -275,6 +348,35 @@ def audit_shop_seller_listings(
             }
         except EbayApiError:
             admin_by_id = {}
+    # Administrative evidence has priority over membership in ActiveList.
+    admin_reader = getattr(trading, "get_listing_administrative_status", None)
+    for index, entry in enumerate(entries):
+        status = admin_by_id.get(entry.ebay_id)
+        if status is None and entry.state == RESTRICTION_ACTIVE:
+            continue
+        if status is None and entry.ebay_id in planned_checks and callable(admin_reader):
+            try:
+                status = admin_reader(entry.ebay_id)
+                _remember_admin_check(shop_id, entry.ebay_id, "ok", now=audit_now, database=database)
+            except EbayApiError:
+                _remember_admin_check(shop_id, entry.ebay_id, "error", now=audit_now, database=database)
+        if status is None:
+            continue
+        restricted = bool(
+            getattr(status, "admin_ended", False) or getattr(status, "listing_on_hold", False)
+            or str(getattr(status, "listing_status", "") or "").strip().casefold() in {"ended", "completed"}
+        )
+        if restricted:
+            entries[index] = replace(
+                entry, state=RESTRICTION_ACTIVE,
+                policy_id=str(getattr(status, "policy_id", "") or ""), policy_text=str(getattr(status, "policy_text", "") or ""),
+                administrative_checked=True,
+                restriction_substatus=restriction_substatus(
+                    admin_ended=bool(getattr(status, "admin_ended", False)),
+                    listing_on_hold=bool(getattr(status, "listing_on_hold", False)),
+                    listing_status=str(getattr(status, "listing_status", "") or ""),
+                ),
+            )
     for ebay_id, route in local.items():
         if ebay_id not in remote_ids:
             # A listing can be absent from one paginated/bulk response while it
@@ -289,7 +391,7 @@ def audit_shop_seller_listings(
             if status is not None:
                 administrative_checked = True
                 if status.admin_ended or status.listing_on_hold:
-                    state = "policy_violation"
+                    state = RESTRICTION_ACTIVE
                     policy_id = status.policy_id
                     policy_text = status.policy_text
                 elif str(status.listing_status or "").strip().lower() in {
@@ -298,12 +400,14 @@ def audit_shop_seller_listings(
                     state = "ended_or_missing"
                 elif str(status.listing_status or "").strip().lower() == "active":
                     state = "known"
-            if status is None and callable(administrative_status):
+            if status is None and callable(administrative_status) and (
+                not callable(seller_hub_reader) or ebay_id in planned_checks
+            ):
                 try:
                     status = administrative_status(ebay_id)
                     administrative_checked = True
                     if status.admin_ended or status.listing_on_hold:
-                        state = "policy_violation"
+                        state = RESTRICTION_ACTIVE
                         policy_id = status.policy_id
                         policy_text = status.policy_text
                     elif str(status.listing_status or "").strip().lower() in {
@@ -312,10 +416,12 @@ def audit_shop_seller_listings(
                         state = "ended_or_missing"
                     elif str(status.listing_status or "").strip().lower() == "active":
                         state = "known"
+                    _remember_admin_check(shop_id, ebay_id, "ok", now=audit_now, database=database)
                 except EbayApiError:
                     # A failed confirmation is inconclusive and therefore must
                     # retain every local association for the next audit.
                     administrative_checked = True
+                    _remember_admin_check(shop_id, ebay_id, "error", now=audit_now, database=database)
             marketplace_id = route.marketplace_id
             status_marketplace = str(getattr(status, "marketplace_id", "") or "")
             if marketplace_id in {"", "EBAY_UNKNOWN"} and status_marketplace:
@@ -332,6 +438,11 @@ def audit_shop_seller_listings(
                     policy_id=policy_id,
                     policy_text=policy_text,
                     administrative_checked=administrative_checked,
+                    restriction_substatus=(restriction_substatus(
+                        admin_ended=bool(getattr(status, "admin_ended", False)),
+                        listing_on_hold=bool(getattr(status, "listing_on_hold", False)),
+                        listing_status=str(getattr(status, "listing_status", "") or ""),
+                    ) if state == RESTRICTION_ACTIVE else ""),
                 )
             )
     seen_ids = {entry.ebay_id for entry in entries}
@@ -349,12 +460,17 @@ def audit_shop_seller_listings(
                 marketplace_id,
                 status.sku or "",
                 "unknown",
-                "policy_violation",
+                RESTRICTION_ACTIVE,
                 title=status.title or "",
                 image_url=status.image_url or "",
                 policy_id=status.policy_id,
                 policy_text=status.policy_text,
                 administrative_checked=True,
+                restriction_substatus=restriction_substatus(
+                    admin_ended=bool(status.admin_ended),
+                    listing_on_hold=bool(status.listing_on_hold),
+                    listing_status=str(status.listing_status or ""),
+                ),
             )
         )
         seen_ids.add(status.item_id)
@@ -366,6 +482,7 @@ def persist_seller_listing_audit(
     audit: SellerListingAudit,
     *,
     observed_at: int | None = None,
+    purge_ended: bool = True,
     database: str | Path = DATABASE,
 ) -> tuple[dict, ...]:
     """Persist a read-only API audit locally in the shared listings repository."""
@@ -386,27 +503,46 @@ def persist_seller_listing_audit(
                 }
             )
             continue
-        if entry.state in {"ended_or_missing", "policy_violation"}:
-            if entry.state == "policy_violation":
-                archive_listing(
-                    audit.shop_id,
-                    entry.ebay_id,
-                    "restricted",
-                    reason_code=entry.policy_id,
-                    reason_text=entry.policy_text or "Restriction eBay",
-                    marketplace_id=entry.marketplace_id,
-                    fallback=entry.to_dict(),
-                    occurred_at=observed_at,
-                    details={
-                        "policyId": entry.policy_id,
-                        "policyText": entry.policy_text,
-                        "listingStatus": entry.state,
-                    },
-                    database=database,
+        if entry.state == RESTRICTION_ACTIVE:
+            record_restriction_detection(
+                audit.shop_id, entry.ebay_id,
+                substatus=entry.restriction_substatus or "correctable",
+                marketplace_id=entry.marketplace_id, policy_id=entry.policy_id,
+                policy_text=entry.policy_text, source="seller_listing_audit",
+                observed_at=observed_at, fallback=entry.to_dict(), database=database,
+            )
+            listing = upsert_discovered_listing(
+                DiscoveredListingObservation(
+                    shop_id=audit.shop_id, marketplace_id=entry.marketplace_id or "EBAY_UNKNOWN",
+                    ebay_id=entry.ebay_id, channel="api", title=entry.title, sku=entry.sku,
+                    available_quantity=entry.quantity_available, listing_format=entry.listing_format,
+                    currency=entry.currency, current_price=entry.current_price,
+                    category_name=entry.category_name, category_id=entry.category_id,
+                    image_url=entry.image_url, ebay_account_id=connection.account_id,
+                    api_model=entry.api_model, remote_state="active", raw=entry.to_dict(),
+                ), observed_at=observed_at, database=database,
+            )
+            value = listing.to_dict()
+            value.update({"remoteState": "restricted", "purged": False})
+            persisted.append(value)
+            continue
+        if entry.state == "ended_or_missing":
+            if not purge_ended:
+                persisted.append(
+                    {
+                        "shopId": audit.shop_id,
+                        "ebayId": entry.ebay_id,
+                        "marketplaceId": entry.marketplace_id,
+                        "remoteState": "unknown",
+                        "purged": False,
+                        "candidateState": entry.state,
+                    }
                 )
+                continue
             cleanup = purge_ended_listing_references(
                 audit.shop_id,
                 entry.ebay_id,
+                protection_reason="remote_ended_or_missing",
                 database=database,
             )
             record_activity_event(
@@ -470,7 +606,7 @@ def persist_seller_listing_audit(
                 ebay_account_id=connection.account_id,
                 api_model=entry.api_model,
                 remote_state=(
-                    "ended" if entry.state in {"ended_or_missing", "policy_violation"} else "active"
+                    "ended" if entry.state == "ended_or_missing" else "active"
                 ),
                 force_conflict=force_conflict,
                 raw=entry.to_dict(),

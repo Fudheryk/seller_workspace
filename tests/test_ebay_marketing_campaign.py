@@ -663,3 +663,16 @@ def test_positive_stock_publication_does_not_warn_when_enrollment_succeeds():
     )
 
     assert warning is None
+
+
+def test_ad_report_download_accepts_the_gzip_payload():
+    session = Session([Response(200, content=b"\x1f\x8bpayload")])
+    client = EbayMarketingClient(lambda force: "token", base_url="https://api.example", session=session)
+
+    payload = client.download_ad_report("EBAY_US", "321546481010")
+
+    assert payload == b"\x1f\x8bpayload"
+    headers = session.calls[0][2]["headers"]
+    assert headers["Accept"] == "*/*"
+    assert headers["X-EBAY-C-MARKETPLACE-ID"] == "EBAY_US"
+    assert session.calls[0][1].endswith("/sell/marketing/v1/ad_report/321546481010")

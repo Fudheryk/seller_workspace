@@ -35,7 +35,44 @@ function activityMeta(event) {
     .join(" · ");
 }
 
+function renderCapabilities(payload) {
+  const host = document.querySelector("#activityCapabilities");
+  if (!host) return;
+  host.replaceChildren();
+  const items = payload.capabilities?.items || [];
+  host.hidden = items.length === 0;
+  for (const item of items) {
+    const row = document.createElement("article");
+    row.className = "activity-capability";
+    const name = document.createElement("h2");
+    name.textContent = item.label || "";
+    const state = document.createElement("p");
+    state.className = `activity-capability-state ${item.state || "unverified"}`;
+    state.textContent = item.stateLabel || "Non vérifiée";
+    const text = document.createElement("p");
+    text.textContent = item.explanation || "";
+    row.append(name, state, text);
+    if (item.journalSearch) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "secondary-button";
+      button.dataset.localAction = "true";
+      button.textContent = "Voir dans le journal";
+      button.addEventListener("click", () => {
+        search.value = item.journalSearch;
+        category.value = "";
+        nature.value = "";
+        view.value = "all";
+        resetAndLoad();
+      });
+      row.append(button);
+    }
+    host.append(row);
+  }
+}
+
 function render(payload) {
+  renderCapabilities(payload);
   items.replaceChildren();
   for (const event of payload.events) {
     const article = document.createElement("article");
@@ -47,7 +84,11 @@ function render(payload) {
     identity.className = "activity-identity";
     const outcome = document.createElement("span");
     outcome.className = `activity-outcome ${event.outcome}`;
-    outcome.textContent = event.outcome === "error" ? "Erreur" : "Terminé";
+    outcome.textContent = event.outcome === "error"
+      ? "Erreur"
+      : event.outcome === "pending"
+        ? "En cours"
+        : (String(event.title || "").startsWith("Alerte close") ? "Clos" : "Terminé");
     const title = document.createElement("h2");
     title.textContent = event.title;
     const meta = document.createElement("p");
@@ -157,4 +198,9 @@ document.querySelector("#copyActivityDetail").addEventListener("click", async (e
   setTimeout(() => { event.currentTarget.textContent = "Copier le JSON"; }, 1200);
 });
 document.querySelector("#logoutButton").addEventListener("click", async () => { await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }); window.location.replace("/login"); });
+const incomingActivity = new URLSearchParams(window.location.search);
+if (incomingActivity.get("search")) search.value = incomingActivity.get("search");
+if ([...category.options].some((option) => option.value === incomingActivity.get("category"))) {
+  category.value = incomingActivity.get("category");
+}
 loadActivity();

@@ -1,7 +1,9 @@
 import pytest
 
 from projects.seller_workspace.core.database import sqlite3
-from projects.seller_workspace.services.ebay.inventory_client import EbayInventoryItemWriteResult, EbayInventoryOffer
+from projects.seller_workspace.services.ebay.inventory_client import (
+    EbayInventoryItemWriteResult, EbayInventoryOffer, EbayInventoryRequestError,
+)
 from projects.seller_workspace.services.ebay.listing.ebay_offer_service import (
     activate_offer,
     create_pending_offer,
@@ -138,6 +140,37 @@ def test_unpublished_offer_can_publish_immediately_with_audited_live_quantity(tm
         "PUBLISH_STARTED",
         "PUBLISHED_LIVE",
     ]
+
+
+def test_seller_paid_return_policy_is_used_once_when_ebay_requires_it(tmp_path):
+    repository = repo(tmp_path)
+
+    class CategoryAwareClient(Client):
+        def create_offer(self, payload, marketplace):
+            self.calls.append(("create", payload, marketplace))
+            if payload["listingPolicies"]["returnPolicyId"] == "r":
+                raise EbayInventoryRequestError(
+                    "seller-paid return required", status_code=400,
+                    error_ids=("21920443",),
+                )
+            return "offer-1"
+
+    client = CategoryAwareClient()
+    candidate = dry_run()
+    candidate = PublicationDryRun(
+        candidate.sku, candidate.inventory_item_payload, candidate.offer_payload,
+        fallback_return_policy_id="r-seller",
+    )
+
+    result = create_pending_offer(2, 5, "EBAY_FR", candidate, client, repository)
+
+    assert result.offer.offer_payload["listingPolicies"]["returnPolicyId"] == "r-seller"
+    assert [call[1]["listingPolicies"]["returnPolicyId"] for call in client.calls if call[0] == "create"] == [
+        "r", "r-seller"
+    ]
+    assert "SELLER_PAID_RETURN_POLICY_FALLBACK_APPLIED" in {
+        event["event_type"] for event in repository.events(2)
+    }
 
 
 def test_revise_listing_url_is_localized_for_seller_flow():

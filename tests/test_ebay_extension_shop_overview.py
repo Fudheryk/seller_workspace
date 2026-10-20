@@ -12,12 +12,12 @@ def test_extension_hides_shop_catalog_from_capture_and_keeps_manual_csv_import()
     assert "Produits du shop" not in html
     assert "Import Seller Hub" in html
     assert 'id="shopProducts"' in html
-    assert 'id="requestCsvExport"' in html
     assert "/api/shops/overview" in javascript
     assert "shopOverview.hidden = !manualMode" in javascript
     assert "shopProductsOutput.replaceChildren()" in javascript
     assert "shopProductsOutput.append" not in javascript
-    assert "/generateExportShop?token=" in javascript
+    assert 'id="requestCsvExport"' not in html
+    assert "/generateExportShop?token=" not in javascript
     assert "manual_csv" in javascript
     assert 'id="manualImportMarketplace"' in html
     assert 'id="manualListingFile"' in html
@@ -41,4 +41,4 @@ def test_extension_can_explicitly_associate_the_open_supplier_page():
     assert "expectedSourceId" in javascript
     assert "Aucune écriture eBay effectuée" in javascript
     assert "Annonce eBay existante, mais fiche fournisseur absente du catalogue interne" in javascript
-    assert '"version": "0.13.150"' in manifest
+    assert '"version": "0.13.151"' in manifest

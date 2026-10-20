@@ -4,6 +4,7 @@ J00,Cadrage et demarrage collecte,J00-02,P0,Tenir le tableau de priorite comme d
 J00,Cadrage et demarrage collecte,J00-03,P0,Verifier les scopes Analytics des comptes OAuth existants pour impressions et vues,"Huit scopes en place, lectures de trafic et de commandes reussies, sans nouveau secret dans le depot",FAIT,,
 J00,Cadrage et demarrage collecte,J00-04,P0,"Ouvrir les series quotidiennes absentes : impressions, vues, historique du prix de vente eBay, ventes et quantites",Releves horodates en SQLite. La disponibilite fournisseur reste dans trackings. Les jours manquants sont du rattrapage,FAIT,,
 J00,Cadrage et demarrage collecte,J00-05,P0,"Noter hypotheses, inconnues et risques de conformite",Risques ouverts notes dans la roadmap,FAIT,,
+J00,Cadrage et demarrage collecte,J00-06,P1,"Auditer l interface et le dispositif d activite existants, puis poser les conventions UI communes. Le tableau visible est une base J03-08, pas la cloture de J00-06","Six controles non confirmes : selecteur boutique reutilisable, filtres et dates communs, etats zero manquant non applicable, liens d annonces coherents, audit existant relie, tests de permissions et de navigation",A_FAIRE,,
 J01,Audit API et faisabilite,J01-01,P0,Tester le releve quotidien d impressions et de vues par annonce,"getTrafficReport, dimension LISTING, une journee. Les rapports 7 et 30 jours ne servent pas a fabriquer une serie quotidienne",FAIT,,
 J01,Audit API et faisabilite,J01-02,P0,Verifier si LISTING x DAY est possible ou si seulement des agregats existent,Une journee et des lots d annonces renvoient le detail. Une requete multi-jours n est pas utilisee comme historique,FAIT,,
 J01,Audit API et faisabilite,J01-03,P0,"Tester pagination, quotas, retards, retroactivite et dates marketplace","Lots de 200 annonces. Quota traffic_report lu : 100 appels / 24 h, 6 appels pour le shop 1. Retroactivite de deux ans. HTTP 429 erreur 2001. Journal analytics-quota.log",FAIT,,
@@ -11,6 +12,7 @@ J01,Audit API et faisabilite,J01-04,P0,"Tester Fulfillment pour commandes, annul
 J01,Audit API et faisabilite,J01-05,P1,"Tester rapports Marketing CPS : ventes attribuees, ad_fees, statut, impressions si disponibles",Un premier montant eBay observe. Aucun appel de rapport n a encore abouti,A_FAIRE,,
 J01,Audit API et faisabilite,J01-06,P0,Definir plan B si trafic journalier par annonce indisponible,Plan B non requis. Le releve journalier par annonce fonctionne. Une absence reste missing,FAIT,,
 J01,Audit API et faisabilite,J01-07,P1,Verifier possibilites et restrictions de recherche concurrentielle et de ventes observees,Reporte avec CP13. Pas de matrice avant la V1,REPORTE,,
+J01,Audit API et faisabilite,J01-08,P1,Afficher les capacites eBay reellement prouvees,Une metrique absente est expliquee par l ecran sans lecture du code,A_FAIRE,,
 J02,SQLite et collecte industrialisee,J02-01,P0,"Activer WAL, foreign_keys, busy_timeout et migrations versionnees",Base testable et migrations reversibles ou restaurees,A_FAIRE,,
 J02,SQLite et collecte industrialisee,J02-02,P0,"Ranger le trafic dans ebayListingMetricDays, sans table parallele",Impressions et vues par annonce et par jour. Aucune ventilation inventee a partir d un total,FAIT,,
 J02,SQLite et collecte industrialisee,J02-03,P0,Historiser prix titre categorie et offres fournisseur sur les tables existantes,ebayListingFieldChanges et supplierOfferChanges. Les ventes du jour sont des metriques pas encore des lignes de commande,FAIT,,
@@ -18,9 +20,13 @@ J02,SQLite et collecte industrialisee,J02-04,P0,Distinguer le taux publicitaire 
 J02,SQLite et collecte industrialisee,J02-05,P0,Implementer imports idempotents avec cle de deduplication,Deux executions d une meme journee ne dupliquent pas les metriques,FAIT,,
 J02,SQLite et collecte industrialisee,J02-06,P0,"Representer MISSING, ZERO, NOT_APPLICABLE, STALE distinctement","Qualite observed, missing ou not_applicable. Un zero eBay est observed. Un trou n est pas un zero",FAIT,,
 J02,SQLite et collecte industrialisee,J02-07,P0,"Gerer jetons, retry/backoff, limites API, logs, reprise et alertes","Le quota est consulte et un HTTP 429 est reporte. La reserve couvre le cout quotidien de toutes les boutiques actives. Une journee historique recuperee apres reinitialisation manque encore",EN_COURS,,
-J02,SQLite et collecte industrialisee,J02-08,P0,Planifier collecte quotidienne avec fuseau marketplace et UTC technique,"Cron root a 6 h 20 pour la veille UTC. La reussite du 11 octobre est attendue apres 9 h 00, pas a 6 h 20",EN_COURS,,2026-10-11
+J02,SQLite et collecte industrialisee,J02-08,P0,Planifier collecte quotidienne avec fuseau marketplace et UTC technique,"Cron root a 6 h 20. Journee due : plus ancienne journee locale terminee depuis le 2026-10-09 non validee. Le 9 octobre US reste du le lendemain si non valide. Format ISO non active. Aucun appel de validation. Reserve 20 et 29 journees jusqu au 8 octobre suspendues.",EN_COURS,,2026-10-11
 J02,SQLite et collecte industrialisee,J02-09,P0,Tester sauvegarde et restauration SQLite,Restauration integre et verifiee,A_FAIRE,,
 J02,SQLite et collecte industrialisee,J02-10,P1,Mettre en place controle de couverture par metrique,"Les 29 journees du 10 septembre au 8 octobre sont reprises, y compris le 10 septembre partiel. Une journee n est complete que pour les annonces qui existaient ce jour-la",A_FAIRE,,
+J02,SQLite et collecte industrialisee,J02-11,P1,Superviser la collecte dans Seller Workspace,Un incident de quota de 429 ou de couverture se comprend dans la supervision et s ouvre dans l activite existante. Apres une reprise reussie l historique reste et l incident n est plus courant. La reprise manuelle respecte le quota,A_FAIRE,,
+J02,SQLite et collecte industrialisee,J02-02A,P0,Auditer les metriques utilisees par le score,"Trois totaux identifies sans ventilation inventee",FAIT,,2026-10-18
+J02,SQLite et collecte industrialisee,J02-10A,P1,Auditer et borner la disponibilite reconstruite,"Fraicheur 4 h 30 par intervalle jour connu a 75 pour cent score indisponible sous 50 pour cent de jours connus",FAIT,,2026-10-18
+J02,SQLite et collecte industrialisee,J02-12,P1,Valider l extension prospective des metriques de trafic,"Huit metriques au meme appel a partir de la mise en service sans rattrapage",A_FAIRE,,
 J03,V1 diagnostic explicable,J03-01,P0,Calculer impressions par jour exploitable et vues sur periodes comparables,"CP11a. Jours observes, impressions, vues et qualite explicites, sans attendre les frais publicitaires",A_FAIRE,,
 J03,V1 diagnostic explicable,J03-02,P0,"Calculer ventes, marge contributive reelle et projetee",CP11b. La marge previsionnelle est nommee comme telle. La marge nette attend un montant publicitaire eBay,A_FAIRE,,
 J03,V1 diagnostic explicable,J03-03,P0,Historiser disponibilite fournisseur et changements de prix/contenu,Periodes de transition et indisponibilite reconnues,A_FAIRE,,
@@ -28,8 +34,14 @@ J03,V1 diagnostic explicable,J03-04,P0,"Implementer LOW_VISIBILITY, LOW_ATTRACTI
 J03,V1 diagnostic explicable,J03-05,P0,"Implementer NEGATIVE_MARGIN, SUPPLIER_RISK, DATA_MISSING, RECENT_CHANGE",Regles prioritaires testees,A_FAIRE,,
 J03,V1 diagnostic explicable,J03-06,P0,Identifier PROFIT_PROTECTED et differences REGULAR/HIGH_MARGIN/BALANCED,Vente rentable recente protegee de retrait simpliste,A_FAIRE,,
 J03,V1 diagnostic explicable,J03-07,P1,Comparer par categorie uniquement si cohortes suffisantes,Pas de percentiles trompeurs,A_FAIRE,,
-J03,V1 diagnostic explicable,J03-08,P0,Produire rapport CLI ou tableau minimal triable,"CP11a. Annonce, marketplace, jours observes, impressions, vues, ventes, disponibilite et diagnostic provisoire. Aucun retrait",A_FAIRE,,
+J03,V1 diagnostic explicable,J03-08,P0,Afficher le tableau de performance des annonces,"CP11a en lecture seule. Fiche mensuelle par annonce : titre prix et CPS compares seulement a une observation precedente, absence non reconduite, taux configure distinct des frais reels, couverture par metrique. Jour Semaine sur la date stockee, gras le week-end, gras et couleur un ferie national. Fuseau affiche, convention de journee non confirmee. Denominateur eligible a la date non valide. Marge et frais eBay indisponibles tant que CP08 et CP09 ne sont pas fiables",A_FAIRE,,
 J03,V1 diagnostic explicable,J03-09,P0,"Tester cas limites zero vs missing, listing jeune, fournisseur indisponible",Tests unitaires des decisions,A_FAIRE,,
+J03,V1 diagnostic explicable,J03-10,P1,Expliquer chaque diagnostic dans la fiche annonce,"Le classement montre les metriques, la periode, le seuil et la couverture utilises",A_FAIRE,,
+J03,V1 diagnostic explicable,J03-01A,P0,Isoler le moteur de score pur,"Aucun acces Flask SQLite ou eBay et tests unitaires des calculs",FAIT,,2026-10-18
+J03,V1 diagnostic explicable,J03-04A,P0,Produire les composantes V A C et le score partiel,"V plus C si A manque avec confiance plafonnee sans goulot ni statut fort",FAIT,,2026-10-18
+J03,V1 diagnostic explicable,J03-07A,P1,Appliquer les cohortes minimales,"Categorie marketplace a 5 sinon marketplace a 10 sinon COHORT_TOO_SMALL",FAIT,,2026-10-18
+J03,V1 diagnostic explicable,J03-10A,P1,Exposer l explication du score sans effet de bord,"Valeurs poids cohorte fenetre motifs et avertissements issus du serveur",FAIT,,2026-10-18
+J03,V1 diagnostic explicable,J03-11,P1,Separer l audit des anomalies du calcul,"Commande manuelle idempotente aucune ecriture au rendu aucun cron",FAIT,,2026-10-18
 J04,Evaluation economique du retrait,J04-01,P0,"Relever abonnement boutique, annonces incluses, frais insertion/renouvellement",Cout marginal par annonce documente,A_FAIRE,,
 J04,Evaluation economique du retrait,J04-02,P0,"Evaluer limites catalogue, cout de maintenance, erreurs fournisseur, risque compte",Cout d opportunite et risque operationnel qualifies,A_FAIRE,,
 J04,Evaluation economique du retrait,J04-03,P0,"Distinguer dormant sans cout, optimisable, a risque, deficitaire",Le diagnostic de fonctionnement reste distinct de la decision de retrait,A_FAIRE,,
@@ -37,6 +49,7 @@ J04,Evaluation economique du retrait,J04-04,P0,"Definir gates de retrait : donne
 J04,Evaluation economique du retrait,J04-05,P0,Definir 60 jours exploitables / 90 et 3 evaluations comme hypotheses a calibrer,Seuils valides sur distributions reelles,A_FAIRE,,
 J04,Evaluation economique du retrait,J04-06,P0,Construire workflow de validation humaine + reverification juste avant cloture,Aucune cloture non confirmee,A_FAIRE,,
 J04,Evaluation economique du retrait,J04-07,P1,Mesurer faux positifs et raisons de maintien,Audit des recommandations,A_FAIRE,,
+J04,Evaluation economique du retrait,J04-08,P1,Revoir les candidats au retrait dans Seller Workspace,Conserver optimiser ou marquer REMOVE_CANDIDATE exige une confirmation. Aucune cloture sans nouvelle verification,A_FAIRE,,
 J05,V2 onboarding,J05-01,P0,Creer product_candidates et identite canonique produit/variantes,Candidat lie a fournisseurs et futurs listings,A_FAIRE,,
 J05,V2 onboarding,J05-02,P0,Rechercher offres eBay comparables avec controle de correspondance,Matches notes par confiance,A_FAIRE,,
 J05,V2 onboarding,J05-03,P0,Comparer prix total livraison et conditions comparables,Benchmark horodate et echantillon qualifie,A_FAIRE,,
@@ -45,6 +58,7 @@ J05,V2 onboarding,J05-05,P0,"Verifier fournisseur, disponibilite, livraison et c
 J05,V2 onboarding,J05-06,P1,Evaluer demande par signaux observes vs proxies vs estimations,Aucune vente concurrente inventee,A_FAIRE,,
 J05,V2 onboarding,J05-07,P1,Implementer PUBLISH/TEST/REVIEW/REJECT avec justification,Decision explicable et versionnee,A_FAIRE,,
 J05,V2 onboarding,J05-08,P0,Conserver snapshot de decision et lien candidat-listing,Evaluation ex post a 30/60/90 jours,A_FAIRE,,
+J05,V2 onboarding,J05-09,P1,Qualifier un candidat depuis Seller Workspace,"PUBLISH, TEST, REVIEW et REJECT gardent leur justification et les donnees utilisees",A_FAIRE,,
 J06,V3 recherche opportunites,J06-01,P0,"Auditer acces fournisseurs, eBay recherche et droits d usage",Sources autorisees et limites explicites,A_FAIRE,,
 J06,V3 recherche opportunites,J06-02,P0,Definir familles de produits et contraintes exclusion/conformite,Univers de recherche controle,A_FAIRE,,
 J06,V3 recherche opportunites,J06-03,P0,Rechercher produits fournisseurs et dedupliquer catalogue existant,Candidats nouveaux uniquement,A_FAIRE,,
@@ -53,9 +67,11 @@ J06,V3 recherche opportunites,J06-05,P1,Mesurer concurrence et signaux de demand
 J06,V3 recherche opportunites,J06-06,P1,"Produire 3 classements REGULAR, HIGH_MARGIN, BALANCED","Frequence, marge et profit 90j separes",A_FAIRE,,
 J06,V3 recherche opportunites,J06-07,P1,Transmettre top candidats a V2 sans publication automatique,Pipeline V3 vers V2 trace,A_FAIRE,,
 J06,V3 recherche opportunites,J06-08,P1,Mesurer precision des predictions apres publication,Backtesting et amelioration,A_FAIRE,,
+J06,V3 recherche opportunites,J06-09,P1,Examiner une opportunite et la transmettre a V2,Aucune publication directe depuis V3. La qualification V2 reste obligatoire,A_FAIRE,,
 J07,Integration et pilotage,J07-01,P0,"Relier discovery_id, candidate_id, listing_id et order_lines",Tracabilite bout en bout,A_FAIRE,,
 J07,Integration et pilotage,J07-02,P0,Comparer previsions V2/V3 aux profits V1 a 30/60/90 jours,Rapport predit vs realise,A_FAIRE,,
 J07,Integration et pilotage,J07-03,P1,"Mesurer taux de survie, profit par annonce, frequence et marge par profil",KPIs par strategie,A_FAIRE,,
 J07,Integration et pilotage,J07-04,P1,Mettre en place revisions de seuils versionnees et simulations,Aucun changement silencieux,A_FAIRE,,
 J07,Integration et pilotage,J07-05,P1,Ajouter controle des droits et audit des actions destructives,Historique decisions et validations,A_FAIRE,,
 J07,Integration et pilotage,J07-06,P1,"Formaliser procedures incidents, sauvegardes et supervision",Exploitation reproductible,A_FAIRE,,
+J07,Integration et pilotage,J07-07,P1,Suivre un produit de la decouverte jusqu au profit,"Resultats a 30, 60 et 90 jours, ecart prevision-reel et decisions prises lisibles sur un meme parcours",A_FAIRE,,

@@ -135,7 +135,8 @@ function channelLabel(value) {
   const labels = {
     api: "API",
     api_pending_oauth: "API pending",
-    connected_csv: "Connected CSV",
+    connected_csv: "API read-only",
+    api_read_only: "API read-only",
     manual_csv: "Manual CSV",
   };
   return labels[value] || String(value || "Unknown").replaceAll("_", " ");

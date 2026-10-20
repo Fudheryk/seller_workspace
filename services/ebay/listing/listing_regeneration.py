@@ -20,6 +20,7 @@ from projects.seller_workspace.services.ebay.listing.repository import canonical
 from projects.seller_workspace.services.ebay.listing.schema import initialize_listing_regeneration_log_schema
 from projects.seller_workspace.services.ebay.listing.url_identity import parse_ebay_listing_url
 from projects.seller_workspace.services.ebay.listing_routes import get_listing_routes
+from projects.seller_workspace.services.ebay.listing_start_time import remember_ebay_listing_start
 from projects.seller_workspace.services.ebay.service import get_ebay_marketplace_site_id
 from projects.seller_workspace.services.ebay.taxonomy.resolver import LazyTaxonomyResolver
 
@@ -179,6 +180,19 @@ def resolve_listing_for_regeneration(
         except (EbayApiError, EbayConfigurationError):
             live = None
     if live is not None:
+        if str(getattr(live, "start_time", "") or "").strip():
+            try:
+                remember_ebay_listing_start(
+                    shop_id,
+                    ebay_id,
+                    live.start_time,
+                    source_api="trading",
+                    source_field="Item.ListingDetails.StartTime",
+                    marketplace_id=marketplace_id,
+                    database=database,
+                )
+            except (sqlite3.Error, OSError, ValueError):
+                pass
         current = {
             "title": live.title,
             "description": live.description_text,
@@ -433,6 +447,36 @@ def _category_transition_item(
     return transitional
 
 
+def _remember_offer_start(offer: dict, ebay_id: str, marketplace_id: str) -> None:
+    listing = offer.get("listing") if isinstance(offer.get("listing"), dict) else {}
+    start_time = str(listing.get("listingStartDate") or "").strip()
+    if not start_time:
+        return
+    try:
+        remember_ebay_listing_start(
+            _shop_id_for_listing(str(listing.get("listingId") or ebay_id)),
+            str(listing.get("listingId") or ebay_id),
+            start_time,
+            source_api="inventory",
+            source_field="listing.listingStartDate",
+            marketplace_id=str(offer.get("marketplaceId") or marketplace_id),
+            listing_status=str(listing.get("listingStatus") or offer.get("status") or ""),
+        )
+    except (sqlite3.Error, OSError, ValueError):
+        pass
+
+
+def _shop_id_for_listing(ebay_id: str) -> int:
+    with sqlite3.connect(DATABASE) as conn:
+        row = conn.execute(
+            "SELECT shopId FROM ebayDiscoveredListings WHERE ebayId=? LIMIT 1",
+            (str(ebay_id),),
+        ).fetchone()
+    if row is None:
+        raise ValueError("listing shop is unknown")
+    return int(row[0])
+
+
 def apply_listing_content_revision(
     *,
     api_model: str,
@@ -453,6 +497,7 @@ def apply_listing_content_revision(
             raise ListingContractError("inventory regeneration requires sku, offerId and Inventory client")
         existing_item = inventory_client.get_inventory_item(sku, marketplace_id)
         existing_offer = inventory_client.get_offer_document(offer_id, marketplace_id)
+        _remember_offer_start(existing_offer, ebay_id, marketplace_id)
         item_payload, offer_payload = merge_inventory_revision(existing_item, existing_offer, dry_run)
         current_category = str(existing_offer.get("categoryId") or "").strip()
         target_category = str(offer_payload.get("categoryId") or "").strip()

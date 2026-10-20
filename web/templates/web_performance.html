@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <title>Performance · eBay Seller Workspace</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='web_auth.css') }}">
+    {% include "web_ui_boot.html" %}
+  </head>
+  <body class="dashboard-page aspects-page" data-shop-id="{{ shop_id }}" data-shop-name="{{ shop_name }}">
+    <header class="app-header">
+      <a class="wordmark compact" href="{{ url_for('web_auth_api.dashboard_page') }}"><span class="shield" aria-hidden="true">◆</span><span>Seller Workspace</span></a>
+      <div class="account-actions"><span class="account-email">{{ user.email }}</span><button id="logoutButton" class="secondary-button" type="button">Log out</button></div>
+    </header>
+    <div class="workspace-shell">
+      <nav class="workspace-nav" aria-label="Main navigation">
+        <a href="{{ url_for('web_auth_api.shop_overview_page', shop_id=shop_id) }}">Overview</a>
+        <a href="{{ url_for('web_auth_api.listings_page', shop_id=shop_id) }}">Listings</a>
+        <a href="{{ url_for('web_auth_api.review_page', shop_id=shop_id) }}">Review</a>
+        <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}">Aspects</a>
+        <a href="{{ url_for('web_auth_api.performance_page', shop_id=shop_id) }}" aria-current="page">Performance</a>
+        <a href="{{ url_for('web_auth_api.alerts_page', shop_id=shop_id) }}">Alerte</a>
+        <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}">Audit</a>
+        <a href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}">Settings</a>
+      </nav>
+      <main class="workspace-main">
+        <div class="page-heading"><div><h1>Performance des annonces</h1><p id="performancePageStatus">Chargement du shop #{{ shop_id }}…</p></div><button id="refreshPerformance" class="secondary-button" type="button" data-local-action>Actualiser</button></div>
+        <section id="performanceBrowse" class="aspect-metrics" aria-labelledby="performanceMetricsTitle">
+          <p id="performanceLocale" class="muted-copy"></p>
+          <p id="performanceCoverage" class="muted-copy"></p>
+          <div id="performanceMarketplaceSummary" class="aspect-marketplace-summary"></div>
+          <div class="aspect-explorer-tools performance-tools">
+            <label class="performance-field performance-filter-search"><span>Recherche</span><input id="performanceSearch" type="search" placeholder="Titre ou Item ID…" aria-label="Filtrer les annonces"></label>
+            <label class="performance-field performance-filter-market"><span>Marketplace</span><select id="performanceMarketplace" aria-label="Marketplace"><option value="">Toutes</option></select></label>
+            <div class="performance-day performance-filter-start"><label for="performanceStartDay">Du</label><input id="performanceStartDay" type="date" aria-label="Début de la période"></div>
+            <div class="performance-day performance-filter-end"><label for="performanceEndDay">Au</label><input id="performanceEndDay" type="date" aria-label="Fin de la période"></div>
+            <div class="performance-day performance-filter-quick"><label for="performanceDay">Journée rapide</label><select id="performanceDay" aria-label="Choisir une seule journée"></select></div>
+            <div class="performance-day performance-filter-refunds"><label for="performanceRefundAttachment">Remboursements</label><select id="performanceRefundAttachment" aria-label="Rattachement des remboursements"><option value="sale">Rattachés à la date de vente</option><option value="refund" disabled>Par date de remboursement — disponible après synchronisation</option></select></div>
+          </div>
+          <div class="performance-table-toolbar">
+            <div class="performance-score-legend" aria-label="Lecture du score"><span><i class="low"></i>Faible</span><span><i class="medium"></i>Moyen</span><span><i class="high"></i>Fort</span><small>Score relatif à la cohorte</small></div>
+            <div class="performance-view-switch"><span id="performanceViewLabel">Vue essentielle</span><button id="performanceDetailToggle" class="secondary-button" type="button" data-local-action aria-pressed="false">Afficher les détails</button></div>
+          </div>
+          <div class="table-scroll aspect-detail-scroll"><table class="performance-daily-table is-compact"><thead><tr><th rowspan="2">Annonce</th><th rowspan="2">Marketplace</th><th rowspan="2" title="LISTING_IMPRESSION_TOTAL : recherche et boutique du vendeur. Ce n’est pas le total général du Seller Hub.">Impressions recherche + boutique</th><th rowspan="2">Vues</th><th rowspan="2" data-rate="ordered" title="Quantité commandée sur la journée UTC. Elle reste visible si la commande est remboursée plus tard.">Unités commandées</th><th rowspan="2" data-rate="net" title="Quantité encore comptée après une annulation, ou après une quantité remboursée explicitement indiquée. Un remboursement uniquement monétaire ne réduit pas cette quantité. Journée UTC.">Unités nettes</th><th rowspan="2" data-rate="cancelled" title="Annulations de la journée UTC de commande. Une commande annulée n’est pas comptée comme remboursée.">Unités annulées</th><th colspan="2" title="Rattachés à la date de vente par défaut. Montant manquant tant que la collecte n’est pas validée.">Remboursements</th><th rowspan="2" data-rate="views" title="Ratio interne, pas le CTR eBay. Vues de la fiche divisées par les impressions recherche + boutique. Les vues comptent aussi d’autres emplacements : ce ratio peut dépasser 100 % ou être non applicable alors que les impressions totales sont positives.">Vues / rech. + boutique</th><th rowspan="2" data-rate="conversion" title="Unités vendues par vue. Non comparable tant que les ventes sont en journée UTC et les vues sur une autre fenêtre. Une commande peut contenir plusieurs unités.">Taux de conversion</th></tr><tr><th data-rate="refunded-units" title="Quantités remboursées connues. Un remboursement partiel en argent ne réduit pas cette quantité. Manquant si aucun montant fiable n’est collecté.">Unités remboursées</th><th data-rate="refunded-amount" title="Somme des remboursements attribués aux ventes de la journée. Manquant si aucun montant fiable. Pas un zéro. Les devises ne sont pas additionnées dans Toutes.">Montant remboursé</th></tr></thead><tbody id="performanceRows"></tbody></table></div>
+          <p id="performanceFilterCount" class="muted-copy"></p>
+          <button id="performanceMore" class="secondary-button" type="button" data-local-action hidden>Afficher la suite</button>
+          <p id="performanceEmpty" class="muted-copy" hidden>Aucune journée de performance enregistrée.</p>
+        </section>
+        <section id="performanceSheet" class="aspect-metrics" hidden>
+          <div class="aspect-heading"><div><h2 id="performanceSheetTitle">Performance du mois</h2><p id="performanceSheetIdentity" class="muted-copy"></p></div><button id="performanceSheetBack" class="secondary-button" type="button" data-local-action>Retour au tableau</button></div>
+          <p><a id="performancePriceAudit" href="">Journal de l’annonce</a></p>
+          <h3>Chronologie des modifications</h3>
+          <p class="muted-copy">Les dates sont celles des observations. Elles n’établissent pas qu’un changement a causé l’évolution des performances.</p>
+          <ol id="performanceChanges"></ol>
+          <div class="aspect-explorer-tools performance-sheet-tools">
+            <select id="performanceSheetListing" aria-label="Annonce du produit"></select>
+            <div class="performance-day"><button id="performanceMonthPrev" class="secondary-button" type="button" data-local-action>Mois précédent</button><label for="performanceMonth">Mois UTC</label><input id="performanceMonth" type="month" aria-label="Mois UTC"><button id="performanceMonthNext" class="secondary-button" type="button" data-local-action>Mois suivant</button></div>
+          </div>
+          <div class="aspect-marketplace-summary" id="performanceMonthSummary"></div>
+          <p id="performanceMonthCoverage" class="muted-copy"></p>
+          <p id="performanceRefundSync" class="muted-copy"></p>
+          <div class="table-scroll"><table><thead><tr><th rowspan="2" title="Date demandée et stockée. Les impressions suivront la journée civile du fuseau marketplace. Les ventes et la dépense pub restent une journée UTC.">Jour</th><th rowspan="2" title="Jour de la semaine de la date stockée : L, M, Me, J, V, S, D. Gras le week-end. Gras et couleur un jour férié national de la marketplace.">Jour Semaine</th><th colspan="2" title="Journée civile du fuseau de la marketplace. Pas encore confirmée par un appel eBay.">Impressions recherche + boutique et vues · journée locale</th><th colspan="4" title="Journée UTC. Ce n’est pas la journée civile des impressions.">Ventes · journée UTC</th><th colspan="3" title="Remboursements rattachés à la date de vente. La source financière n’est pas synchronisée : ce n’est pas un zéro.">Remboursements</th><th colspan="4">Prix et publicité</th><th colspan="3">Produit et fournisseur</th><th colspan="2" title="Mêmes règles que le tableau du jour.">Ratios</th></tr><tr><th title="LISTING_IMPRESSION_TOTAL : recherche et boutique du vendeur, pas le total général du Seller Hub.">Rech. + boutique</th><th>Vues</th><th>Unités commandées</th><th>Unités nettes</th><th>Montant</th><th title="Frais de vente eBay constatés. Ce n’est pas la dépense publicitaire. Aucun montant n’est affiché tant qu’eBay ne le fournit pas. Une journée sans vente ne devient pas zéro. Période UTC.">Frais de vente</th><th title="Quantités remboursées connues. Un remboursement partiel en argent ne réduit pas cette quantité.">Unités remboursées</th><th title="Montant remboursé rattaché à la vente. Manquant si aucun montant fiable. Un clic ouvre l’historique des opérations.">Montant remboursé</th><th title="Date du dernier remboursement de la vente de cette ligne.">Dernier remboursement</th><th>Prix</th><th title="Quantité de l’annonce enregistrée lors d’un changement de stock.">Stock</th><th>CPS</th><th title="Montant publicitaire constaté par eBay sur la journée UTC. Ce n’est pas le taux CPS et ce n’est pas la journée locale des impressions.">Dépense pub</th><th>Titre</th><th>Dispo</th><th>Coût</th><th title="Ratio interne, pas le CTR eBay. Vues de la fiche divisées par les impressions recherche + boutique. Les vues comptent aussi d’autres emplacements : ce ratio peut dépasser 100 % ou être non applicable alors que les impressions totales sont positives.">Vues / rech. + boutique</th><th title="Unités commandées / vues. Non comparable tant que les ventes sont en journée UTC et les vues sur une autre fenêtre.">Taux de conversion</th></tr></thead><tbody id="performanceMonthRows"></tbody></table></div>
+        </section>
+      </main>
+    </div>
+    {% include "web_ui_scripts.html" %}
+    <script src="{{ url_for('static', filename='web_ebay_links.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='web_performance.js') }}" defer></script>
+  </body>
+</html>

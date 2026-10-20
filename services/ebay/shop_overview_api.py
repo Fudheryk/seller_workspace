@@ -13,13 +13,18 @@ from flask import Blueprint, current_app, jsonify, request
 
 from projects.seller_workspace.core.database import DATABASE, configure_database_concurrency, sqlite3
 from projects.seller_workspace.services.ebay.accounts import (
+    configure_shop_api,
     create_connect_grant,
+    get_connected_shop_marketplace,
     get_shop_connection,
     get_shop_enrollment_discovery,
     schedule_shop_enrollment_discovery,
     validate_encryption_configuration,
 )
-from projects.seller_workspace.services.ebay.api_migration import get_api_migration_state
+from projects.seller_workspace.services.ebay.api_migration import (
+    ensure_api_activation_allowed,
+    get_api_migration_state,
+)
 from projects.seller_workspace.services.ebay.api_cutover import get_api_cutover_pilot
 from projects.seller_workspace.services.ebay.activity import (
     ActivityError,
@@ -30,7 +35,10 @@ from projects.seller_workspace.services.ebay.activity import (
     list_activity_events,
     record_activity_event,
 )
-from projects.seller_workspace.services.ebay.automatic_sync import get_automatic_sync_settings
+from projects.seller_workspace.services.ebay.automatic_sync import (
+    configure_automatic_sync,
+    get_automatic_sync_settings,
+)
 from projects.seller_workspace.services.ebay.client import EbayApiError, EbayConfigurationError
 from projects.seller_workspace.services.ebay.config import load_ebay_oauth_config
 from projects.seller_workspace.services.ebay.listing.capture_api import (
@@ -66,9 +74,17 @@ from projects.seller_workspace.services.ebay.listing.schema import (
     SHOP_PRICING_SCHEMA,
     SHOP_PUBLICATION_SETTINGS_SCHEMA,
 )
-from projects.seller_workspace.services.ebay.listing.seller_config import get_enabled_seller_marketplace_configs
+from projects.seller_workspace.services.ebay.listing.readiness import check_seller_readiness
+from projects.seller_workspace.services.ebay.listing.seller_config import (
+    SellerMarketplaceConfig,
+    get_enabled_seller_marketplace_configs,
+    get_seller_marketplace_config,
+    save_seller_marketplace_config,
+)
 from projects.seller_workspace.services.ebay.listing.item_location import (
     configure_marketplace_item_location,
+    get_marketplace_item_location,
+    import_existing_marketplace_item_location,
     list_marketplace_item_locations,
 )
 from projects.seller_workspace.services.ebay.listing.compliance import (
@@ -106,7 +122,9 @@ from projects.seller_workspace.services.ebay.selling_limit import (
     save_selling_limit_guard,
 )
 from projects.seller_workspace.services.ebay.listing.shop_settings import (
+    ShopIntegrationSettings,
     get_shop_integration_settings,
+    save_shop_integration_settings,
 )
 from projects.seller_workspace.services.ebay.manual_listing_import import (
     MAX_IMPORT_BYTES,
@@ -161,7 +179,11 @@ from projects.seller_workspace.services.ebay.source_listing_association import (
     confirm_source_listing_association,
     preview_source_listing_association,
 )
-from projects.seller_workspace.services.ebay.shop_mode import MANUAL_CSV, get_shop_integration_mode
+from projects.seller_workspace.services.ebay.shop_mode import (
+    MANUAL_CSV,
+    configure_shop_integration_mode,
+    get_shop_integration_mode,
+)
 from projects.seller_workspace.services.ebay.shop_preferences import get_shop_preferences, save_default_marketplace
 from projects.seller_workspace.services.ebay.review_queue import ReviewQueueError, list_review_items
 from projects.seller_workspace.services.ebay.taxonomy.client import EbayTaxonomyClient
@@ -350,6 +372,171 @@ def shop_onboarding_connect():
     return _cors(jsonify({"ok": True, "connected": False, "connectUrl": url, "expiresAt": expires_at}))
 
 
+@shop_overview_api.route(
+    "/api/shops/onboarding/status", methods=["POST"], provide_automatic_options=False
+)
+def shop_onboarding_status():
+    payload = request.get_json(silent=True)
+    shop_id = payload.get("shopId") if isinstance(payload, dict) else None
+    if isinstance(shop_id, bool) or not isinstance(shop_id, int) or shop_id <= 0:
+        return _error("shopId must be a positive integer", 400)
+    if not _authorized_shop(shop_id):
+        return _error("invalid shop credentials", 401)
+    return _cors(jsonify({"ok": True, **_onboarding_status_payload(shop_id, _database())}))
+
+
+@shop_overview_api.route(
+    "/api/shops/onboarding/marketplace-config",
+    methods=["POST"],
+    provide_automatic_options=False,
+)
+def shop_onboarding_marketplace_config():
+    payload = request.get_json(silent=True)
+    shop_id = payload.get("shopId") if isinstance(payload, dict) else None
+    if isinstance(shop_id, bool) or not isinstance(shop_id, int) or shop_id <= 0:
+        return _error("shopId must be a positive integer", 400)
+    if not _authorized_shop(shop_id):
+        return _error("invalid shop credentials", 401)
+    marketplace_id = str(payload.get("marketplaceId") or "").strip().upper()
+    if marketplace_id not in SUPPORTED_MARKETPLACES:
+        return _error("a supported marketplaceId is required", 400)
+    try:
+        connection = get_shop_connection(shop_id, database=str(_database()))
+        if connection is None:
+            raise EbayConfigurationError("Connect the eBay seller account first")
+        readiness = check_seller_readiness(
+            shop_id, marketplace_id=marketplace_id, database=str(_database())
+        )
+        if not readiness.ready:
+            raise ListingContractError(
+                "Create the missing eBay seller resources first: "
+                + ", ".join(readiness.missing)
+            )
+        selected = {
+            "payment": str(payload.get("paymentPolicyId") or "").strip(),
+            "fulfillment": str(payload.get("fulfillmentPolicyId") or "").strip(),
+            "return": str(payload.get("returnPolicyId") or "").strip(),
+            "fallback_return": str(payload.get("fallbackReturnPolicyId") or "").strip(),
+            "location": str(payload.get("inventoryLocationKey") or "").strip(),
+        }
+        _require_onboarding_resource("payment policy", selected["payment"], readiness.payment_policies)
+        _require_onboarding_resource(
+            "fulfillment policy", selected["fulfillment"], readiness.fulfillment_policies
+        )
+        _require_onboarding_resource("return policy", selected["return"], readiness.return_policies)
+        _require_onboarding_resource(
+            "fallback return policy", selected["fallback_return"], readiness.return_policies
+        )
+        _require_return_payer(readiness.return_policies, selected["return"], "BUYER")
+        _require_return_payer(
+            readiness.return_policies, selected["fallback_return"], "SELLER"
+        )
+        enabled_locations = tuple(
+            value for value in readiness.inventory_locations if value.status in {None, "ENABLED"}
+        )
+        _require_onboarding_resource(
+            "enabled inventory location", selected["location"], enabled_locations
+        )
+        before = get_seller_marketplace_config(
+            connection.account_id, marketplace_id, database=_database()
+        )
+        saved = save_seller_marketplace_config(
+            SellerMarketplaceConfig(
+                ebay_account_id=connection.account_id,
+                marketplace_id=marketplace_id,
+                payment_policy_id=selected["payment"],
+                fulfillment_policy_id=selected["fulfillment"],
+                return_policy_id=selected["return"],
+                inventory_location_key=selected["location"],
+                enabled=True,
+                fallback_return_policy_id=selected["fallback_return"],
+            ),
+            database=_database(),
+        )
+        preferences = get_shop_preferences(shop_id, database=_database())
+        if not preferences.default_marketplace_id:
+            save_default_marketplace(
+                shop_id,
+                marketplace_id,
+                available_marketplace_ids=_available_marketplace_ids(shop_id, _database()),
+                database=_database(),
+            )
+        record_activity_event(
+            shop_id,
+            "settings",
+            "ebay_marketplace_onboarding_configured",
+            "eBay marketplace onboarding configured",
+            marketplace_id=marketplace_id,
+            source="seller_web",
+            actor="user",
+            before=(before.__dict__ if before else {}),
+            after=saved.__dict__,
+            database=_database(),
+        )
+    except (EbayApiError, EbayConfigurationError, ListingContractError, ValueError) as exc:
+        return _error(str(exc), 400)
+    return _cors(jsonify({"ok": True, **_onboarding_status_payload(shop_id, _database())}))
+
+
+@shop_overview_api.route(
+    "/api/shops/onboarding/activate-api",
+    methods=["POST"],
+    provide_automatic_options=False,
+)
+def shop_onboarding_activate_api():
+    payload = request.get_json(silent=True)
+    shop_id = payload.get("shopId") if isinstance(payload, dict) else None
+    if isinstance(shop_id, bool) or not isinstance(shop_id, int) or shop_id <= 0:
+        return _error("shopId must be a positive integer", 400)
+    if not _authorized_shop(shop_id):
+        return _error("invalid shop credentials", 401)
+    if payload.get("confirmation") != f"ENABLE-API-WRITES-{shop_id}":
+        return _error("Explicit API write confirmation is required", 400)
+    try:
+        status = _onboarding_status_payload(shop_id, _database())
+        if not status["canActivateApiWrites"]:
+            remaining = [
+                step["label"] for step in status["steps"] if step["state"] != "complete"
+            ]
+            raise EbayConfigurationError(
+                "Complete every onboarding prerequisite first: " + ", ".join(remaining)
+            )
+        ensure_api_activation_allowed(shop_id, database=_database())
+        configure_shop_integration_mode(shop_id, "api", database=_database())
+        configure_shop_api(
+            shop_id,
+            True,
+            "api",
+            max_updates_per_run=50,
+            allow_zero_quantity=True,
+            database=str(_database()),
+        )
+        configure_automatic_sync(shop_id, True, database=_database())
+        save_shop_integration_settings(
+            ShopIntegrationSettings(shop_id=shop_id, integration_validated=True),
+            database=_database(),
+        )
+        record_activity_event(
+            shop_id,
+            "settings",
+            "ebay_api_writes_enabled",
+            "eBay API writes enabled after onboarding validation",
+            source="seller_web",
+            actor="user",
+            before={"apiEnabled": False},
+            after={
+                "apiEnabled": True,
+                "automaticPriceStockEnabled": True,
+                "maxUpdatesPerRun": 50,
+                "allowZeroQuantity": True,
+            },
+            database=_database(),
+        )
+    except (EbayApiError, EbayConfigurationError, ListingContractError, ValueError) as exc:
+        return _error(str(exc), 400)
+    return _cors(jsonify({"ok": True, **_onboarding_status_payload(shop_id, _database())}))
+
+
 @shop_overview_api.route("/api/shops/onboarding/default-marketplace", methods=["PUT"])
 def shop_onboarding_default_marketplace():
     payload = request.get_json(silent=True)
@@ -525,6 +712,70 @@ def shop_settings():
                     raw_stock.get("defaultStockMode", "Suiveur"),
                     database=_database(),
                 )
+        raw_business_policies = payload.get("businessPolicies")
+        if raw_business_policies is not None:
+            if not isinstance(raw_business_policies, list):
+                raise ListingContractError("businessPolicies must be an array")
+            if connection is None:
+                raise ListingContractError("connect the shop to eBay before saving policies")
+            for raw_policies in raw_business_policies:
+                if not isinstance(raw_policies, dict):
+                    raise ListingContractError("each business policy setting must be an object")
+                marketplace_id = str(raw_policies.get("marketplaceId") or "").strip().upper()
+                if marketplace_id not in SUPPORTED_MARKETPLACES:
+                    raise ListingContractError("Select a supported policy marketplace")
+                readiness = check_seller_readiness(
+                    shop_id, marketplace_id=marketplace_id, database=str(_database())
+                )
+                payment_id = str(raw_policies.get("paymentPolicyId") or "").strip()
+                fulfillment_id = str(raw_policies.get("fulfillmentPolicyId") or "").strip()
+                return_id = str(raw_policies.get("returnPolicyId") or "").strip()
+                fallback_id = str(raw_policies.get("fallbackReturnPolicyId") or "").strip()
+                _require_onboarding_resource("payment policy", payment_id, readiness.payment_policies)
+                _require_onboarding_resource(
+                    "fulfillment policy", fulfillment_id, readiness.fulfillment_policies
+                )
+                _require_onboarding_resource("return policy", return_id, readiness.return_policies)
+                _require_onboarding_resource(
+                    "fallback return policy", fallback_id, readiness.return_policies
+                )
+                _require_return_payer(readiness.return_policies, return_id, "BUYER")
+                _require_return_payer(readiness.return_policies, fallback_id, "SELLER")
+                current = get_seller_marketplace_config(
+                    connection.account_id, marketplace_id, database=_database()
+                )
+                if current is None:
+                    raise ListingContractError(
+                        f"Complete onboarding for {marketplace_id} before changing its policies"
+                    )
+                updated_config = SellerMarketplaceConfig(
+                    ebay_account_id=connection.account_id,
+                    marketplace_id=marketplace_id,
+                    payment_policy_id=payment_id,
+                    fulfillment_policy_id=fulfillment_id,
+                    return_policy_id=return_id,
+                    inventory_location_key=current.inventory_location_key,
+                    enabled=current.enabled,
+                    fallback_return_policy_id=fallback_id,
+                )
+                if updated_config != current:
+                    save_seller_marketplace_config(
+                        updated_config,
+                        database=_database(),
+                    )
+                    record_activity_event(
+                        shop_id,
+                        "settings",
+                        "ebay_business_policies_updated",
+                        "eBay Business Policies updated",
+                        marketplace_id=marketplace_id,
+                        source="web_settings",
+                        actor="user",
+                        before=current.__dict__,
+                        after=updated_config.__dict__,
+                        details={"fallbackUse": "ebay_category_requirement_21920443"},
+                        database=_database(),
+                    )
         current_pricing = get_shop_listing_pricing(shop_id, database=_database())
         pricing_mode = payload.get("defaultPricingMode")
         if pricing_mode in {None, ""}:
@@ -588,7 +839,7 @@ def shop_settings():
             )
         if cursor.rowcount != 1:
             raise ListingContractError("unable to update shop parameters")
-    except (ListingContractError, TypeError, ValueError) as exc:
+    except (EbayApiError, EbayConfigurationError, ListingContractError, TypeError, ValueError) as exc:
         return _error(str(exc), 400)
     after = _shop_settings_payload(shop_id, _database())
     record_activity_event(
@@ -604,6 +855,44 @@ def shop_settings():
         database=_database(),
     )
     return _cors(jsonify({"ok": True, **after}))
+
+
+@shop_overview_api.route("/api/shops/settings/business-policies", methods=["GET"])
+def shop_business_policies():
+    try:
+        shop_id = int(request.args.get("shopId"))
+    except (TypeError, ValueError):
+        return _error("shopId must be a positive integer", 400)
+    if shop_id <= 0 or not _authorized_shop(shop_id):
+        return _error("invalid shop credentials", 401)
+    connection = get_shop_connection(shop_id, database=str(_database()))
+    if connection is None:
+        return _cors(jsonify({"ok": True, "shopId": shop_id, "marketplaces": []}))
+    values = []
+    for marketplace_id in sorted(SUPPORTED_MARKETPLACES):
+        config = get_seller_marketplace_config(
+            connection.account_id, marketplace_id, database=_database()
+        )
+        try:
+            readiness = check_seller_readiness(
+                shop_id, marketplace_id=marketplace_id, database=str(_database())
+            )
+            values.append({
+                "marketplaceId": marketplace_id,
+                "configured": config.__dict__ if config else None,
+                "paymentPolicies": [value.__dict__ for value in readiness.payment_policies],
+                "fulfillmentPolicies": [value.__dict__ for value in readiness.fulfillment_policies],
+                "returnPolicies": [value.__dict__ for value in readiness.return_policies],
+                "error": None,
+            })
+        except (EbayApiError, EbayConfigurationError, ValueError) as exc:
+            values.append({
+                "marketplaceId": marketplace_id,
+                "configured": config.__dict__ if config else None,
+                "paymentPolicies": [], "fulfillmentPolicies": [], "returnPolicies": [],
+                "error": str(exc),
+            })
+    return _cors(jsonify({"ok": True, "shopId": shop_id, "marketplaces": values}))
 
 
 @shop_overview_api.route(
@@ -657,6 +946,9 @@ def shop_activity():
         )
         nature_counts = activity_nature_counts(shop_id, database=_database())
         view_counts = activity_view_counts(shop_id, database=_database())
+        from projects.seller_workspace.services.ebay.performance_collection import describe_proven_capabilities
+
+        capabilities = describe_proven_capabilities(shop_id, database=_database())
     except (ActivityError, DiscoveredListingError) as exc:
         return _error(str(exc), 400)
     except sqlite3.OperationalError as exc:
@@ -670,6 +962,7 @@ def shop_activity():
             "events": [event.to_summary_dict() for event in events],
             "natureCounts": nature_counts,
             "viewCounts": view_counts,
+            "capabilities": capabilities,
             "pagination": {
                 "limit": limit,
                 "offset": offset,
@@ -711,6 +1004,139 @@ def shop_aspects():
             }
         )
     )
+
+
+@shop_overview_api.post("/api/shops/performance")
+def shop_performance():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _error("a JSON object is required", 400)
+    shop_id = payload.get("shopId")
+    if isinstance(shop_id, bool) or not isinstance(shop_id, int) or shop_id <= 0:
+        return _error("shopId must be a positive integer", 400)
+    if not _authorized_shop(shop_id):
+        return _error("invalid shop credentials", 401)
+    limit = payload.get("limit", 50)
+    offset = payload.get("offset", 0)
+    if any(isinstance(value, bool) or not isinstance(value, int) for value in (limit, offset)):
+        return _error("limit and offset must be integers", 400)
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        PerformanceCollectionError,
+        list_shop_day_performance,
+        list_shop_period_performance,
+    )
+
+    try:
+        start_day = str(payload.get("startDay") or "").strip()
+        end_day = str(payload.get("endDay") or "").strip()
+        common = {
+            "marketplace_id": str(payload.get("marketplaceId") or ""),
+            "search": str(payload.get("search") or ""),
+            "limit": limit,
+            "offset": offset,
+            "database": _database(),
+            "refund_attachment": str(payload.get("refundAttachment") or "sale"),
+            "sort_by": str(payload.get("sortBy") or ""),
+            "sort_direction": str(payload.get("sortDirection") or "asc"),
+        }
+        if start_day and end_day and (start_day != end_day or common["sort_by"]):
+            page = list_shop_period_performance(
+                shop_id,
+                start_day=start_day,
+                end_day=end_day,
+                force_refresh=payload.get("forceRefresh") is True,
+                **common,
+            )
+        else:
+            selected_day = start_day or end_day or str(payload.get("day") or "") or None
+            daily_common = {key: value for key, value in common.items() if key not in {"sort_by", "sort_direction"}}
+            page = list_shop_day_performance(shop_id, day=selected_day, **daily_common)
+            if page["day"]:
+                scored = list_shop_period_performance(
+                    shop_id,
+                    start_day=page["day"],
+                    end_day=page["day"],
+                    marketplace_id=common["marketplace_id"],
+                    search=common["search"],
+                    limit=limit,
+                    offset=offset,
+                    database=_database(),
+                    refund_attachment=common["refund_attachment"],
+                    sort_by=common["sort_by"],
+                    sort_direction=common["sort_direction"],
+                    force_refresh=payload.get("forceRefresh") is True,
+                )
+                score_by_id = {
+                    row["ebayId"]: row.get("diagnosticScore") for row in scored["rows"]
+                }
+                for row in page["rows"]:
+                    row["diagnosticScore"] = score_by_id.get(row["ebayId"], {
+                        "state": "insufficient_data", "label": "—",
+                    })
+                page["period"] = scored["period"]
+    except PerformanceCollectionError as exc:
+        return _error(str(exc), 400)
+    except sqlite3.OperationalError as exc:
+        if "locked" in str(exc).lower():
+            return _error("Performance is temporarily busy; retry shortly.", 503)
+        raise
+    total = int(page["total"])
+    return _cors(
+        jsonify(
+            {
+                "ok": True,
+                "shopId": shop_id,
+                "day": page["day"],
+                "days": page["days"],
+                "period": page.get("period"),
+                "summary": page["summary"],
+                "aggregate": page.get("aggregate"),
+                "refundAttachment": page.get("refundAttachment") or "sale",
+                "refunds": page.get("refunds"),
+                "rows": page["rows"],
+                "cache": page.get("cache"),
+                "pagination": {
+                    "limit": page["limit"],
+                    "offset": page["offset"],
+                    "total": total,
+                    "hasMore": page["offset"] + len(page["rows"]) < total,
+                },
+            }
+        )
+    )
+
+
+@shop_overview_api.post("/api/shops/performance/month")
+def shop_performance_month():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _error("a JSON object is required", 400)
+    shop_id = payload.get("shopId")
+    if isinstance(shop_id, bool) or not isinstance(shop_id, int) or shop_id <= 0:
+        return _error("shopId must be a positive integer", 400)
+    if not _authorized_shop(shop_id):
+        return _error("invalid shop credentials", 401)
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        PerformanceCollectionError,
+        listing_month_performance,
+    )
+
+    try:
+        page = listing_month_performance(
+            shop_id,
+            str(payload.get("ebayId") or ""),
+            str(payload.get("month") or ""),
+            database=_database(),
+        )
+    except PerformanceCollectionError as exc:
+        return _error(str(exc), 400)
+    except sqlite3.OperationalError as exc:
+        if "locked" in str(exc).lower():
+            return _error("Performance is temporarily busy; retry shortly.", 503)
+        raise
+    if page is None:
+        return _error("listing was not found for this shop", 404)
+    return _cors(jsonify({"ok": True, "shopId": shop_id, **page}))
 
 
 @shop_overview_api.post("/api/shops/activity/detail")
@@ -1197,9 +1623,16 @@ def shop_listings_sync():
     }
     if not sync_all and not requested_ids:
         return _error("select at least one listing", 400)
+    force_scrape = payload.get("forceScrape", False)
+    if not isinstance(force_scrape, bool):
+        return _error("forceScrape must be a boolean", 400)
 
     result, status = _queue_manual_listing_sync(
-        shop_id, sync_all=sync_all, requested_ids=requested_ids, database=str(_database())
+        shop_id,
+        sync_all=sync_all,
+        requested_ids=requested_ids,
+        database=str(_database()),
+        force_scrape=force_scrape,
     )
     return _cors(jsonify(result)), status
 
@@ -1210,6 +1643,7 @@ def _queue_manual_listing_sync(
     sync_all: bool,
     requested_ids: set[str],
     database: str,
+    force_scrape: bool = False,
 ) -> tuple[dict, int]:
     now = int(time.time())
     with sqlite3.connect(database) as connection:
@@ -1258,7 +1692,7 @@ def _queue_manual_listing_sync(
         _ACTIVE_MANUAL_SYNC_JOB_IDS.add(job_id)
     worker = threading.Thread(
         target=_run_manual_listing_sync,
-        args=(job_id, shop_id, sync_all, requested_ids, database),
+        args=(job_id, shop_id, sync_all, requested_ids, database, force_scrape),
         name=f"ebay-manual-sync-{shop_id}",
         daemon=True,
     )
@@ -1430,6 +1864,7 @@ def _run_manual_listing_sync(
     sync_all: bool,
     requested_ids: set[str],
     database: str,
+    force_scrape: bool = False,
 ) -> None:
     now = int(time.time())
     with sqlite3.connect(database) as connection:
@@ -1456,8 +1891,12 @@ def _run_manual_listing_sync(
         product_ids = sorted(
             {int(row[1]) for row in linked_rows if str(row[0]) in target_ids}
         )
-        stale_product_ids = _supplier_products_requiring_refresh(
-            product_ids, observed_at=observed_at, database=database
+        stale_product_ids = (
+            product_ids
+            if force_scrape
+            else _supplier_products_requiring_refresh(
+                product_ids, observed_at=observed_at, database=database
+            )
         )
         from projects.seller_workspace.product.runner import scrape_selected_products
         from projects.seller_workspace.services.ebay.service import update_changed_shop_listings
@@ -1560,6 +1999,7 @@ def _run_manual_listing_sync(
         )
         result = {
             "scope": "all" if sync_all else "selected",
+            "forceScrape": force_scrape,
             "requestedCount": len(target_ids),
             "eligibleCount": len(candidate_rows),
             "scrapedProductCount": len(processed_ids),
@@ -2088,7 +2528,7 @@ def shop_overview():
     except sqlite3.OperationalError:
         automatic = None
     if api_migration.state in {"api_pending_oauth", "reconciling", "ready_for_cutover"}:
-        channel = "api_pending_oauth" if connection is None else "connected_csv"
+        channel = "api_pending_oauth" if connection is None else "api_read_only"
     elif enrollment_mode.mode == "manual_csv":
         channel = "manual_csv"
     elif connection is None:
@@ -2096,7 +2536,7 @@ def shop_overview():
     elif connection.enabled and connection.update_mode in {"api", "both"}:
         channel = "api"
     else:
-        channel = "connected_csv"
+        channel = "api_read_only"
     products = _shop_products(shop_id, _database())
     supplier_availability = _shop_supplier_availability(shop_id, _database())
     drafts = _shop_extension_drafts(shop_id, _database())
@@ -2148,7 +2588,7 @@ def shop_overview():
             "ebay": {
                 "connected": connection is not None,
                 "apiEnabled": channel == "api",
-                "updateMode": connection.update_mode if connection else "csv",
+                "updateMode": connection.update_mode if connection else "dry_run",
                 "automaticPriceStockEnabled": bool(automatic and automatic.enabled),
                 "automaticSyncStatus": automatic.last_status if automatic else "not_configured",
                 "enrollmentDiscovery": {
@@ -2200,7 +2640,288 @@ def _available_marketplace_ids(shop_id: int, database: str | Path) -> set[str]:
                 ).fetchall()
                 if row[0]
             )
+    connected_marketplace = get_connected_shop_marketplace(shop_id, database=str(database))
+    if connected_marketplace:
+        marketplace_ids.add(str(connected_marketplace).strip().upper())
     return {value for value in marketplace_ids if value in SUPPORTED_MARKETPLACES}
+
+
+def _require_onboarding_resource(label: str, selected_id: str, resources) -> None:
+    if not selected_id or selected_id not in {value.resource_id for value in resources}:
+        raise ListingContractError(f"Select a valid {label} returned by eBay")
+
+
+def _require_return_payer(resources, selected_id: str, expected: str) -> None:
+    resource = next(
+        (value for value in resources if value.resource_id == selected_id), None
+    )
+    payer = str((resource.details if resource else {}).get("returnShippingCostPayer") or "").upper()
+    if payer and payer != expected:
+        label = "buyer" if expected == "BUYER" else "seller"
+        raise ListingContractError(
+            f"Select a return policy where return shipping is paid by the {label}"
+        )
+
+
+def _onboarding_status_payload(shop_id: int, database: str | Path) -> dict:
+    connection = get_shop_connection(shop_id, database=str(database))
+    enrollment = get_shop_enrollment_discovery(shop_id, database=str(database))
+    preferences = get_shop_preferences(shop_id, database=database)
+    connected_marketplace = (
+        get_connected_shop_marketplace(shop_id, database=str(database)) if connection else None
+    )
+    marketplace_ids = sorted(_available_marketplace_ids(shop_id, database))
+    marketplace_id = (
+        preferences.default_marketplace_id
+        if preferences.default_marketplace_id in SUPPORTED_MARKETPLACES
+        else connected_marketplace
+    )
+    if marketplace_id and marketplace_id not in marketplace_ids:
+        marketplace_ids.append(marketplace_id)
+        marketplace_ids.sort()
+
+    with sqlite3.connect(database) as conn:
+        active_access = conn.execute(
+            """
+            SELECT 1
+            FROM shopFeatures sf JOIN features f ON f.id=sf.featureId
+            WHERE sf.shopId=? AND f.functionName='access'
+              AND sf.start <= strftime('%s','now')
+              AND sf.end >= strftime('%s','now')
+            LIMIT 1
+            """,
+            (shop_id,),
+        ).fetchone() is not None
+        stock_configured = bool(
+            marketplace_id
+            and conn.execute(
+                "SELECT 1 FROM ebayMarketplaceStockSettings WHERE shopId=? AND marketplaceId=?",
+                (shop_id, marketplace_id),
+            ).fetchone()
+        )
+
+    readiness = None
+    readiness_error = None
+    seller_config = None
+    item_location = None
+    profit_configured = False
+    if connection and marketplace_id:
+        try:
+            readiness = check_seller_readiness(
+                shop_id, marketplace_id=marketplace_id, database=str(database)
+            )
+        except (EbayApiError, EbayConfigurationError, ValueError) as exc:
+            readiness_error = str(exc)
+        seller_config = get_seller_marketplace_config(
+            connection.account_id, marketplace_id, database=database
+        )
+        if seller_config is None and readiness and readiness.ready:
+            enabled_locations = tuple(
+                value
+                for value in readiness.inventory_locations
+                if value.status in {None, "ENABLED"}
+            )
+            deterministic = (
+                len(readiness.payment_policies) == 1
+                and len(readiness.fulfillment_policies) == 1
+                and len(readiness.return_policies) == 1
+                and len(enabled_locations) == 1
+            )
+            if deterministic:
+                seller_config = save_seller_marketplace_config(
+                    SellerMarketplaceConfig(
+                        ebay_account_id=connection.account_id,
+                        marketplace_id=marketplace_id,
+                        payment_policy_id=readiness.payment_policies[0].resource_id,
+                        fulfillment_policy_id=readiness.fulfillment_policies[0].resource_id,
+                        return_policy_id=readiness.return_policies[0].resource_id,
+                        inventory_location_key=enabled_locations[0].resource_id,
+                        enabled=True,
+                    ),
+                    database=database,
+                )
+                record_activity_event(
+                    shop_id,
+                    "settings",
+                    "ebay_marketplace_onboarding_auto_configured",
+                    "Unique eBay seller resources linked automatically",
+                    marketplace_id=marketplace_id,
+                    source="onboarding",
+                    actor="system",
+                    after=seller_config.__dict__,
+                    details={"selection": "single_unambiguous_resource_per_kind"},
+                    database=database,
+                )
+        item_location = get_marketplace_item_location(
+            connection.account_id, marketplace_id, database=database
+        )
+        if item_location is None and seller_config and seller_config.inventory_location_key:
+            try:
+                item_location = import_existing_marketplace_item_location(
+                    shop_id,
+                    marketplace_id,
+                    seller_config.inventory_location_key,
+                    database=database,
+                )
+            except (EbayApiError, EbayConfigurationError, ListingContractError, ValueError):
+                # A missing/incomplete remote address remains an explicit settings step.
+                item_location = None
+        profit_configured = get_marketplace_profit_settings(
+            shop_id, marketplace_id, fallback_to_shop=False, database=database
+        ) is not None
+
+    discovery_complete = enrollment.status == "success"
+    marketplace_selected = bool(preferences.default_marketplace_id)
+    return_payer_metadata = bool(
+        readiness and any(
+            value.details.get("returnShippingCostPayer")
+            for value in readiness.return_policies
+        )
+    )
+    buyer_return_ready = bool(
+        readiness and any(
+            str(value.details.get("returnShippingCostPayer") or "").upper() in {"", "BUYER"}
+            for value in readiness.return_policies
+        )
+    )
+    seller_return_ready = bool(
+        readiness and (not return_payer_metadata or any(
+            str(value.details.get("returnShippingCostPayer") or "").upper() == "SELLER"
+            for value in readiness.return_policies
+        ))
+    )
+    resources_ready = bool(readiness and readiness.ready and buyer_return_ready and seller_return_ready)
+    settings_ready = bool(
+        item_location
+        and item_location.last_synced_at
+        and not item_location.last_error
+        and profit_configured
+        and stock_configured
+    )
+    binding_ready = bool(
+        seller_config and seller_config.enabled and seller_config.fallback_return_policy_id
+    )
+    automatic = get_automatic_sync_settings(shop_id, database=database)
+    api_channel_enabled = bool(
+        connection and connection.enabled and connection.update_mode in {"api", "both"}
+    )
+    integration_validated = get_shop_integration_settings(
+        shop_id, database=database
+    ).integration_validated
+    api_enabled = api_channel_enabled and integration_validated
+
+    def step(step_id: str, label: str, complete: bool, detail: str, action: str | None = None):
+        return {
+            "id": step_id,
+            "label": label,
+            "state": "complete" if complete else "pending",
+            "detail": detail,
+            "action": action,
+        }
+
+    steps = [
+        step(
+            "access", "Workspace access", active_access,
+            "Shop access is active." if active_access else "Reactivate access before enrollment.",
+        ),
+        step(
+            "oauth", "Connect the eBay seller account", connection is not None,
+            "OAuth seller consent is connected." if connection else "Seller OAuth consent is required.",
+            "connect",
+        ),
+        step(
+            "discovery", "Discover the eBay account", discovery_complete,
+            (
+                f"Read-only discovery complete: {len(enrollment.marketplaces)} marketplace(s) reported."
+                if discovery_complete else
+                f"Discovery is {enrollment.status.replace('_', ' ')}."
+            ),
+            "discover",
+        ),
+        step(
+            "marketplace", "Choose the default marketplace", marketplace_selected,
+            f"Default marketplace: {preferences.default_marketplace_id}."
+            if marketplace_selected else "Select the marketplace used for the first listings.",
+            "marketplace",
+        ),
+        step(
+            "resources", "Verify eBay seller resources", resources_ready,
+            (
+                "Payment, fulfillment, buyer-paid and seller-paid return policies, and inventory location are available."
+                if resources_ready else readiness_error
+                or "Create buyer-paid and seller-paid return policies plus the other Business Policies and inventory location on eBay."
+            ),
+            "resources",
+        ),
+        step(
+            "settings", "Complete marketplace settings", settings_ready,
+            "Location, pricing and stock settings are complete."
+            if settings_ready else "Complete and save location, pricing and stock settings.",
+            "settings",
+        ),
+        step(
+            "binding", "Confirm policies for this marketplace", binding_ready,
+            "The selected eBay policies are linked to this workspace."
+            if binding_ready else "Review and confirm the exact policies used for publication.",
+            "binding",
+        ),
+        step(
+            "activation", "Validate API writes", api_enabled,
+            (
+                "API writes and automatic price/stock synchronization are enabled."
+                if api_enabled and automatic.enabled else
+                "API writes are enabled; automatic synchronization is still disabled."
+                if api_enabled else
+                "Final validation remains read-only until explicitly confirmed."
+            ),
+            "activate",
+        ),
+    ]
+    prerequisites_ready = all(
+        value["state"] == "complete" for value in steps if value["id"] != "activation"
+    )
+    resources = {
+        "paymentPolicies": [],
+        "fulfillmentPolicies": [],
+        "returnPolicies": [],
+        "inventoryLocations": [],
+        "missing": [],
+        "error": readiness_error,
+    }
+    if readiness:
+        resources.update(
+            {
+                "paymentPolicies": [value.__dict__ for value in readiness.payment_policies],
+                "fulfillmentPolicies": [value.__dict__ for value in readiness.fulfillment_policies],
+                "returnPolicies": [value.__dict__ for value in readiness.return_policies],
+                "inventoryLocations": [value.__dict__ for value in readiness.inventory_locations],
+                "missing": list(readiness.missing),
+            }
+        )
+    return {
+        "shopId": shop_id,
+        "marketplaceId": marketplace_id,
+        "availableMarketplaceIds": marketplace_ids,
+        "defaultMarketplaceId": preferences.default_marketplace_id,
+        "connected": connection is not None,
+        "discovery": {
+            "status": enrollment.status,
+            "attemptCount": enrollment.attempt_count,
+            "lastCompletedAt": enrollment.last_completed_at,
+            "lastError": enrollment.last_error,
+        },
+        "resources": resources,
+        "marketplaceConfig": seller_config.__dict__ if seller_config else None,
+        "apiEnabled": api_enabled,
+        "apiChannelEnabled": api_channel_enabled,
+        "integrationValidated": integration_validated,
+        "automaticSyncEnabled": automatic.enabled,
+        "canActivateApiWrites": prerequisites_ready and not api_enabled,
+        "complete": api_enabled and automatic.enabled,
+        "completedSteps": sum(value["state"] == "complete" for value in steps),
+        "totalSteps": len(steps),
+        "steps": steps,
+    }
 
 
 def _shop_products(shop_id: int, database: str | Path) -> list[dict]:
@@ -3245,3 +3966,5 @@ def init_app(app) -> None:
     configure_database_concurrency()
     initialize_selling_limit_schema(app.config.get("EBAY_LISTING_DATABASE", DATABASE))
     app.register_blueprint(shop_overview_api)
+    from projects.seller_workspace.services.supplier_monitor.alerts_api import destination_alerts_api
+    app.register_blueprint(destination_alerts_api)

@@ -38,7 +38,10 @@ En cas de CAPTCHA, le badge devient `!`, la queue se met en pause et l'onglet
 reste ouvert. Résoudre le CAPTCHA, puis cliquer sur **Reprendre**. Les résultats
 sans coût total confirmé ou réservés aux membres Prime ne modifient jamais le
 produit. Pour VEVOR, un prix ou un état de stock ambigu est également remonté
-comme `UNCONFIRMED` et n'est jamais appliqué.
+comme `UNCONFIRMED` et n'est jamais appliqué. Une alerte de destination
+envoie un payload `vevor-ship-to` : l'extension applique le pays de destination
+après le chargement du DOM, puis relit le prix et la
+disponibilité. Cette lecture ne modifie pas le stock du catalogue.
 
 AOSOM et TBTrade sont lus depuis leurs flux fournisseur officiels. Chaque
 traitement tente le flux HTTP courant ; le dernier flux valide en mémoire n'est

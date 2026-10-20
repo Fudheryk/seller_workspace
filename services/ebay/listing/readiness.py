@@ -1,4 +1,4 @@
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 from projects.seller_workspace.core.database import DATABASE
 from projects.seller_workspace.services.ebay.accounts import get_shop_connection, get_valid_access_token
@@ -19,6 +19,7 @@ class NamedEbayResource:
     resource_id: str
     name: str
     status: str | None = None
+    details: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -173,9 +174,32 @@ def _policy_resources(payload: dict, container: str, id_field: str) -> tuple[Nam
             NamedEbayResource(
                 resource_id=str(raw_value[id_field]),
                 name=str(raw_value.get("name") or raw_value[id_field]),
+                details=_policy_details(raw_value, container),
             )
         )
     return tuple(values)
+
+
+def _policy_details(policy: dict, container: str) -> dict:
+    """Expose useful, non-secret Business Policy content to read-only UIs."""
+
+    common = ("marketplaceId", "description")
+    fields = {
+        "paymentPolicies": common + ("immediatePay", "paymentMethods"),
+        "returnPolicies": common + (
+            "returnsAccepted", "returnPeriod", "returnShippingCostPayer",
+            "refundMethod", "returnMethod", "holidayReturns",
+        ),
+        "fulfillmentPolicies": common + (
+            "handlingTime", "shippingOptions", "globalShipping",
+            "pickupDropOff", "freightShipping", "localPickup",
+        ),
+    }.get(container, common)
+    return {
+        key: policy[key]
+        for key in fields
+        if key in policy and isinstance(policy[key], (str, int, float, bool, list, dict, type(None)))
+    }
 
 
 def _location_resources(payload: dict) -> tuple[NamedEbayResource, ...]:

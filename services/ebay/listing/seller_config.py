@@ -14,6 +14,27 @@ class SellerMarketplaceConfig:
     return_policy_id: str
     inventory_location_key: str
     enabled: bool = False
+    fallback_return_policy_id: str = ""
+
+
+def _ensure_fallback_return_policy_column(database: str | Path) -> None:
+    """Add the optional fallback without rebuilding or replacing the live table."""
+
+    with sqlite3.connect(database) as conn:
+        columns = {
+            str(row[1])
+            for row in conn.execute("PRAGMA table_info(ebaySellerMarketplaceConfigs)")
+        }
+        if columns and "fallbackReturnPolicyId" not in columns:
+            try:
+                conn.execute(
+                    "ALTER TABLE ebaySellerMarketplaceConfigs "
+                    "ADD COLUMN fallbackReturnPolicyId TEXT NOT NULL DEFAULT ''"
+                )
+            except sqlite3.OperationalError as exc:
+                # Two web/worker processes may discover the old schema together.
+                if "duplicate column name" not in str(exc).lower():
+                    raise
 
 
 def get_seller_marketplace_config(
@@ -24,11 +45,13 @@ def get_seller_marketplace_config(
 ) -> SellerMarketplaceConfig | None:
     """Return the exact account/marketplace configuration, or None when absent."""
 
+    _ensure_fallback_return_policy_column(database)
     with sqlite3.connect(database) as conn:
         row = conn.execute(
             """
             SELECT ebayAccountId, marketplaceId, paymentPolicyId,
-                   fulfillmentPolicyId, returnPolicyId, inventoryLocationKey, enabled
+                   fulfillmentPolicyId, returnPolicyId, inventoryLocationKey, enabled,
+                   fallbackReturnPolicyId
             FROM ebaySellerMarketplaceConfigs
             WHERE ebayAccountId = ? AND marketplaceId = ?
             """,
@@ -44,6 +67,7 @@ def get_seller_marketplace_config(
         return_policy_id=str(row[4]),
         inventory_location_key=str(row[5]),
         enabled=bool(row[6]),
+        fallback_return_policy_id=str(row[7] or ""),
     )
 
 
@@ -54,11 +78,13 @@ def get_enabled_seller_marketplace_configs(
 ) -> tuple[SellerMarketplaceConfig, ...]:
     """Return enabled marketplace configurations for one connected seller account."""
 
+    _ensure_fallback_return_policy_column(database)
     with sqlite3.connect(database) as conn:
         rows = conn.execute(
             """
             SELECT ebayAccountId, marketplaceId, paymentPolicyId,
-                   fulfillmentPolicyId, returnPolicyId, inventoryLocationKey, enabled
+                   fulfillmentPolicyId, returnPolicyId, inventoryLocationKey, enabled,
+                   fallbackReturnPolicyId
             FROM ebaySellerMarketplaceConfigs
             WHERE ebayAccountId = ? AND enabled = 1
             ORDER BY updated DESC, marketplaceId
@@ -74,6 +100,7 @@ def get_enabled_seller_marketplace_configs(
             return_policy_id=str(row[4]),
             inventory_location_key=str(row[5]),
             enabled=bool(row[6]),
+            fallback_return_policy_id=str(row[7] or ""),
         )
         for row in rows
     )
@@ -117,6 +144,12 @@ def inherit_seller_marketplace_config(
         "return", source_config.return_policy_id,
         source_readiness.return_policies, target_readiness.return_policies,
     )
+    fallback_returns = ""
+    if source_config.fallback_return_policy_id:
+        fallback_returns = _equivalent_policy(
+            "fallback return", source_config.fallback_return_policy_id,
+            source_readiness.return_policies, target_readiness.return_policies,
+        )
     enabled_locations = {
         location.resource_id
         for location in target_readiness.inventory_locations
@@ -143,6 +176,7 @@ def inherit_seller_marketplace_config(
         return_policy_id=returns,
         inventory_location_key=inventory_location_key,
         enabled=True,
+        fallback_return_policy_id=fallback_returns,
     )
     return save_seller_marketplace_config(inherited, database=database)
 
@@ -176,19 +210,21 @@ def save_seller_marketplace_config(
     """Insert or replace one complete seller configuration and return it."""
 
     _validate_config(config)
+    _ensure_fallback_return_policy_column(database)
     with sqlite3.connect(database) as conn:
         conn.execute(
             """
             INSERT INTO ebaySellerMarketplaceConfigs (
                 ebayAccountId, marketplaceId, paymentPolicyId, fulfillmentPolicyId,
-                returnPolicyId, inventoryLocationKey, enabled
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                returnPolicyId, inventoryLocationKey, enabled, fallbackReturnPolicyId
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(ebayAccountId, marketplaceId) DO UPDATE SET
                 paymentPolicyId = excluded.paymentPolicyId,
                 fulfillmentPolicyId = excluded.fulfillmentPolicyId,
                 returnPolicyId = excluded.returnPolicyId,
                 inventoryLocationKey = excluded.inventoryLocationKey,
                 enabled = excluded.enabled,
+                fallbackReturnPolicyId = excluded.fallbackReturnPolicyId,
                 updated = strftime('%s', 'now')
             """,
             (
@@ -199,6 +235,7 @@ def save_seller_marketplace_config(
                 config.return_policy_id,
                 config.inventory_location_key,
                 int(config.enabled),
+                config.fallback_return_policy_id,
             ),
         )
     return config

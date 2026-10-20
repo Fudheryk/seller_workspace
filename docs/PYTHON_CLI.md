@@ -35,43 +35,19 @@ emploient les chemins conserves dans `ops/root_crontab.txt`.
 
 ### `projects/seller_workspace/scripts/app_actions/generateExportShop.py`
 
-Genere le CSV historique depuis les dernieres donnees SQLite et l'envoie par
-email. La commande synchronise la configuration du listing depuis Google Sheet,
-mais ne declenche ni scraping ni publication API eBay. **Ecriture externe.**
-
-```bash
-projects/infra/.venv/bin/python projects/seller_workspace/scripts/app_actions/generateExportShop.py --token SHOP_TOKEN
-```
-
-Arguments communs: `--token` identifie le shop, `--test` active le mode test
-lorsqu'il est pris en charge, `-v/--verbose` reduit la verbosite historique.
+Commande retiree. Elle retourne le code 2 et ne contacte plus Google Sheet.
 
 ### `projects/seller_workspace/scripts/app_actions/refreshProductsSheet.py`
 
-Relit les onglets Listing, Ventes, Parametres et Produits, met la base a jour,
-puis reecrit les donnees calculees dans Google Sheet. Ne lance pas le dispatcher
-eBay. **Ecriture externe.**
-
-```bash
-projects/infra/.venv/bin/python projects/seller_workspace/scripts/app_actions/refreshProductsSheet.py --token SHOP_TOKEN
-```
+Commande retiree. Elle retourne le code 2 et ne contacte plus Google Sheet.
 
 ### `projects/seller_workspace/scripts/app_actions/refreshCatalogsSheet.py`
 
-Regenere l'onglet Catalogues d'un shop depuis SQLite. **Ecriture externe.**
-
-```bash
-projects/infra/.venv/bin/python projects/seller_workspace/scripts/app_actions/refreshCatalogsSheet.py --token SHOP_TOKEN
-```
+Commande retiree. Elle retourne le code 2 et ne contacte plus Google Sheet.
 
 ### `projects/seller_workspace/scripts/app_actions/generateLinksSheet.py`
 
-Genere les URL produit AliExpress depuis l'onglet dedie, puis les ecrit dans la
-Google Sheet. Utilise les tokens AliExpress enregistres. **Ecriture externe.**
-
-```bash
-projects/infra/.venv/bin/python projects/seller_workspace/scripts/app_actions/generateLinksSheet.py --token SHOP_TOKEN
-```
+Commande retiree. Elle retourne le code 2 et ne contacte plus Google Sheet.
 
 ### `projects/seller_workspace/scripts/app_actions/alertRestock.py`
 
@@ -407,7 +383,7 @@ projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/up
 
 ### `projects/seller_workspace/scripts/maintenance/hourly_healthcheck.py`
 
-Controle le service Flask, les routes, les actions Python et le billing.
+Controle le service Flask, les routes et les actions Python actives.
 Arguments: `--base-url`, `--timeout`, `--alert-email`; `--notify-ok` envoie aussi
 un email lorsque tout va bien. **Peut envoyer un email.**
 
@@ -417,15 +393,8 @@ projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/ho
 
 ### `projects/seller_workspace/scripts/maintenance/billing_dispatch.py`
 
-Execute le cycle de facturation planifie. `--date YYYY-MM-DD` force la date,
-`--dry-run` interdit les envois clients, `--force` ignore le marqueur deja
-envoye, `--dry-run-email ADRESSE` envoie un apercu et
-`--dry-run-real-invoices` joint les vraies factures a cet apercu. **Ecriture
-externe en dehors du dry-run.**
-
-```bash
-projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/billing_dispatch.py --date 2026-08-05 --dry-run
-```
+Commande retiree tant que la facturation n'est pas entierement native SQLite.
+Elle retourne le code 2 et ne contacte plus Google Sheet.
 
 ### `projects/seller_workspace/scripts/maintenance/certificate_renewal_reminder.py`
 
@@ -1098,3 +1067,29 @@ transaction `manual_csv`, `enabled=0`, `updateMode=csv` et la limite
 Si le pilote avait déjà été envoyé, son prix/stock distant doit être contrôlé
 avant tout import CSV ultérieur; le rollback ne tente pas d'annuler aveuglément
 une modification eBay déjà confirmée.
+
+## Audit manuel des anomalies du score Performance
+
+Le calcul et l’affichage du score sont en lecture seule. L’écriture des seules
+anomalies structurées dans `ebayActivityEvents` est une commande explicite :
+
+```bash
+PYTHONPATH=/home/frederic/project projects/infra/.venv/bin/python \
+  projects/seller_workspace/scripts/maintenance/audit_performance_scores.py \
+  --shop 1 --day 2026-10-17
+```
+
+La commande est idempotente par annonce, jour calculé et motif. Les états
+attendus comme une cohorte trop petite, une disponibilité inconnue ou l’absence
+de ventilation des vues ne sont pas journalisés. Aucun cron n’est installé pour
+ce traitement dans cette phase.
+## Outils de maintenance Performance et migration
+
+- `projects/seller_workspace/scripts/maintenance/collect_germany_earlier_traffic.py` : collecte bornée des journées allemandes antérieures autorisées.
+- `projects/seller_workspace/scripts/maintenance/collect_germany_pilot_traffic.py` : collecte pilote allemande.
+- `projects/seller_workspace/scripts/maintenance/collect_germany_historical_traffic.py` : collecte historique allemande contrôlée par quota.
+- `projects/seller_workspace/scripts/maintenance/collect_bounded_france_traffic.py` : collecte française bornée.
+- `projects/seller_workspace/scripts/maintenance/reread_bounded_france_traffic.py` : relecture française bornée sans inventer de zéros.
+- `projects/seller_workspace/scripts/maintenance/audit_performance_scores.py` : audit en lecture seule des scores Performance.
+- `projects/seller_workspace/scripts/maintenance/reset_empty_ebay_shop.py` : réinitialisation contrôlée d'un shop eBay vide.
+- `projects/seller_workspace/scripts/maintenance/remove_legacy_sheet_listing_links.py` : retrait définitif des liaisons listing héritées du tableur.

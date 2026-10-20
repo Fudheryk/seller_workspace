@@ -31,6 +31,19 @@ def test_lock_handler_updates_state_on_created_and_deleted(tmp_path, monkeypatch
     assert handler.lock_found is False
 
 
+def test_analytics_traffic_lock_is_not_a_scrape_level(tmp_path, monkeypatch):
+    lock_dir = _patch_lock_dir(tmp_path, monkeypatch)
+    (lock_dir / "analytics-traffic.lock").write_text("", encoding="utf-8")
+    handler = LW.LockHandler(1, "run")
+
+    assert handler.lock_found is False
+    handler.on_created(Mock(src_path=str(lock_dir / "analytics-traffic.lock")))
+    assert handler.lock_found is False
+    handler.lock_found = True
+    handler.on_deleted(Mock(src_path=str(lock_dir / "analytics-traffic.lock")))
+    assert handler.lock_found is True
+
+
 def test_lock_handler_ignores_higher_created_and_deleted_locks(tmp_path, monkeypatch):
     _patch_lock_dir(tmp_path, monkeypatch)
     handler = LW.LockHandler(2, "start")

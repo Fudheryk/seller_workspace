@@ -47,6 +47,20 @@ def test_save_and_load_tokens_atomically(tmp_path, monkeypatch):
     assert AE.load_tokens() == ("access", "refresh")
 
 
+def test_root_token_save_returns_the_file_to_the_directory_owner(tmp_path, monkeypatch):
+    from projects.seller_workspace.providers.aliexpress import tokens as token_store
+
+    token_path = tmp_path / "aliexpress_tokens.json"
+    monkeypatch.setattr(token_store.os, "geteuid", lambda: 0)
+    calls = {}
+    monkeypatch.setattr(token_store.os, "chown", lambda path, uid, gid: calls.setdefault("chown", (uid, gid)))
+    monkeypatch.setattr(token_store.os, "chmod", lambda path, mode: calls.setdefault("chmod", mode))
+    token_store.save_tokens({"access_token": "access", "refresh_token": "refresh"}, token_path)
+    directory = tmp_path.stat()
+    assert calls["chown"] == (directory.st_uid, directory.st_gid)
+    assert calls["chmod"] == 0o664
+
+
 def test_aliexpress_auth_error_response_is_detected():
     response = {
         "error_response": {

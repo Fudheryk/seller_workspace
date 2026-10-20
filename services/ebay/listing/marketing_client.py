@@ -40,6 +40,26 @@ class GeneralCampaignEnrollment:
     warning: str = ""
 
 
+def cps_listing_report_body(marketplace_id: str, day: str, listing_ids: list[str]) -> dict:
+    """Build one report request for the UTC window of ``day``.
+
+    The amount belongs to that window. It is not a daily slice of a longer period.
+    """
+
+    start = date.fromisoformat(day)
+    return {
+        "reportType": "LISTING_PERFORMANCE_REPORT",
+        "reportFormat": "TSV_GZIP",
+        "fundingModels": ["COST_PER_SALE"],
+        "marketplaceId": marketplace_id,
+        "dateFrom": f"{start.isoformat()}T00:00:00.000Z",
+        "dateTo": f"{(start + timedelta(days=1)).isoformat()}T00:00:00.000Z",
+        "dimensions": [{"dimensionKey": "listing_id"}, {"dimensionKey": "campaign_id"}],
+        "metricKeys": ["ad_fees"],
+        "listingIds": [str(listing_id) for listing_id in listing_ids],
+    }
+
+
 class EbayMarketingClient:
     """Promoted Listings Standard (campagne générale) via Marketing API."""
 
@@ -121,26 +141,18 @@ class EbayMarketingClient:
         )
 
     def create_cps_listing_report(self, marketplace_id: str, day: str, listing_ids: list[str]) -> str:
-        """Ask for one day of Promoted Listings spend. The report file arrives later."""
+        """Ask for Promoted Listings spend on one exact UTC window.
 
-        start = date.fromisoformat(day)
-        date_from = f"{start.isoformat()}T00:00:00.000Z"
-        date_to = f"{(start + timedelta(days=1)).isoformat()}T00:00:00.000Z"
+        ``day`` is rejected as a dimension. The minimum accepted dimensions are
+        ``listing_id`` and ``campaign_id``. The file therefore covers
+        ``dateFrom``..``dateTo`` and must not be split into other days.
+        """
+
         status, payload, headers = self._request(
             "post",
             "/sell/marketing/v1/ad_report_task",
             marketplace_id=marketplace_id,
-            payload={
-                "reportType": "LISTING_PERFORMANCE_REPORT",
-                "reportFormat": "TSV_GZIP",
-                "fundingModels": ["COST_PER_SALE"],
-                "marketplaceId": marketplace_id,
-                "dateFrom": date_from,
-                "dateTo": date_to,
-                "dimensions": [{"dimensionKey": "listing_id"}, {"dimensionKey": "day"}],
-                "metricKeys": ["ad_fees"],
-                "listingIds": [str(listing_id) for listing_id in listing_ids],
-            },
+            payload=cps_listing_report_body(marketplace_id, day, listing_ids),
             expected=(201, 202),
             return_headers=True,
         )
@@ -173,7 +185,7 @@ class EbayMarketingClient:
             token = self.token_provider(force_refresh)
             headers = {
                 "Authorization": f"Bearer {token}",
-                "Accept": "application/octet-stream",
+                "Accept": "*/*",
                 "X-EBAY-C-MARKETPLACE-ID": marketplace_id,
             }
             try:
@@ -609,6 +621,18 @@ def _error_message(response) -> str:
             continue
         message = str(error.get("longMessage") or error.get("message") or "unknown error")
         error_id = str(error.get("errorId") or error.get("code") or "").strip()
+        details = []
+        parameters = error.get("parameters")
+        if isinstance(parameters, list):
+            for item in parameters:
+                if not isinstance(item, dict):
+                    continue
+                name = str(item.get("name") or "").strip()
+                value = str(item.get("value") or "").strip()
+                if name and value:
+                    details.append(f"{name}={value}")
+        if details:
+            message = f"{message} ({', '.join(details)})"
         messages.append(f"{error_id}: {message}" if error_id else message)
     return "; ".join(messages) if messages else "unknown error"
 

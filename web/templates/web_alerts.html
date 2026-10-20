@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <title>Alerte · eBay Seller Workspace</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='web_auth.css') }}">
+    {% include "web_ui_boot.html" %}
+  </head>
+  <body class="dashboard-page" data-shop-id="{{ shop_id }}" data-shop-name="{{ shop_name }}">
+    <header class="app-header">
+      <a class="wordmark compact" href="{{ url_for('web_auth_api.dashboard_page') }}"><span class="shield" aria-hidden="true">◆</span><span>Seller Workspace</span></a>
+      <div class="account-actions"><span class="account-email">{{ user.email }}</span><button id="logoutButton" class="secondary-button" type="button">Log out</button></div>
+    </header>
+    <div class="workspace-shell">
+      <nav class="workspace-nav" aria-label="Main navigation">
+        <a href="{{ url_for('web_auth_api.shop_overview_page', shop_id=shop_id) }}">Overview</a>
+        <a href="{{ url_for('web_auth_api.listings_page', shop_id=shop_id) }}">Listings</a>
+        <a href="{{ url_for('web_auth_api.review_page', shop_id=shop_id) }}">Review</a>
+        <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}">Aspects</a>
+        <a href="{{ url_for('web_auth_api.performance_page', shop_id=shop_id) }}">Performance</a>
+        <a href="{{ url_for('web_auth_api.alerts_page', shop_id=shop_id) }}" aria-current="page">Alerte</a>
+        <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}">Audit</a>
+        <a href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}">Settings</a>
+      </nav>
+      <main class="workspace-main">
+        <div class="page-heading">
+          <div>
+            <h1>Alerte destination</h1>
+            <p id="alertPageStatus">Tant que le produit est indisponible, une nouvelle lecture est mise en file toutes les 15 minutes. Dès qu’il est disponible, l’e-mail part et l’alerte s’arrête. Le stock du catalogue n’est pas modifié.</p>
+          </div>
+        </div>
+        <section class="overview-panel">
+          <h2>Nouvelle lecture</h2>
+          <form id="destinationAlertForm" class="settings-field-grid">
+            <label class="alert-url-field"><span>URL</span><input id="alertUrl" type="url" required placeholder="https://www.vevor.de/…" autocomplete="off"></label>
+            <label><span>Fournisseur</span><input id="alertProvider" type="text" readonly placeholder="Reconnu depuis l’URL"></label>
+            <label><span>Pays de destination</span>
+              <select id="alertCountry" required>
+                <option value="">Choisir</option>
+                {% for code, name in countries %}
+                <option value="{{ code }}">{{ code }} — {{ name }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <div class="alert-submit"><button id="alertSubmit" class="primary-button" type="submit">Mettre en file</button></div>
+          </form>
+          <p id="alertFeedback" class="form-feedback" aria-live="polite"></p>
+        </section>
+        <section class="overview-panel">
+          <h2>Lectures</h2>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>Produit</th><th>Destination</th><th>Disponibilité</th><th>Suivi</th><th>Dernière vérif.</th><th>Prochaine vérif.</th><th>Annonce</th><th></th></tr></thead>
+              <tbody id="alertRows"></tbody>
+            </table>
+          </div>
+          <p id="alertEmpty" class="muted-copy">Aucune alerte pour ce shop.</p>
+        </section>
+      </main>
+    </div>
+    {% include "web_ui_scripts.html" %}
+    <script src="{{ url_for('static', filename='web_alerts.js') }}" defer></script>
+  </body>
+</html>

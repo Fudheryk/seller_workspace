@@ -55,8 +55,6 @@ def run_http_check(base_url: str, route: str, timeout_seconds: int) -> CheckResu
 
 def run_routes_check(base_url: str, timeout_seconds: int) -> CheckResult:
     expected_routes = [
-        "/generateLinksSheet",
-        "/generateExportShop",
         "/crawl",
     ]
     url = f"{base_url.rstrip('/')}/routes"
@@ -89,29 +87,6 @@ def run_command_check(name: str, command: list[str], timeout_seconds: int) -> Ch
         return CheckResult(name, True, output[:200] or "OK")
     except Exception as exc:
         return CheckResult(name, False, str(exc))
-
-
-def run_billing_dispatch_check(timeout_seconds: int) -> CheckResult:
-    cmd = [
-        str(PROJECT_ROOT / "projects" / "infra" / ".venv" / "bin" / "python"),
-        str(PROJECT_ROOT / "scripts" / "maintenance" / "billing_dispatch.py"),
-        "--dry-run",
-    ]
-    try:
-        completed = subprocess.run(
-            cmd,
-            cwd=str(PROJECT_ROOT),
-            capture_output=True,
-            text=True,
-            timeout=timeout_seconds,
-            check=False,
-        )
-        output = (completed.stdout + "\n" + completed.stderr).strip()
-        if completed.returncode != 0:
-            return CheckResult("billing_dispatch_dry_run", False, output[:300])
-        return CheckResult("billing_dispatch_dry_run", True, output[:200] or "OK")
-    except Exception as exc:
-        return CheckResult("billing_dispatch_dry_run", False, str(exc))
 
 
 def send_alert_email(recipient: str, failed_checks: list[CheckResult]):
@@ -160,7 +135,7 @@ def send_ok_email(recipient: str, checks: list[CheckResult]):
 
 def main(argv=None):
     load_env_file(PROJECT_ROOT / "projects" / "infra" / ".env")
-    parser = argparse.ArgumentParser(description="Hourly healthcheck for Google Sheet endpoints and billing dispatch.")
+    parser = argparse.ArgumentParser(description="Hourly healthcheck for the seller workspace.")
     parser.add_argument("--base-url", default=os.getenv("HEALTHCHECK_BASE_URL", "http://127.0.0.1:5000"))
     parser.add_argument("--timeout", type=int, default=int(os.getenv("HEALTHCHECK_TIMEOUT", "120")))
     parser.add_argument("--alert-email", default=os.getenv("HEALTHCHECK_ALERT_EMAIL", "frederic.gilgarcia@gmail.com"))
@@ -177,14 +152,10 @@ def main(argv=None):
                 str(PROJECT_ROOT / "projects" / "infra" / ".venv" / "bin" / "python"),
                 "-m",
                 "py_compile",
-                str(PROJECT_ROOT / "scripts" / "app_actions" / "refreshProductsSheet.py"),
-                str(PROJECT_ROOT / "scripts" / "app_actions" / "generateLinksSheet.py"),
-                str(PROJECT_ROOT / "scripts" / "app_actions" / "generateExportShop.py"),
-                str(PROJECT_ROOT / "scripts" / "app_actions" / "crawl_website.py"),
+                str(PROJECT_ROOT / "projects" / "seller_workspace" / "scripts" / "app_actions" / "crawl_website.py"),
             ],
             args.timeout,
         ),
-        run_billing_dispatch_check(args.timeout),
     ]
 
     failed = [check for check in checks if not check.ok]

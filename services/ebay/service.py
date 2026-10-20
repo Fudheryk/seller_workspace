@@ -702,6 +702,23 @@ def _apply_inventory_item_compliance(
         if location and offer_document.get("merchantLocationKey") != location.merchant_location_key:
             offer_document["merchantLocationKey"] = location.merchant_location_key
             offer_changed = True
+        if policy_ids:
+            current_policy_ids = _offer_policy_ids(offer_document)
+            config = get_seller_marketplace_config(
+                ebay_account_id, marketplace_id, database=database
+            )
+            if (
+                config is not None
+                and config.fallback_return_policy_id
+                and current_policy_ids.get("returnPolicyId")
+                == config.fallback_return_policy_id
+            ):
+                # eBay already required the seller-paid category fallback for
+                # this offer. Daily compliance must not revert it.
+                policy_ids = {
+                    **policy_ids,
+                    "returnPolicyId": config.fallback_return_policy_id,
+                }
         if policy_ids and _offer_policy_ids(offer_document) != policy_ids:
             offer_document["listingPolicies"] = dict(policy_ids)
             offer_changed = True
@@ -1069,39 +1086,14 @@ def _isolate_policy_removed_listing(
         "ebayWritePerformed": False,
     }
     try:
-        protect_listing(
-            int(shop_id),
-            str(item_id),
-            POLICY_VIOLATION,
-            source="ebay_inventory_update",
-            details=details,
-            database=database,
+        from projects.seller_workspace.services.ebay.listing_restrictions import (
+            record_restriction_detection,
         )
-        archive_listing(
-            int(shop_id),
-            str(item_id),
-            "restricted",
-            reason_code="25097",
-            reason_text="eBay Product safety policy",
-            marketplace_id=str(marketplace_id),
-            details=details,
-            database=database,
-        )
-        from projects.seller_workspace.services.ebay.activity import record_activity_event
-
-        record_activity_event(
-            int(shop_id),
-            "listing",
-            "listing_policy_violation_detected",
-            "eBay policy-removed listing isolated",
-            subject_type="ebay_listing",
-            subject_id=str(item_id),
-            marketplace_id=str(marketplace_id),
-            source="automatic_sync",
-            outcome="warning",
-            details=details,
-            source_key=f"policy_violation_sync:{int(shop_id)}:{item_id}:25097",
-            database=database,
+        record_restriction_detection(
+            int(shop_id), str(item_id), substatus="removed",
+            marketplace_id=str(marketplace_id), policy_id="25097",
+            policy_text=str(message), source="ebay_inventory_update",
+            fallback=details, database=database,
         )
         warnings.append(
             f"Listing {item_id}: eBay policy removal 25097 confirmed; "

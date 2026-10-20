@@ -21,8 +21,10 @@
     </header>
 
     <main class="dashboard-content">
-      <h1>Overview</h1>
-      <p class="lead">Choose a shop to continue.</p>
+      <div class="page-heading dashboard-heading">
+        <div><h1>Overview</h1><p class="lead">Choose a shop to continue.</p></div>
+        <button id="addShopButton" class="primary-button" type="button">Add eBay shop</button>
+      </div>
       <section class="shop-grid" aria-label="Authorized shops">
         {% for shop_id in user.shop_ids %}
           <article class="shop-card">
@@ -37,6 +39,23 @@
         {% endfor %}
       </section>
     </main>
+    <dialog id="addShopDialog" class="shop-dialog">
+      <form id="addShopForm" class="shop-dialog-card">
+        <div class="settings-card-heading"><div><p class="settings-eyebrow">New workspace</p><h2>Add an eBay shop</h2></div><button id="closeAddShop" class="icon-button" type="button" aria-label="Close">×</button></div>
+        <p class="muted-copy">Only the shop name and its first marketplace are needed. The workspace will be prepared in API read-only mode.</p>
+        <label><span>Shop name</span><input id="newShopName" type="text" minlength="2" maxlength="80" autocomplete="organization" required placeholder="Example: UK main store"></label>
+        <label><span>First marketplace</span><select id="newShopMarketplace" required><option value="EBAY_GB">eBay United Kingdom</option><option value="EBAY_FR">eBay France</option><option value="EBAY_DE">eBay Germany</option><option value="EBAY_US">eBay United States</option></select></label>
+        <p id="addShopError" class="form-error" role="alert" hidden></p>
+        <button id="createShopButton" class="primary-button" type="submit">Create and start onboarding</button>
+      </form>
+      <section id="newShopCredentials" class="shop-dialog-card" hidden>
+        <p class="settings-eyebrow">Workspace created</p><h2>Save the extension credentials</h2>
+        <p class="muted-copy">The token is displayed once. Paste these values into the Listing Capture extension.</p>
+        <dl class="credential-list"><div><dt>Shop ID</dt><dd id="createdShopId"></dd></div><div><dt>Shop token</dt><dd><code id="createdShopToken"></code></dd></div></dl>
+        <button id="copyShopCredentials" class="secondary-button" type="button">Copy credentials</button>
+        <a id="continueOnboarding" class="shop-button" href="#">Continue onboarding</a>
+      </section>
+    </dialog>
     {% include "web_ui_scripts.html" %}
     <script src="{{ url_for('static', filename='web_dashboard.js') }}" defer></script>
   </body>

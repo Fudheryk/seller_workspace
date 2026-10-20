@@ -7,6 +7,17 @@ from projects.seller_workspace.services.ebay.listing_association import initiali
 from projects.seller_workspace.services.ebay.listing_pricing import percent_from_multiplier
 
 
+class LegacySpreadsheetSourceDisabled(RuntimeError):
+    """Raised when retired Google Sheet input attempts to mutate seller data."""
+
+
+def _reject_legacy_spreadsheet_write() -> None:
+    raise LegacySpreadsheetSourceDisabled(
+        "Google Sheets is retired as a Seller Workspace data source; "
+        "use eBay discovery, the web interface or the browser extension"
+    )
+
+
 def fetch_linked_products(cursor, delete_catalog_products):
     console(LogLevel.INFO, "Vérification des produits toujours liés", False)
     placeholders = ",".join(["?" for _ in range(len(delete_catalog_products))])
@@ -173,6 +184,7 @@ def preserve_confirmed_listing_associations(cursor, shop_id, updates, inserts):
 
 
 def update_shop_listing_database(shop_id, _update_listings, _insert_listings, _delete_listings):
+    _reject_legacy_spreadsheet_write()
     console(LogLevel.INFO, f"Mise à jour en base de données du listing du shop {shop_id}", False)
     rows_updated = 0
     rows_inserted = 0
@@ -223,6 +235,7 @@ def update_shop_listing_database(shop_id, _update_listings, _insert_listings, _d
 
 
 def update_shop_products_database(shop_id, insert_catalog_products, new_products, delete_catalog_products):
+    _reject_legacy_spreadsheet_write()
     console(LogLevel.INFO, f"Mise à jour en base de données des produits du shop {shop_id}", False)
     conn = None
     try:

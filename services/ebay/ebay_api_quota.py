@@ -69,6 +69,29 @@ CREATE TABLE IF NOT EXISTS ebayAnalyticsQuotaState (
     pendingDays INTEGER NOT NULL DEFAULT 0,
     updated INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ebayAnalyticsQuotaObservations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    runId TEXT NOT NULL DEFAULT '',
+    shopId INTEGER,
+    phase TEXT NOT NULL DEFAULT 'point',
+    trigger TEXT NOT NULL DEFAULT '',
+    observedAt INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    api TEXT NOT NULL DEFAULT '',
+    resource TEXT NOT NULL DEFAULT '',
+    quotaLimit INTEGER,
+    quotaRemaining INTEGER,
+    quotaUsed INTEGER,
+    resetAt TEXT NOT NULL DEFAULT '',
+    timeWindow INTEGER,
+    callsForOneDay INTEGER,
+    actualCalls INTEGER,
+    reserve INTEGER,
+    decision TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_ebayAnalyticsQuotaObservations_observed
+    ON ebayAnalyticsQuotaObservations(observedAt DESC);
 """
 
 
@@ -503,12 +526,11 @@ def note_traffic_calls(kind: str, calls: int, *, now: int, database: str | Path 
         conn.execute(
             f"""
             INSERT INTO ebayAnalyticsQuotaState (resource, {column}, updated)
-            VALUES (?, ?, ?)
+            VALUES (?, ?, 0)
             ON CONFLICT(resource) DO UPDATE SET
-                {column}=ebayAnalyticsQuotaState.{column} + excluded.{column},
-                updated=excluded.updated
+                {column}=ebayAnalyticsQuotaState.{column} + excluded.{column}
             """,
-            (QUOTA_RESOURCE, int(calls), int(now)),
+            (QUOTA_RESOURCE, int(calls)),
         )
 
 
@@ -520,6 +542,12 @@ def save_quota_observation(
     pending_days: int,
     now: int,
     database: str | Path = DATABASE,
+    run_id: str = "",
+    shop_id: int | None = None,
+    phase: str = "point",
+    trigger: str = "",
+    actual_calls: int | None = None,
+    reserve: int | None = None,
 ) -> None:
     """Append one quota line and remember the latest known window."""
 
@@ -536,6 +564,21 @@ def save_quota_observation(
         calls_backfill = int(previous[2] or 0) if same_window else 0
         http_429 = int(previous[3] or 0) if same_window else 0
         conn.execute(
+            """INSERT INTO ebayAnalyticsQuotaObservations (
+                   runId, shopId, phase, trigger, observedAt, state, api, resource,
+                   quotaLimit, quotaRemaining, quotaUsed, resetAt, timeWindow,
+                   callsForOneDay, actualCalls, reserve, decision, reason
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (str(run_id or ""), shop_id, str(phase or "point"), str(trigger or ""), int(now),
+             quota.state, str(public.get("api") or ""), str(public.get("resource") or QUOTA_RESOURCE),
+             public["limit"], public["remaining"], public["used"], reset_at, public["window"],
+             int(calls_for_one_day), actual_calls, reserve,
+             str(decision.get("action") or ""), str(decision.get("reason") or quota.reason or "")),
+        )
+        if quota.state != "KNOWN" or quota.primary is None:
+            previous = None
+        if quota.state == "KNOWN" and quota.primary is not None:
+            conn.execute(
             """
             INSERT INTO ebayAnalyticsQuotaState (
                 resource, state, quotaLimit, quotaRemaining, quotaUsed, resetAt, timeWindow,
@@ -555,7 +598,7 @@ def save_quota_observation(
                 pendingDays=excluded.pendingDays,
                 updated=excluded.updated
             """,
-            (
+                (
                 QUOTA_RESOURCE,
                 quota.state,
                 public["limit"],
@@ -569,8 +612,8 @@ def save_quota_observation(
                 http_429,
                 int(pending_days),
                 int(now),
-            ),
-        )
+                ),
+            )
     line = {
         "date": datetime.fromtimestamp(int(now), timezone.utc).date().isoformat(),
         "api": public["api"] or "sell.analytics",
@@ -587,6 +630,12 @@ def save_quota_observation(
         "backfill_pending_days": int(pending_days),
         "decision": decision.get("action"),
         "reason": decision.get("reason") or "",
+        "run_id": str(run_id or ""),
+        "shop_id": shop_id,
+        "phase": str(phase or "point"),
+        "trigger": str(trigger or ""),
+        "actual_calls": actual_calls,
+        "reserve": reserve,
     }
     QUOTA_LOG.parent.mkdir(parents=True, exist_ok=True)
     with QUOTA_LOG.open("a", encoding="utf-8") as handle:

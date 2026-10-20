@@ -289,6 +289,8 @@ def test_get_listing_content_reads_title_description_and_specifics():
     ElementTree.SubElement(item, "Title").text = "Live fan"
     ElementTree.SubElement(item, "Description").text = "<p>Old copy</p>"
     ElementTree.SubElement(item, "SKU").text = "sku-1"
+    details = ElementTree.SubElement(item, "ListingDetails")
+    ElementTree.SubElement(details, "StartTime").text = "2026-08-30T04:04:38.000Z"
     category = ElementTree.SubElement(item, "PrimaryCategory")
     ElementTree.SubElement(category, "CategoryID").text = "259090"
     ElementTree.SubElement(category, "CategoryName").text = "Tapis"
@@ -311,6 +313,7 @@ def test_get_listing_content_reads_title_description_and_specifics():
     content = client.get_listing_content("398339327597")
 
     assert content.title == "Live fan"
+    assert content.start_time == "2026-08-30T04:04:38.000Z"
     assert content.description_text == "Old copy"
     assert content.category_id == "259090"
     assert content.images == ("https://i.ebayimg.com/images/g/a/s-l1600.jpg",)

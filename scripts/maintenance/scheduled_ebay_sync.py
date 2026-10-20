@@ -23,27 +23,13 @@ def load_env_file(path: Path) -> None:
 
 load_env_file(PROJECT_ROOT / "projects" / "infra" / ".env")
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3  # noqa: E402
-from projects.seller_workspace.services.ebay.accounts import is_shop_api_enabled  # noqa: E402
-from projects.seller_workspace.shop.sheet_actions import main_generate_export  # noqa: E402
-
-
-def get_shop_token(shop_id: int) -> str | None:
-    with sqlite3.connect(DATABASE) as conn:
-        row = conn.execute("SELECT token FROM shopParameters WHERE shopId = ?", (shop_id,)).fetchone()
-    return str(row[0]) if row and row[0] else None
-
-
 def run_scheduled_sync(shop_id: int) -> int:
-    if not is_shop_api_enabled(shop_id):
-        print(f"Shop {shop_id}: eBay API disabled or account not connected; skipped")
-        return 0
-    token = get_shop_token(shop_id)
-    if not token:
-        print(f"Shop {shop_id}: shop token missing", file=sys.stderr)
-        return 1
-    print(f"Shop {shop_id}: starting scheduled Google Sheet to eBay synchronization")
-    return main_generate_export(["--token", token])
+    print(
+        "Google Sheet to eBay synchronization is retired; "
+        "use ebay_sync_dispatcher.py",
+        file=sys.stderr,
+    )
+    return 2
 
 
 def main(argv=None) -> int:

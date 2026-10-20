@@ -81,9 +81,19 @@ def createTokenAE(sellerCode: str) -> Tuple[Optional[str], Optional[str]]:
 
 
 def getProductAE(
-    accessToken: str, productId: Union[int, str], currency: str, countryToShip: str, lang: str
+    accessToken: Optional[str] = None,
+    productId: Union[int, str, None] = None,
+    currency: str = "",
+    countryToShip: str = "",
+    lang: str = "",
+    **kwargs,
 ) -> Optional[Dict]:
     """Récupère les informations d'un produit sur AliExpress."""
+    accessToken = kwargs.pop("access_token", accessToken)
+    if kwargs:
+        raise TypeError(f"unexpected AliExpress argument(s): {', '.join(sorted(kwargs))}")
+    if not accessToken or productId is None:
+        raise ValueError("AliExpress access token and product ID are required")
     return api.get_product(
         accessToken,
         productId,

@@ -102,6 +102,32 @@ def test_configure_updates_existing_location_without_changing_key(tmp_path):
     assert client.calls[1][2]["location"]["address"]["city"] == "Lyon"
 
 
+def test_import_existing_location_is_read_only_and_persists_ebay_address(tmp_path):
+    path = database(tmp_path)
+    client = InventoryClient(existing={
+        "merchantLocationKey": "uk-main",
+        "name": "UK warehouse",
+        "location": {
+            "address": {
+                "addressLine1": "1 Test Street",
+                "city": "London",
+                "postalCode": "SW1A 1AA",
+                "country": "GB",
+            }
+        },
+    })
+
+    saved = locations.import_existing_marketplace_item_location(
+        1, "EBAY_FR", "uk-main", database=path, client=client, now=456
+    )
+
+    assert saved.merchant_location_key == "uk-main"
+    assert saved.address_line1 == "1 Test Street"
+    assert saved.country == "GB"
+    assert saved.last_synced_at == 456
+    assert client.calls == [("get", "uk-main", "EBAY_FR")]
+
+
 def test_ensure_reuses_recent_location_without_remote_write(tmp_path, monkeypatch):
     path = database(tmp_path)
     locations.configure_marketplace_item_location(

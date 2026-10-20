@@ -443,6 +443,7 @@ def update_shop_generate_links_sheet(spreadsheet_access, generated_urls):
 
 
 def refresh_products(shop_id, spreadsheet_access):
+    raise RuntimeError("Google Sheets refresh is retired; Seller Workspace is the source of truth")
     sheet_listing_data = fetch_shop_listing_sheet(spreadsheet_access)
     sheet_sales_data = fetch_shop_sales_sheet(spreadsheet_access)
     sheet_sales_parameters = fetch_shop_parameters_sheet(spreadsheet_access)
@@ -467,6 +468,7 @@ def refresh_products(shop_id, spreadsheet_access):
 
 
 def refresh_catalogs(shop_id, spreadsheet_access):
+    raise RuntimeError("Google Sheets refresh is retired; Seller Workspace is the source of truth")
     update_shop_catalogs_sheet(shop_id, spreadsheet_access)
     console(LogLevel.INFO, "Onglet Catalogues mis a jour", True)
     return 0
@@ -518,6 +520,7 @@ def send_shop_csv_export(shop_id):
 
 
 def generate_export(shop_id, spreadsheet_access, is_test_mode=False):
+    raise RuntimeError("Google Sheets export workflow is retired; use Seller Workspace synchronization")
     # Refresh the shop's listing configuration, then export the latest persisted
     # product observations. Scraping is intentionally owned by the scheduler.
     sheet_listing_data = fetch_shop_listing_sheet(spreadsheet_access)
@@ -538,6 +541,7 @@ def generate_export(shop_id, spreadsheet_access, is_test_mode=False):
 
 
 def generate_links(shop_id, spreadsheet_access):
+    raise RuntimeError("Google Sheets link generation is retired")
     AE.ACCESS_TOKEN, AE.REFRESH_TOKEN = AE.load_tokens()
     rows = fetch_shop_generate_links_sheet(spreadsheet_access)
     params = fetch_shop_parameters_sheet(spreadsheet_access)

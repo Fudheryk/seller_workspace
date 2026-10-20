@@ -13,6 +13,8 @@ from projects.seller_workspace.services.ebay.ebay_api_quota import (
     parse_traffic_quota,
     read_traffic_quota,
     reserve_covering,
+    save_quota_observation,
+    note_traffic_calls,
 )
 from projects.seller_workspace.services.ebay.performance_collection import (
     claim_due_performance_retry,
@@ -22,6 +24,27 @@ from projects.seller_workspace.services.ebay.performance_collection import (
 )
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def test_quota_observations_are_append_only_and_unknown_does_not_refresh_state(tmp_path):
+    database = _database(tmp_path)
+    known = _quota(80, limit=100)
+    save_quota_observation(
+        known, {"action": "allow"}, calls_for_one_day=6, pending_days=0,
+        now=100, database=database, run_id="r1", shop_id=1, phase="before",
+    )
+    note_traffic_calls("daily", 6, now=110, database=database)
+    save_quota_observation(
+        TrafficQuota(state="UNKNOWN", reason="network"), {"action": "defer"},
+        calls_for_one_day=6, pending_days=0, now=120, database=database,
+        run_id="r1", shop_id=1, phase="after",
+    )
+    with sqlite3.connect(database) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM ebayAnalyticsQuotaObservations").fetchone()[0] == 2
+        state, updated, calls = conn.execute(
+            "SELECT state,updated,callsDaily FROM ebayAnalyticsQuotaState WHERE resource='traffic_report'"
+        ).fetchone()
+    assert (state, updated, calls) == ("KNOWN", 100, 6)
 
 
 def _database(tmp_path):
@@ -171,6 +194,10 @@ def _patch_gate(monkeypatch, tmp_path, quota):
         "projects.seller_workspace.services.ebay.performance_collection.traffic_report_calls_for_shop",
         lambda shop_id, database=None: 6,
     )
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.ebay.performance_collection.traffic_backfill_authorized",
+        lambda marketplace_id: True,
+    )
 
 
 def test_short_quota_does_not_call_traffic(tmp_path, monkeypatch):
@@ -262,6 +289,24 @@ def test_daily_window_stays_ahead_of_backfill(tmp_path, monkeypatch):
     assert result["reason"] == "daily collection has priority"
 
 
+def test_unvalidated_local_range_does_not_call_traffic(tmp_path, monkeypatch):
+    database = _database(tmp_path)
+    now = int(time.time())
+    _due_day(database, "2026-09-10", now)
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.ebay.ebay_api_quota.within_daily_priority_window",
+        lambda current: False,
+    )
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.ebay.rest_client.EbayRestClient",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("traffic must not be called")),
+    )
+    result = run_due_performance_retry(now=now, database=database)
+    assert result["status"] == "deferred"
+    assert result["reason"] == "traffic backfill is not authorized for this marketplace"
+    assert result["day"] == "2026-09-10"
+
+
 def test_http_429_keeps_the_day_and_the_ordinary_attempts(tmp_path):
     database = _database(tmp_path)
     now = int(time.time())
@@ -302,6 +347,9 @@ def test_collecting_a_day_twice_does_not_duplicate_rows(tmp_path):
         def get_json(self, path, params=None, marketplace_id=None):
             if path.endswith("traffic_report"):
                 return {
+                    "startDate": "2026-09-09T22:00:00.000Z",
+                    "endDate": "2026-09-10T21:59:59.000Z",
+                    "lastUpdatedDate": "2026-09-10T22:00:00.000Z",
                     "header": {"metrics": [{"key": "LISTING_IMPRESSION_TOTAL"}, {"key": "LISTING_VIEWS_TOTAL"}]},
                     "records": [
                         {
@@ -319,8 +367,12 @@ def test_collecting_a_day_twice_does_not_duplicate_rows(tmp_path):
         impressions = conn.execute(
             "SELECT value, quality FROM ebayListingMetricDays WHERE metric='impressions'"
         ).fetchone()
-    assert count == 4
+    assert count == 7
     assert impressions == ("4", "observed")
+    total = conn.execute(
+        "SELECT value, quality FROM ebayListingMetricDays WHERE metric='total_impressions'"
+    ).fetchone()
+    assert total == (None, "missing")
 
 
 def test_analytics_lock_is_exclusive_across_processes(tmp_path):

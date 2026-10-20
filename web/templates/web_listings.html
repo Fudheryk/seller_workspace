@@ -24,6 +24,8 @@
         <a href="{{ url_for('web_auth_api.listings_page', shop_id=shop_id) }}" aria-current="page">Listings</a>
         <a href="{{ url_for('web_auth_api.review_page', shop_id=shop_id) }}">Review</a>
         <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}">Aspects</a>
+        <a href="{{ url_for('web_auth_api.performance_page', shop_id=shop_id) }}">Performance</a>
+        <a href="{{ url_for('web_auth_api.alerts_page', shop_id=shop_id) }}">Alerte</a>
         <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}">Audit</a>
         <a href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}">Settings</a>
       </nav>
@@ -78,6 +80,10 @@
           <button id="clearBulkSelection" class="ghost-button" type="button">Clear</button>
           <div id="bulkMarkupIdle" class="bulk-markup-idle">
             <button id="syncSelectedListings" class="primary-button" type="button">Synchroniser la sélection</button>
+            <label class="force-scrape" for="forceSupplierScrape" title="Ignore le relevé fournisseur de moins d’une heure et relit la page avant la mise à jour eBay.">
+              <input id="forceSupplierScrape" type="checkbox">
+              Force scraping
+            </label>
             <button id="openBulkMarkup" class="secondary-button" type="button">Set markup</button>
             <button id="applyBulkManagedPrice" class="secondary-button" type="button">Apply auto price</button>
             <label class="bulk-field-label" for="bulkStockMode">Stock</label>
@@ -94,6 +100,7 @@
                 <option value="Ineffective">Ineffective product (many impressions, no views)</option>
                 <option value="LowAvailability">Low availability (frequently unavailable)</option>
                 <option value="CostTooHigh">Cost too high</option>
+                <option value="RequireCompliance">Require compliance</option>
                 <option value="OtherListingError">Duplicate or listing error</option>
                 <option value="Incorrect">Incorrect price or information</option>
                 <option value="LostOrBroken">Items are lost or broken</option>
@@ -263,6 +270,7 @@
       </form>
     </dialog>
     {% include "web_ui_scripts.html" %}
+    <script src="{{ url_for('static', filename='web_ebay_links.js') }}" defer></script>
     <script src="{{ url_for('static', filename='web_listings.js') }}" defer></script>
   </body>
 </html>

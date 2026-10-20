@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS ebaySellerMarketplaceConfigs (
     paymentPolicyId TEXT NOT NULL,
     fulfillmentPolicyId TEXT NOT NULL,
     returnPolicyId TEXT NOT NULL,
+    fallbackReturnPolicyId TEXT NOT NULL DEFAULT '',
     inventoryLocationKey TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0, 1)),
     created INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),

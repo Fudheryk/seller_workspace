@@ -42,6 +42,25 @@ def test_cost_too_high_keeps_the_business_reason_in_audit(tmp_path, monkeypatch)
     assert events[0]["details"]["ebayEndingReason"] == "NotAvailable"
 
 
+def test_require_compliance_keeps_the_business_reason_in_audit(tmp_path, monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        removal,
+        "purge_ended_listing_references",
+        lambda *args, **kwargs: {"removed": True},
+    )
+    monkeypatch.setattr(
+        removal,
+        "record_activity_event",
+        lambda *args, **kwargs: events.append(kwargs),
+    )
+
+    removal._record_local_removals(1, ["789"], "RequireCompliance", tmp_path / "removal.db")
+
+    assert events[0]["after"]["endingReason"] == "RequireCompliance"
+    assert events[0]["details"]["ebayEndingReason"] == "OtherListingError"
+
+
 def test_bulk_removal_routes_trading_and_inventory_and_updates_local_view(tmp_path, monkeypatch):
     database = tmp_path / "removal.db"
     with sqlite3.connect(database) as conn:

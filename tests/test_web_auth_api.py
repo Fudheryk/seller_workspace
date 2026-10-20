@@ -1,10 +1,12 @@
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 
 from flask import Flask
 
 from projects.seller_workspace.services.web_auth import create_web_user
 from projects.seller_workspace.services.web_auth_api import init_app
+import projects.seller_workspace.services.web_auth_api as web_auth_api_module
 
 
 def _app(tmp_path):
@@ -63,6 +65,49 @@ def test_login_session_and_logout_are_cookie_based_and_revocable(tmp_path):
     assert client.get("/api/auth/session", base_url="https://w3line.pro").status_code == 401
     with sqlite3.connect(database) as conn:
         assert conn.execute("SELECT COUNT(*) FROM webSessions WHERE revokedAt IS NOT NULL").fetchone()[0] == 1
+
+
+def test_authenticated_user_can_create_an_api_shop_and_receives_one_time_extension_credentials(
+    tmp_path, monkeypatch
+):
+    app, _ = _app(tmp_path)
+    client = app.test_client()
+    client.post(
+        "/api/auth/login",
+        json={"email": "seller@example.com", "password": "a-long-test-password"},
+        base_url="https://w3line.pro",
+    )
+    calls = []
+    monkeypatch.setattr(
+        web_auth_api_module,
+        "provision_api_shop",
+        lambda user_id, email, name, marketplace_id, database: calls.append(
+            (user_id, email, name, marketplace_id)
+        )
+        or SimpleNamespace(
+            shop_id=12,
+            name="UK second shop",
+            marketplace_id="EBAY_GB",
+            token="one-time-token",
+        ),
+    )
+
+    response = client.post(
+        "/api/shops",
+        json={"name": "UK second shop", "marketplaceId": "EBAY_GB"},
+        base_url="https://w3line.pro",
+    )
+
+    assert response.status_code == 201
+    assert response.get_json() == {
+        "ok": True,
+        "shopId": 12,
+        "name": "UK second shop",
+        "marketplaceId": "EBAY_GB",
+        "shopToken": "one-time-token",
+        "onboardingUrl": "/shops/12/onboarding",
+    }
+    assert calls == [(1, "seller@example.com", "UK second shop", "EBAY_GB")]
 
 
 def test_login_uses_one_generic_error_for_bad_credentials(tmp_path):
@@ -126,6 +171,13 @@ def test_login_and_dashboard_pages_follow_session_state(tmp_path):
     aspects = client.get("/shops/1/aspects", base_url="https://w3line.pro")
     assert aspects.status_code == 200
     assert "Transmission des aspects eBay".encode() in aspects.data
+    performance = client.get("/shops/1/performance", base_url="https://w3line.pro")
+    assert performance.status_code == 200
+    assert "Performance des annonces".encode() in performance.data
+    performance_html = performance.data.decode()
+    assert performance_html.index(">Aspects<") < performance_html.index('aria-current="page">Performance<') < performance_html.index(">Alerte<") < performance_html.index(">Audit<")
+    listings_html = listings.data.decode()
+    assert listings_html.index(">Aspects<") < listings_html.index(">Performance<") < listings_html.index(">Alerte<") < listings_html.index(">Audit<")
     overview = client.get("/shops/1/overview", base_url="https://w3line.pro")
     assert overview.status_code == 200
     assert b"Connection and automation" in overview.data
@@ -134,7 +186,8 @@ def test_login_and_dashboard_pages_follow_session_state(tmp_path):
     assert b"Default price multiplier" in settings.data
     onboarding = client.get("/shops/1/onboarding", base_url="https://w3line.pro")
     assert onboarding.status_code == 200
-    assert b"Bring in your eBay shop" in onboarding.data
+    assert b"eBay API onboarding" in onboarding.data
+    assert b"Enable eBay API writes" in onboarding.data
     assert b"Log out" in onboarding.data
 
 

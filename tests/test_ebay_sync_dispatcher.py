@@ -1,8 +1,24 @@
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 import projects.seller_workspace.scripts.maintenance.ebay_sync_dispatcher as dispatcher
+import projects.seller_workspace.services.ebay.performance_collection as performance_collection
+
+_REAL_DAILY_RETRY = performance_collection.run_due_daily_traffic_retry
+_REAL_HISTORICAL_RETRY = performance_collection.run_due_performance_retry
+
+
+@pytest.fixture(autouse=True)
+def no_live_analytics(monkeypatch):
+    monkeypatch.setattr(performance_collection, "run_due_daily_traffic_retry", lambda now: None)
+    monkeypatch.setattr(performance_collection, "run_due_performance_retry", lambda now: None)
+    monkeypatch.setattr(performance_collection, "run_due_ad_report", lambda now: None)
 
 
 @pytest.fixture(autouse=True)
@@ -202,7 +218,9 @@ def test_oauth_enrollment_discovery_runs_without_scraping_or_api_updates(monkeyp
     monkeypatch.setattr(
         dispatcher,
         "persist_seller_listing_audit",
-        lambda audit, observed_at: calls.append(("persist", observed_at)),
+        lambda audit, observed_at, purge_ended: calls.append(
+            ("persist", observed_at, purge_ended)
+        ),
     )
     monkeypatch.setattr(
         dispatcher,
@@ -211,18 +229,156 @@ def test_oauth_enrollment_discovery_runs_without_scraping_or_api_updates(monkeyp
     )
     monkeypatch.setattr(
         dispatcher,
-        "isolate_missing_listings_after_discovery",
-        lambda shop_id: calls.append(("isolate", shop_id)) or 2,
-    )
-    monkeypatch.setattr(
-        dispatcher,
         "scrape_selected_products",
         lambda *args: (_ for _ in ()).throw(AssertionError("scrape must not run")),
     )
 
     assert dispatcher.run_dispatch(now=1000) == 0
-    assert calls[0] == ("persist", 1000)
+    assert calls[0] == ("persist", 1000, False)
     assert calls[1][0] == 11
     assert calls[1][1]["success"] is True
     assert calls[1][1]["listing_audit"]["remoteActiveCount"] == 3
-    assert calls[2] == ("isolate", 11)
+    assert len(calls) == 2
+
+
+def test_daily_france_retry_is_considered_before_closed_historical_backfill(monkeypatch, capsys):
+    order = []
+
+    def daily(now):
+        order.append("daily")
+        return {
+            "status": "deferred",
+            "marketplaceId": "EBAY_FR",
+            "day": "2026-10-11",
+            "calls": 0,
+            "reason": "quota reserve",
+        }
+
+    def historical(now):
+        order.append(("historical", now))
+        return {
+            "status": "deferred",
+            "shopId": 1,
+            "day": "2026-09-10",
+            "reason": "traffic backfill is not authorized for this marketplace",
+            "nextRetryAt": now,
+        }
+
+    def advertising(now):
+        order.append("advertising")
+        return None
+
+    monkeypatch.setattr(performance_collection, "run_due_daily_traffic_retry", daily)
+    monkeypatch.setattr(performance_collection, "run_due_performance_retry", historical)
+    monkeypatch.setattr(performance_collection, "run_due_ad_report", advertising)
+    monkeypatch.setattr(dispatcher, "fetch_due_scrape_retries", lambda now: [])
+    monkeypatch.setattr(dispatcher, "get_due_active_listing_product_ids", lambda now: [])
+    monkeypatch.setattr(dispatcher, "claim_due_shop_ids", lambda now: [])
+    monkeypatch.setattr(dispatcher, "claim_due_shop_enrollment_discoveries", lambda now: [])
+
+    assert dispatcher.run_dispatch(now=1000) == 0
+    assert order == ["daily", ("historical", 1000), "advertising"]
+    output = capsys.readouterr().out
+    assert "EBAY_FR" in output
+    assert "2026-10-11" in output
+    assert "traffic backfill is not authorized for this marketplace" in output
+    assert "2026-09-10" in output
+
+
+def test_expiration_releases_the_claimed_shop_and_stops(monkeypatch, capsys):
+    released = []
+    monkeypatch.setattr(dispatcher, "fetch_due_scrape_retries", lambda now: [])
+    monkeypatch.setattr(dispatcher, "get_due_active_listing_product_ids", lambda now: [42])
+    monkeypatch.setattr(dispatcher, "claim_due_shop_ids", lambda now: [11])
+    monkeypatch.setattr(dispatcher, "claim_due_shop_enrollment_discoveries", lambda now: [])
+    monkeypatch.setattr(
+        dispatcher,
+        "finish_automatic_sync",
+        lambda shop_id, **kwargs: released.append((shop_id, kwargs)),
+    )
+
+    def hang_then_expire(*_args, **_kwargs):
+        dispatcher._on_dispatcher_term(signal.SIGTERM, None)
+
+    monkeypatch.setattr(dispatcher, "scrape_selected_products", hang_then_expire)
+
+    with pytest.raises(SystemExit) as caught:
+        dispatcher.run_dispatch(now=1000)
+
+    assert caught.value.code == 124
+    assert released == [(11, {"success": False, "error": "dispatcher expired", "now": 1000})]
+    assert "Dispatcher expired: signal" in capsys.readouterr().out
+    assert dispatcher._active_work is None
+
+
+def test_wall_clock_timeout_stops_the_child_process():
+    completed = subprocess.run(
+        [
+            "timeout",
+            "--signal=TERM",
+            "--kill-after=1s",
+            "1s",
+            sys.executable,
+            "-c",
+            "import time; time.sleep(30)",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 124
+
+
+def test_dispatcher_cron_is_bounded_and_the_daily_collector_is_unchanged():
+    lines = (
+        Path(__file__).resolve().parents[1] / "ops" / "root_crontab.txt"
+    ).read_text(encoding="utf-8").splitlines()
+    collector = next(line for line in lines if "collect_listing_performance.py" in line)
+    dispatcher_line = next(line for line in lines if "ebay_sync_dispatcher.py" in line)
+    assert collector.startswith("20 6 * * * ")
+    assert "timeout" not in collector
+    assert dispatcher_line.startswith("*/5 * * * * ")
+    assert "/usr/bin/timeout --signal=TERM --kill-after=20s 4m " in dispatcher_line
+    assert "python -u " in dispatcher_line
+    assert "project-ebay-sync-dispatcher.lock" in dispatcher_line
+
+
+def test_closed_marketplaces_keep_historical_retries_pending(tmp_path, monkeypatch):
+    import sqlite3
+
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        initialize_performance_collection,
+    )
+
+    database = tmp_path / "retries.db"
+    initialize_performance_collection(database)
+    noon = int(time.mktime((2026, 10, 11, 12, 0, 0, 0, 0, -1)))
+    with sqlite3.connect(database) as conn:
+        for offset, market in enumerate(("EBAY_FR", "EBAY_DE", "EBAY_US", "EBAY_GB")):
+            conn.execute(
+                """
+                INSERT INTO ebayListingPerformanceRetries
+                    (shopId, day, marketplaceId, attemptIndex, nextRetryAt, status, updated)
+                VALUES (1, ?, ?, 0, ?, 'pending', ?)
+                """,
+                (f"2026-09-{10 + offset:02d}", market, noon - 10, noon),
+            )
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.ebay.ebay_api_quota.read_traffic_quota",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("traffic quota must not be read")),
+    )
+
+    result = _REAL_HISTORICAL_RETRY(now=noon, database=database)
+    assert result["status"] == "deferred"
+    assert result["reason"] == "traffic backfill is not authorized for this marketplace"
+    assert _REAL_DAILY_RETRY(now=noon, database=database) is None
+    with sqlite3.connect(database) as conn:
+        pending = conn.execute(
+            "SELECT marketplaceId, status FROM ebayListingPerformanceRetries ORDER BY day"
+        ).fetchall()
+    assert pending == [
+        ("EBAY_FR", "pending"),
+        ("EBAY_DE", "pending"),
+        ("EBAY_US", "pending"),
+        ("EBAY_GB", "pending"),
+    ]

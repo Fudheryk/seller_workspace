@@ -34,6 +34,7 @@ class PublicationDryRun:
     inventory_item_payload: dict
     offer_payload: dict
     writes_performed: int = 0
+    fallback_return_policy_id: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -41,6 +42,7 @@ class PublicationDryRun:
             "inventory_item_payload": self.inventory_item_payload,
             "offer_payload": self.offer_payload,
             "writes_performed": self.writes_performed,
+            "fallback_return_policy_id": self.fallback_return_policy_id,
         }
 
 
@@ -207,7 +209,10 @@ def build_publication_dry_run(
         video_urls=video_urls,
         supplier_layout=supplier_layout,
     )
-    return PublicationDryRun(sku, inventory_payload, offer_payload)
+    return PublicationDryRun(
+        sku, inventory_payload, offer_payload,
+        fallback_return_policy_id=seller_config.fallback_return_policy_id,
+    )
 
 
 def _https_url(value: str) -> str:

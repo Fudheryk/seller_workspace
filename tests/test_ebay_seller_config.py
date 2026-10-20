@@ -54,6 +54,42 @@ def test_seller_config_round_trip_and_update(tmp_path):
     assert get_seller_marketplace_config(7, "EBAY_DE", database=database) is None
 
 
+def test_seller_config_persists_return_policy_fallback(tmp_path):
+    database = prepare_database(tmp_path)
+    expected = config(
+        enabled=True, fallback_return_policy_id="return-seller-paid"
+    )
+
+    save_seller_marketplace_config(expected, database=database)
+
+    assert get_seller_marketplace_config(7, "EBAY_FR", database=database) == expected
+
+
+def test_seller_config_adds_fallback_column_to_existing_table_without_data_loss(tmp_path):
+    database = tmp_path / "legacy.db"
+    with sqlite3.connect(database) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE ebaySellerMarketplaceConfigs (
+                ebayAccountId INTEGER NOT NULL, marketplaceId TEXT NOT NULL,
+                paymentPolicyId TEXT NOT NULL, fulfillmentPolicyId TEXT NOT NULL,
+                returnPolicyId TEXT NOT NULL, inventoryLocationKey TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL DEFAULT 0,
+                updated INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (ebayAccountId, marketplaceId)
+            );
+            INSERT INTO ebaySellerMarketplaceConfigs VALUES
+                (7, 'EBAY_FR', 'pay', 'ship', 'return', 'warehouse', 1, 1, 1);
+            """
+        )
+
+    stored = get_seller_marketplace_config(7, "EBAY_FR", database=database)
+
+    assert stored is not None
+    assert stored.return_policy_id == "return"
+    assert stored.fallback_return_policy_id == ""
+
+
 def test_seller_config_rejects_incomplete_values_before_write(tmp_path):
     database = prepare_database(tmp_path)
 

@@ -50,7 +50,7 @@ def test_oauth_state_is_one_time_and_expires(tmp_path):
     assert EA.consume_oauth_state("expired", database) is None
 
 
-def test_connection_encrypts_tokens_and_starts_in_csv_mode(tmp_path, monkeypatch):
+def test_connection_encrypts_tokens_and_starts_in_read_only_api_mode(tmp_path, monkeypatch):
     configure(monkeypatch)
     database = str(tmp_path / "database.db")
 
@@ -69,7 +69,7 @@ def test_connection_encrypts_tokens_and_starts_in_csv_mode(tmp_path, monkeypatch
     connection = EA.get_shop_connection(11, database)
     assert connection.account_id == account_id
     assert connection.enabled is False
-    assert connection.update_mode == "csv"
+    assert connection.update_mode == "dry_run"
     assert EA.decrypt_secret(connection.access_token_encrypted) == "initial-access"
     with sqlite3.connect(database) as conn:
         stored = conn.execute(

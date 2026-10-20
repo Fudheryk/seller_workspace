@@ -1,5 +1,7 @@
 from unittest.mock import Mock
 
+import pytest
+
 import projects.seller_workspace.sheets.database as SD
 
 
@@ -120,76 +122,18 @@ class FakeConnection:
         return False
 
 
-def test_update_shop_listing_database_commits_operations(monkeypatch):
-    monkeypatch.setattr(SD, "console", lambda *args, **kwargs: None)
-    conn = FakeConnection()
-    conn.cursor_obj.fetchall.return_value = []
-    monkeypatch.setattr(SD.sqlite3, "connect", Mock(return_value=conn))
-    monkeypatch.setattr(SD, "retry_operation", lambda operation, *args: operation(*args))
-    monkeypatch.setattr(SD, "initialize_confirmed_listing_associations", Mock())
-    reconcile = Mock(return_value=Mock(linked=1, untracked=0, conflicts=0))
-    monkeypatch.setattr(SD, "reconcile_discovered_listing_links", reconcile)
-
-    SD.update_shop_listing_database("7", [(1, 1.2, 3, 0, 4, 7)], [(7, 4, 1, 1.2, 3)], {"REF"})
-
-    assert conn.commit.called
-    assert conn.close.called
-    assert conn.cursor_obj.executemany.call_count == 2
-    assert conn.cursor_obj.execute.called
-    reconcile.assert_called_once_with(7, database=SD.DATABASE)
-    SD.initialize_confirmed_listing_associations.assert_called_once_with(SD.DATABASE)
+def test_update_shop_listing_database_rejects_retired_sheet_source():
+    with pytest.raises(SD.LegacySpreadsheetSourceDisabled):
+        SD.update_shop_listing_database(
+            "7", [(1, 1.2, 3, 0, 4, 7)], [(7, 4, 1, 1.2, 3)], {"REF"}
+        )
 
 
-def test_update_shop_listing_database_rolls_back_on_error(monkeypatch):
-    monkeypatch.setattr(SD, "console", lambda *args, **kwargs: None)
-    conn = FakeConnection()
-    conn.cursor_obj.fetchall.return_value = []
-    monkeypatch.setattr(SD.sqlite3, "connect", Mock(return_value=conn))
-    monkeypatch.setattr(SD, "initialize_confirmed_listing_associations", Mock())
-
-    def fail(operation, *args):
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(SD, "retry_operation", fail)
-
-    try:
-        SD.update_shop_listing_database("7", [], [], set())
-    except RuntimeError:
-        pass
-    else:
-        raise AssertionError("Expected RuntimeError")
-
-    assert conn.rollback.called
-    assert conn.close.called
-
-
-def test_update_shop_products_database_inserts_without_deletes(monkeypatch):
-    monkeypatch.setattr(SD, "console", lambda *args, **kwargs: None)
-    conn = FakeConnection()
-    monkeypatch.setattr(SD.sqlite3, "connect", Mock(return_value=conn))
-    monkeypatch.setattr(SD.product_records, "insert_products", Mock())
-    monkeypatch.setattr(SD.product_records, "insert_catalog_products", Mock())
-
-    SD.update_shop_products_database("7", [(42, 99, 1, 1)], [("https://tracked.test/new", 42)], set())
-
-    SD.product_records.insert_products.assert_called_once_with([("https://tracked.test/new", 42)])
-    SD.product_records.insert_catalog_products.assert_called_once_with([(42, 99, 1, 1)], conn.cursor_obj)
-    assert conn.commit.called
-    assert conn.close.called
-
-
-def test_update_shop_products_database_deletes_catalog_products(monkeypatch):
-    monkeypatch.setattr(SD, "console", lambda *args, **kwargs: None)
-    conn = FakeConnection()
-    monkeypatch.setattr(SD.sqlite3, "connect", Mock(return_value=conn))
-    monkeypatch.setattr(SD, "process_clean_up_orphaned_products", Mock())
-
-    SD.update_shop_products_database("7", [], [], {"REF"})
-
-    conn.cursor_obj.execute.assert_called_once()
-    assert conn.cursor_obj.execute.call_args.args[1] == ["7", "7", "7", "REF"]
-    SD.process_clean_up_orphaned_products.assert_called_once_with(conn.cursor_obj, {"REF"})
-    assert conn.commit.called
+def test_update_shop_products_database_rejects_retired_sheet_source():
+    with pytest.raises(SD.LegacySpreadsheetSourceDisabled):
+        SD.update_shop_products_database(
+            "7", [(42, 99, 1, 1)], [("https://tracked.test/new", 42)], set()
+        )
 
 
 def test_update_shop_parameters_database_updates_row(monkeypatch):

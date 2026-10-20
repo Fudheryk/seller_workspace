@@ -33,16 +33,26 @@ from projects.seller_workspace.services.ebay.accounts import get_valid_access_to
 from projects.seller_workspace.services.ebay.listing.marketing_client import (  # noqa: E402
     EbayMarketingClient,
 )
+from projects.seller_workspace.services.ebay.marketplace_calendar import (  # noqa: E402
+    traffic_daily_authorized,
+)
 from projects.seller_workspace.services.ebay.performance_collection import (  # noqa: E402
+    active_listing_ids,
     analytics_call_reserve,
     collect_ad_spend,
     collect_shop_day,
     finish_performance_collection,
+    plan_daily_traffic,
+    record_traffic_audit,
+    refresh_recent_orders,
     snapshot_known_state,
 )
 from projects.seller_workspace.services.ebay.ebay_api_quota import (  # noqa: E402
     analytics_collection_lock,
     note_traffic_calls,
+    read_traffic_quota,
+    save_quota_observation,
+    TrafficQuota,
 )
 from projects.seller_workspace.services.ebay.rest_client import EbayRestClient  # noqa: E402
 
@@ -79,7 +89,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.show_quota:
         from projects.seller_workspace.services.ebay.ebay_api_quota import (
             evaluate_backfill,
-            read_traffic_quota,
             save_quota_observation,
         )
         from projects.seller_workspace.services.ebay.performance_collection import (
@@ -159,6 +168,102 @@ def main(argv: list[str] | None = None) -> int:
 
         client = EbayRestClient(access_token)
         marketing = EbayMarketingClient(access_token)
+        explicit_range = bool(args.day or args.start or args.end)
+        if not explicit_range and period:
+            listing_ids = [ebay_id for ebay_id, _market in active_listing_ids(shop_id, args.database)]
+            refreshed = refresh_recent_orders(
+                shop_id,
+                client,
+                period[-1],
+                listing_ids=listing_ids,
+                updated=updated,
+                database=args.database,
+            )
+            print(json.dumps({"shopId": shop_id, "orderResync": refreshed}, ensure_ascii=False), flush=True)
+            failures += len(refreshed["errors"])
+        if not explicit_range:
+            moment = datetime.now(timezone.utc)
+            markets = sorted({
+                market for _ebay, market in active_listing_ids(shop_id, args.database) if market
+            })
+            try:
+                quota = read_traffic_quota()
+            except Exception as exc:
+                quota = TrafficQuota(state="UNKNOWN", reason=str(exc)[:200])
+            reserve = analytics_call_reserve(args.database)
+            for market in markets:
+                if not traffic_daily_authorized(market):
+                    record_traffic_audit(
+                        shop_id, market, "", "marketplace",
+                        title=f"Marketplace {market} refusée pour le relevé quotidien",
+                        details={"status": "refused"},
+                        database=args.database,
+                    )
+                    print(json.dumps({
+                        "shopId": shop_id, "marketplace": market, "traffic": "skipped",
+                        "reason": "daily traffic is not authorized",
+                    }, ensure_ascii=False), flush=True)
+                    continue
+                plan = plan_daily_traffic(
+                    shop_id, market, moment, quota=quota, reserve=reserve, database=args.database,
+                )
+                print(json.dumps({"shopId": shop_id, "dailyPlan": plan, "quota": quota.as_dict()}, ensure_ascii=False), flush=True)
+                if plan["action"] != "allow":
+                    record_traffic_audit(
+                        shop_id, market, str(plan.get("day") or ""), "quota",
+                        title="Quota insuffisant avant le relevé quotidien",
+                        details={"status": plan["action"], "reason": plan.get("reason") or "", "calls": plan.get("calls")},
+                        database=args.database,
+                    )
+                    continue
+                run_id = f"daily:{shop_id}:{market}:{plan['day']}:{int(moment.timestamp())}"
+                save_quota_observation(
+                    quota, plan, calls_for_one_day=int(plan.get("calls") or 0),
+                    pending_days=0, now=int(time.time()), database=args.database,
+                    run_id=run_id, shop_id=shop_id, phase="before", trigger="automatic_0620",
+                    reserve=reserve,
+                )
+                with analytics_collection_lock(blocking=True, timeout=180) as held:
+                    if not held:
+                        print("analytics lock busy; daily collection continues", file=sys.stderr)
+                    result = collect_shop_day(
+                        shop_id,
+                        plan["day"],
+                        client,
+                        market,
+                        updated=updated,
+                        database=args.database,
+                        include_traffic=True,
+                        include_orders=False,
+                        collected_at=moment,
+                        only_marketplace=market,
+                    )
+                note_traffic_calls(
+                    "daily",
+                    int(result.get("trafficCalls") or 0),
+                    now=int(time.time()),
+                    database=args.database,
+                )
+                try:
+                    after_quota = read_traffic_quota()
+                except Exception as exc:
+                    after_quota = TrafficQuota(state="UNKNOWN", reason=str(exc)[:200])
+                save_quota_observation(
+                    after_quota, {"action": "observed", "reason": "after daily collection"},
+                    calls_for_one_day=int(plan.get("calls") or 0), pending_days=0,
+                    now=int(time.time()), database=args.database, run_id=run_id,
+                    shop_id=shop_id, phase="after", trigger="automatic_0620",
+                    actual_calls=int(result.get("trafficCalls") or 0), reserve=reserve,
+                )
+                print(json.dumps({
+                    "shopId": shop_id,
+                    "day": plan["day"],
+                    "marketplace": market,
+                    "dateRange": plan.get("dateRange"),
+                    "metrics": plan.get("metrics"),
+                    **result,
+                }, ensure_ascii=False), flush=True)
+                failures += len(result["errors"])
         for day in period:
             with analytics_collection_lock(blocking=True, timeout=180) as held:
                 if not held:
@@ -170,6 +275,8 @@ def main(argv: list[str] | None = None) -> int:
                     marketplace_id,
                     updated=updated,
                     database=args.database,
+                    include_traffic=False,
+                    collected_at=datetime.now(timezone.utc),
                 )
             note_traffic_calls(
                 "daily",

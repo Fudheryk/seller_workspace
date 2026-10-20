@@ -17,11 +17,14 @@
         <a href="{{ url_for('web_auth_api.listings_page', shop_id=shop_id) }}">Listings</a>
         <a href="{{ url_for('web_auth_api.review_page', shop_id=shop_id) }}">Review</a>
         <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}">Aspects</a>
+        <a href="{{ url_for('web_auth_api.performance_page', shop_id=shop_id) }}">Performance</a>
+        <a href="{{ url_for('web_auth_api.alerts_page', shop_id=shop_id) }}">Alerte</a>
         <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}" aria-current="page">Audit</a>
         <a href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}">Settings</a>
       </nav>
       <main class="workspace-main">
         <div class="page-heading"><div><h1>Journal d’audit</h1><p id="activityCount">Chargement du shop #{{ shop_id }}…</p><p class="muted-copy">Synchronisations, publications, compliance et erreurs fournisseur conservées pendant un an.</p></div></div>
+        <section id="activityCapabilities" class="activity-capabilities" aria-label="Capacités eBay prouvées" hidden></section>
         <div class="audit-metrics" aria-label="Mesures d’audit sur un an">
           <button id="captchaMetric" type="button" data-local-action>CAPTCHA : —</button>
           <button id="httpErrorMetric" type="button" data-local-action>Erreurs HTTP : —</button>

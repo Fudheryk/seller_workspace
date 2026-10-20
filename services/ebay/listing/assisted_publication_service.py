@@ -7,7 +7,7 @@ from pathlib import Path
 
 from projects.seller_workspace.core.database import DATABASE, sqlite3
 from projects.seller_workspace.services.ebay.accounts import get_shop_connection, get_valid_access_token
-from projects.seller_workspace.services.ebay.client import EbayClient
+from projects.seller_workspace.services.ebay.client import EbayApiError, EbayClient
 from projects.seller_workspace.services.ebay.config import load_ebay_config
 from projects.seller_workspace.services.ebay.listing.assisted_publication_repository import (
     AssistedPublicationRepository,
@@ -99,6 +99,47 @@ MARKETPLACE_FEE_CURRENCY = {
 }
 
 
+def _verify_with_return_policy_fallback(
+    verifier,
+    *,
+    sku: str,
+    marketplace_id: str,
+    preparation,
+    seller_config,
+    location: dict,
+    quantity: int,
+):
+    """Validate with the default return policy, then the category fallback.
+
+    Error 21920443 is returned by Trading VerifyAddFixedPriceItem before the
+    Inventory offer exists.  Handling it only in createOffer is therefore too
+    late for categories on which eBay mandates seller-paid returns.
+    """
+
+    def request(config):
+        return build_verify_fixed_price_xml(
+            sku=sku,
+            marketplace_id=marketplace_id,
+            preparation=preparation,
+            seller_config=config,
+            location=location,
+            quantity=quantity,
+        )
+
+    try:
+        return verifier.verify(request(seller_config)), seller_config, False
+    except EbayApiError as exc:
+        fallback_id = str(seller_config.fallback_return_policy_id or "").strip()
+        if (
+            "21920443" not in str(exc)
+            or not fallback_id
+            or fallback_id == seller_config.return_policy_id
+        ):
+            raise
+        fallback_config = replace(seller_config, return_policy_id=fallback_id)
+        return verifier.verify(request(fallback_config)), fallback_config, True
+
+
 def _pending_can_resume_publish(pending) -> bool:
     return bool(pending and pending.offer_id and pending.status in RESUME_PUBLISH_STATUSES)
 
@@ -142,6 +183,8 @@ def prepare_assisted_publication(
         resumable = _resumable_dry_run(stored, context, existing_pending, publication_quantity=publication_quantity)
         dry_run = resumable[0] if resumable else None
         validation_warnings: tuple[str, ...] = ()
+        return_policy_fallback_used = False
+        publication_seller = context["seller"]
         video_ids: tuple[str, ...] = ()
         video_warning = ""
         if dry_run is None:
@@ -151,7 +194,11 @@ def prepare_assisted_publication(
                 f"/sell/inventory/v1/location/{context['seller'].inventory_location_key}",
                 marketplace_id=stored.marketplace_id,
             )
-            request_xml = build_verify_fixed_price_xml(
+            trading, publication_seller, return_policy_fallback_used = _verify_with_return_policy_fallback(
+                TradingListingVerifier(
+                    load_ebay_config(stored.shop_id, get_ebay_marketplace_site_id(stored.marketplace_id)),
+                    context["token_provider"],
+                ),
                 sku=generate_inventory_sku(f"draft:{stored.draft_id}"),
                 marketplace_id=stored.marketplace_id,
                 preparation=context["preparation"],
@@ -159,11 +206,12 @@ def prepare_assisted_publication(
                 location=location,
                 quantity=max(1, publication_quantity),
             )
-            trading = TradingListingVerifier(
-                load_ebay_config(stored.shop_id, get_ebay_marketplace_site_id(stored.marketplace_id)),
-                context["token_provider"],
-            ).verify(request_xml)
             validation_warnings = tuple(trading.warnings)
+            if return_policy_fallback_used:
+                validation_warnings += (
+                    "eBay requires the seller-paid return policy for this category; "
+                    "the configured fallback was applied automatically.",
+                )
 
             repository.set_status(stored.draft_id, "UPLOADING_MEDIA")
             images = get_or_upload_ebay_images(
@@ -177,7 +225,7 @@ def prepare_assisted_publication(
             dry_run = build_publication_dry_run(
                 stored,
                 context["draft"],
-                context["seller"],
+                publication_seller,
                 tuple(image.ebay_url for image in images),
                 quantity=publication_quantity,
                 condition="NEW",
@@ -242,6 +290,17 @@ def prepare_assisted_publication(
             pending_client,
             pending_repository,
         ).offer
+        if return_policy_fallback_used:
+            pending_repository.record_event(
+                stored.draft_id,
+                "SELLER_PAID_RETURN_POLICY_FALLBACK_APPLIED",
+                {
+                    "ebayErrorId": "21920443",
+                    "defaultReturnPolicyId": context["seller"].return_policy_id,
+                    "fallbackReturnPolicyId": publication_seller.return_policy_id,
+                    "stage": "VerifyAddFixedPriceItem",
+                },
+            )
         if not pending.offer_id:
             raise ListingContractError("eBay did not return an offerId")
 
@@ -827,7 +886,10 @@ def _apply_stored_regeneration_warranty(
     value = resolution.value
     inventory_payload = copy.deepcopy(dry_run.inventory_item_payload)
     inventory_payload.setdefault("product", {}).setdefault("aspects", {})[definition.name] = [value]
-    return PublicationDryRun(dry_run.sku, inventory_payload, dry_run.offer_payload, dry_run.writes_performed)
+    return PublicationDryRun(
+        dry_run.sku, inventory_payload, dry_run.offer_payload, dry_run.writes_performed,
+        dry_run.fallback_return_policy_id,
+    )
 
 
 def confirm_listing_regeneration(

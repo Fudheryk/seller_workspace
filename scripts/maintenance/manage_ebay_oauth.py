@@ -95,8 +95,8 @@ def activate_api(shop_id: int, max_updates: int, allow_zero: bool, confirmation:
 def deactivate_api(shop_id: int) -> int:
     connection = get_shop_connection(shop_id)
     max_updates = connection.max_updates_per_run if connection else 1
-    configure_shop_api(shop_id, False, "csv", max_updates, False)
-    print(f"Shop {shop_id}: eBay API disabled; CSV mode restored")
+    configure_shop_api(shop_id, False, "dry_run", max_updates, False)
+    print(f"Shop {shop_id}: eBay writes disabled; read-only API mode retained")
     return 0
 
 
@@ -106,7 +106,7 @@ def schedule_discovery(shop_id: int) -> int:
     state = schedule_shop_enrollment_discovery(shop_id)
     print(f"Shop {shop_id}: marketplace/listing discovery scheduled")
     print(f"Status: {state.status}; next attempt timestamp: {state.next_attempt_at}")
-    print("CSV/API update mode was not changed")
+    print("API write mode was not changed")
     return 0
 
 

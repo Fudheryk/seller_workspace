@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from projects.seller_workspace.services.ebay.client import EbayApiError
+from projects.seller_workspace.services.ebay.inventory_client import EbayInventoryRequestError
 from projects.seller_workspace.services.ebay.listing.models import ListingContractError
 from projects.seller_workspace.services.ebay.listing.pending_offer_repository import PendingOfferRepository, StoredPendingOffer
 from projects.seller_workspace.services.ebay.listing.publisher import PublicationDryRun
@@ -92,7 +93,34 @@ def create_unpublished_offer(
                 details={"offerId": matches[0].offer_id},
             )
             return PendingOfferResult(offer, inventory_written, False, True)
-        offer_id = client.create_offer(dry_run.offer_payload, marketplace_id)
+        offer_payload = dry_run.offer_payload
+        try:
+            offer_id = client.create_offer(offer_payload, marketplace_id)
+        except EbayInventoryRequestError as exc:
+            fallback_id = str(dry_run.fallback_return_policy_id or "").strip()
+            current_id = str(
+                offer_payload.get("listingPolicies", {}).get("returnPolicyId") or ""
+            )
+            if "21920443" not in exc.error_ids or not fallback_id or fallback_id == current_id:
+                raise
+            offer_payload = {
+                **offer_payload,
+                "listingPolicies": {
+                    **offer_payload.get("listingPolicies", {}),
+                    "returnPolicyId": fallback_id,
+                },
+            }
+            offer = repository.upgrade_offer_payload(
+                offer,
+                offer_payload,
+                event_type="SELLER_PAID_RETURN_POLICY_FALLBACK_APPLIED",
+                details={
+                    "ebayErrorId": "21920443",
+                    "defaultReturnPolicyId": current_id,
+                    "fallbackReturnPolicyId": fallback_id,
+                },
+            )
+            offer_id = client.create_offer(offer_payload, marketplace_id)
         offer = repository.transition(
             offer, {"INVENTORY_ITEM_CREATED"}, "OFFER_CREATED",
             event_type="OFFER_CREATED", offer_id=offer_id, details={"offerId": offer_id},

@@ -15,6 +15,19 @@ LOCK_DAILY_SCRAP = 2
 LOCK_CRAWLER = 3
 
 
+def _numeric_lock_level(lock_name: str) -> int | None:
+    """Return the scrape level of a lock file. Other files are ignored.
+
+    ``analytics-traffic.lock`` shares this directory. It is an flock file, not a
+    numbered scrape lock, and must not be parsed as a level.
+    """
+
+    token = os.path.basename(lock_name).split("-", 1)[0]
+    if not token.isdecimal():
+        return None
+    return int(token)
+
+
 # Gestionnaire d'événements pour la surveillance des fichiers de verrouillage
 class LockHandler(FileSystemEventHandler):
     def __init__(self, lock_level, state):
@@ -28,7 +41,9 @@ class LockHandler(FileSystemEventHandler):
                 lock_level = self.lock_level
             else:
                 lock_level = self.lock_level - 1
-            existing_level = int(lock_name.split("-")[0])
+            existing_level = _numeric_lock_level(lock_name)
+            if existing_level is None:
+                continue
             if existing_level <= lock_level:
                 console(LogLevel.INFO, f"Existing level lock {existing_level} found.")
                 return True
@@ -37,8 +52,9 @@ class LockHandler(FileSystemEventHandler):
         return False
 
     def on_created(self, event):
-        lock_name = os.path.basename(event.src_path)
-        existing_level = int(lock_name.split("-")[0])
+        existing_level = _numeric_lock_level(event.src_path)
+        if existing_level is None:
+            return
         if existing_level < self.lock_level:
             self.lock_found = True
             console(LogLevel.INFO, f"Level lock {existing_level} found. 10 second delay.")
@@ -46,8 +62,9 @@ class LockHandler(FileSystemEventHandler):
             console(LogLevel.INFO, "Level lock not found.")
 
     def on_deleted(self, event):
-        lock_name = os.path.basename(event.src_path)
-        existing_level = int(lock_name.split("-")[0])
+        existing_level = _numeric_lock_level(event.src_path)
+        if existing_level is None:
+            return
         if existing_level <= self.lock_level:
             console(LogLevel.INFO, f"Level lock {existing_level} removed.")
             self.lock_found = False

@@ -27,6 +27,12 @@ class FakeSession:
             raise self.error
         return self.responses.pop(0)
 
+    def post(self, url, **kwargs):
+        self.calls.append((url, kwargs))
+        if self.error:
+            raise self.error
+        return self.responses.pop(0)
+
 
 def test_rest_client_gets_json_with_bearer_and_marketplace_headers():
     session = FakeSession([FakeResponse(payload={"total": 0})])
@@ -43,6 +49,37 @@ def test_rest_client_gets_json_with_bearer_and_marketplace_headers():
     assert kwargs["timeout"] == 5
 
 
+def test_rest_client_posts_json_without_retrying_a_create():
+    session = FakeSession([FakeResponse(201, {"returnPolicyId": "return-1"})])
+    client = EbayRestClient(
+        lambda force: "access-token", base_url="https://api.example", session=session
+    )
+
+    result = client.post_json(
+        "/sell/account/v1/return_policy",
+        {"marketplaceId": "EBAY_FR", "name": "Buyer pays"},
+        marketplace_id="EBAY_FR",
+    )
+
+    assert result == {"returnPolicyId": "return-1"}
+    url, kwargs = session.calls[0]
+    assert url == "https://api.example/sell/account/v1/return_policy"
+    assert kwargs["json"]["marketplaceId"] == "EBAY_FR"
+    assert kwargs["headers"]["X-EBAY-C-MARKETPLACE-ID"] == "EBAY_FR"
+    assert client.http_attempts[0]["method"] == "POST"
+
+
+def test_rest_client_does_not_retry_uncertain_post_network_failure():
+    client = EbayRestClient(
+        lambda force: "token",
+        base_url="https://api.example",
+        session=FakeSession(error=requests.ConnectionError("down")),
+    )
+
+    with pytest.raises(EbayApiError, match="outcome is unknown"):
+        client.post_json("/resource", {"name": "policy"})
+
+
 def test_rest_client_refreshes_once_after_unauthorized():
     forced = []
     session = FakeSession([FakeResponse(401), FakeResponse(payload={"ok": True})])
@@ -55,6 +92,11 @@ def test_rest_client_refreshes_once_after_unauthorized():
     assert client.get_json("/resource") == {"ok": True}
     assert forced == [False, True]
     assert session.calls[1][1]["headers"]["Authorization"] == "Bearer fresh"
+    assert [item["status"] for item in client.http_attempts] == [401, 200]
+    assert client.http_attempts[0]["repeat"] is False
+    assert client.http_attempts[1]["repeat"] is True
+    assert "fresh" not in str(client.http_attempts)
+    assert "cached" not in str(client.http_attempts)
 
 
 def test_rest_client_returns_sanitized_ebay_error_details():

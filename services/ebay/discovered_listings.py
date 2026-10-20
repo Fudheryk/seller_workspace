@@ -172,9 +172,10 @@ def purge_ended_listing_references(
     shop_id: int,
     ebay_id: str,
     *,
+    protection_reason: str = "remote_ended_or_missing",
     database: str | Path = DATABASE,
 ) -> dict:
-    """Remove operational references after eBay confirms that a listing ended."""
+    """Remove operational references and retain a durable ended-item tombstone."""
 
     item_id = str(ebay_id).strip()
     if int(shop_id) <= 0 or not item_id.isdigit():
@@ -196,7 +197,6 @@ def purge_ended_listing_references(
             "listings",
             "ebayListingRoutes",
             "ebayDiscoveredListings",
-            "ebayListingProtections",
             "ebayListingSyncState",
             "ebayListingCompliance",
             "ebayListingAdvertisingRates",
@@ -240,6 +240,19 @@ def purge_ended_listing_references(
                 (int(shop_id), *product_ids),
             )
             deleted["ebayInitialScrapeRequests"] = max(0, int(cursor.rowcount))
+    # Never delete the isolation marker with the operational rows. Without
+    # this tombstone, an obsolete importer can recreate an ended Item ID and
+    # put it back into automatic synchronization.
+    from projects.seller_workspace.services.ebay.listing_protection import protect_listing
+
+    protect_listing(
+        int(shop_id),
+        item_id,
+        protection_reason,
+        source="seller_listing_audit",
+        details={"operationalReferencesPurged": True},
+        database=database,
+    )
     return {"ebayId": item_id, "productIds": product_ids, "deleted": deleted}
 
 
@@ -463,8 +476,8 @@ def upsert_discovered_listing(
                 availableQuantity, listingFormat, currency, currentPrice,
                 categoryName, categoryId, imageUrl, apiModel, remoteState, productId,
                 linkStatus, seenViaApi, seenViaCsv, lastSeenApiAt,
-                lastSeenCsvAt, rawApiJson, rawCsvJson, conflictJson, updated
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                lastSeenCsvAt, rawApiJson, rawCsvJson, conflictJson, updated, created
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(shopId, ebayId) DO UPDATE SET
                 marketplaceId=excluded.marketplaceId,
                 ebayAccountId=excluded.ebayAccountId,
@@ -509,6 +522,7 @@ def upsert_discovered_listing(
                 raw_json if observation.channel == "api" else None,
                 raw_json if observation.channel == "seller_hub_csv" else None,
                 json.dumps(conflict, ensure_ascii=False) if conflict else None,
+                timestamp,
                 timestamp,
             ),
         )

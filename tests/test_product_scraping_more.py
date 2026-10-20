@@ -111,6 +111,7 @@ def test_fetch_response_success_and_short_retry_path(monkeypatch):
 
     assert PS.fetch_response("https://example.com/product", online=0, unavailableDays=99) is response
     assert get.call_count == 1
+    assert get.call_args.kwargs["timeout"] == PS.SCRAPE_HTTP_TIMEOUT
 
 
 def test_fetch_response_retries_vevor_waf_with_seo_headers(monkeypatch):
@@ -141,6 +142,10 @@ def test_vevor_canonical_page_wins_over_contradictory_mobile_stock_and_price(mon
     """Regression for item 398387995076 / supplier product 54991."""
 
     monkeypatch.setattr(PS, "console", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "projects.seller_workspace.providers.vevor.service.console",
+        lambda *args, **kwargs: None,
+    )
     mobile_discontinued = """
         <html><head><title>Heated Vest</title>
         <script type="application/ld+json">
@@ -158,7 +163,8 @@ def test_vevor_canonical_page_wins_over_contradictory_mobile_stock_and_price(mon
         </script></head></html>
     """
 
-    def vevor_response(_url, *, headers):
+    def vevor_response(_url, *, headers, timeout):
+        assert timeout == PS.SCRAPE_HTTP_TIMEOUT
         html = canonical_in_stock if "Googlebot" in headers["User-Agent"] else mobile_discontinued
         return _response(html)
 

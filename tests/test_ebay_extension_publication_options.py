@@ -99,6 +99,7 @@ def test_extension_opens_revise_or_public_url_after_publication():
     assert "EBAY_PUBLICATION_RETRY_DELAYS_MS = [15000, 30000, 60000]" in javascript
     assert "await sleep(retryDelayMs)" in continue_fn
     assert "await sleep(800)" not in continue_fn
+    assert "shop eBay integration is not validated" in javascript
 
 
 def test_extension_confirms_publication_with_a_button_not_a_browser_dialog():

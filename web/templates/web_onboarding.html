@@ -1,2 +1,101 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Shop onboarding · Seller Workspace</title><link rel="stylesheet" href="{{ url_for('static', filename='web_auth.css') }}">{% include "web_ui_boot.html" %}</head>
-<body class="auth-page" data-shop-id="{{ shop_id }}"><header class="app-header"><a class="wordmark compact" href="{{ url_for('web_auth_api.dashboard_page') }}"><span class="shield">◆</span><span>Seller Workspace</span></a><div class="account-actions"><span class="account-email">{{ user.email }}</span><button id="logoutButton" class="secondary-button" type="button">Log out</button></div></header><main class="onboarding-layout"><div class="onboarding-progress"><span class="active">1 Connect / Import</span><span>2 Marketplaces</span><span>3 Listings</span><span>4 Ready</span></div><section class="auth-card onboarding-card"><h1>Bring in your eBay shop</h1><p>Choose API consent for automatic discovery, or import one Seller Hub CSV per marketplace.</p><div id="onboardingState" class="onboarding-state" role="status" aria-live="polite">Loading the current shop status…</div><div class="onboarding-options"><article><h2>Connect eBay</h2><p>OAuth seller consent. Existing listings are discovered read-only before any API activation.</p><p class="discovery-explanation">Discovery starts in the background within 5 minutes. This page refreshes automatically and can be closed safely.</p><button id="connectEbay" class="primary-button" type="button">Connect or refresh discovery</button></article><article><h2>Import CSV — NO API</h2><p>The import updates the internal listing repository. It does not publish or revise eBay listings.</p><form id="csvImport"><label for="marketplaceId">Marketplace</label><select id="marketplaceId"><option value="EBAY_FR">eBay FR</option><option value="EBAY_DE">eBay DE</option><option value="EBAY_GB">eBay UK</option><option value="EBAY_US">eBay US</option></select><label for="csvFile">Seller Hub export</label><input id="csvFile" type="file" accept=".csv,text/csv" required><button class="secondary-button" type="submit">Import CSV</button></form></article></div><form id="defaultMarketplaceForm" class="onboarding-marketplace"><label for="defaultMarketplace">Default marketplace</label><select id="defaultMarketplace" disabled><option value="">Discover or import a marketplace first</option></select><button class="secondary-button" type="submit" disabled>Save default marketplace</button></form><a id="openOverview" class="shop-button" href="{{ url_for('web_auth_api.shop_overview_page', shop_id=shop_id) }}">Open Overview</a></section></main>{% include "web_ui_scripts.html" %}<script src="{{ url_for('static', filename='web_onboarding.js') }}" defer></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>eBay API onboarding · Seller Workspace</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='web_auth.css') }}">
+  {% include "web_ui_boot.html" %}
+</head>
+<body class="dashboard-page" data-shop-id="{{ shop_id }}" data-shop-name="{{ shop_name }}">
+  <header class="app-header">
+    <a class="wordmark compact" href="{{ url_for('web_auth_api.dashboard_page') }}"><span class="shield">◆</span><span>Seller Workspace</span></a>
+    <div class="account-actions"><span class="account-email">{{ user.email }}</span><button id="logoutButton" class="secondary-button" type="button">Log out</button></div>
+  </header>
+  <div class="workspace-shell">
+    <nav class="workspace-nav">
+      <a href="{{ url_for('web_auth_api.shop_overview_page', shop_id=shop_id) }}">Overview</a>
+      <a href="{{ url_for('web_auth_api.listings_page', shop_id=shop_id) }}">Listings</a>
+      <a href="{{ url_for('web_auth_api.review_page', shop_id=shop_id) }}">Review</a>
+      <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}">Aspects</a>
+      <a href="{{ url_for('web_auth_api.performance_page', shop_id=shop_id) }}">Performance</a>
+      <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}">Audit</a>
+      <a href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}" aria-current="page">Settings</a>
+    </nav>
+    <main class="workspace-main onboarding-workspace">
+      <div class="page-heading">
+        <div><h1>eBay API onboarding</h1><p>Connect, verify and validate the shop without enabling writes prematurely.</p></div>
+        <button id="refreshOnboarding" class="secondary-button" type="button">Refresh status</button>
+      </div>
+
+      <section class="overview-panel onboarding-summary" aria-live="polite">
+        <div><p class="settings-eyebrow">Progress</p><h2 id="onboardingProgress">Loading…</h2><p id="onboardingSummary" class="muted-copy">Reading the workspace and eBay account.</p></div>
+        <span id="onboardingBadge" class="settings-status">Checking</span>
+      </section>
+
+      <div class="onboarding-columns">
+        <section class="overview-panel onboarding-checklist-panel">
+          <div class="settings-card-heading"><div><p class="settings-eyebrow">Checklist</p><h2>Enrollment steps</h2></div></div>
+          <ol id="onboardingSteps" class="onboarding-step-list"></ol>
+        </section>
+
+        <div class="onboarding-actions">
+          <section class="overview-panel onboarding-action-card" id="connectionAction">
+            <p class="settings-eyebrow">Account</p><h2>Connect and discover</h2>
+            <p class="muted-copy">OAuth and discovery remain read-only at this stage.</p>
+            <div class="onboarding-button-row"><button id="connectEbay" class="primary-button" type="button">Connect eBay</button><button id="runDiscovery" class="secondary-button" type="button">Run discovery</button></div>
+            <p id="discoveryMessage" class="settings-inline-hint"></p>
+          </section>
+
+          <section class="overview-panel onboarding-action-card" id="marketplaceAction" hidden>
+            <p class="settings-eyebrow">Marketplace</p><h2>Choose the first marketplace</h2>
+            <form id="defaultMarketplaceForm" class="onboarding-inline-form">
+              <label><span>Default marketplace</span><select id="defaultMarketplace" disabled><option value="">Waiting for eBay connection</option></select></label>
+              <button class="secondary-button" type="submit" disabled>Save marketplace</button>
+            </form>
+          </section>
+
+          <section class="overview-panel onboarding-action-card" id="resourcesAction" hidden>
+            <p class="settings-eyebrow">eBay prerequisites</p><h2>Business Policies and location</h2>
+            <p id="resourcesMessage" class="muted-copy">Connect the account to inspect its seller resources.</p>
+            <a class="secondary-button onboarding-link-button" href="https://www.ebay.co.uk/sh/str/business-policies" target="_blank" rel="noopener">Open eBay Business Policies</a>
+            <button id="recheckResources" class="secondary-button" type="button">Recheck eBay</button>
+          </section>
+
+          <section class="overview-panel onboarding-action-card" id="settingsAction" hidden>
+            <p class="settings-eyebrow">Workspace configuration</p><h2>Location, pricing and stock</h2>
+            <p class="muted-copy">Save the real dispatch address and the marketplace-specific pricing and stock rules.</p>
+            <a class="secondary-button onboarding-link-button" href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}#marketplace-settings">Open marketplace settings</a>
+          </section>
+
+          <section class="overview-panel onboarding-action-card" id="bindingAction" hidden>
+            <p class="settings-eyebrow">Publication configuration</p><h2>Confirm the exact eBay resources</h2>
+            <p class="muted-copy">The choices below come directly from this seller account. No policy is created or modified here.</p>
+            <form id="marketplaceConfigForm" class="onboarding-policy-form">
+              <label><span>Payment policy</span><select id="paymentPolicy" required></select></label>
+              <label><span>Fulfillment policy</span><select id="fulfillmentPolicy" required></select></label>
+              <label><span>Return · default (buyer pays)</span><select id="returnPolicy" required></select></label>
+              <label><span>Return · fallback (seller pays)</span><select id="fallbackReturnPolicy" required></select></label>
+              <label><span>Inventory location</span><select id="inventoryLocation" required></select></label>
+              <button class="secondary-button" type="submit">Confirm these resources</button>
+            </form>
+          </section>
+
+          <section class="overview-panel onboarding-action-card onboarding-final-card" id="activationAction" hidden>
+            <p class="settings-eyebrow">Final validation</p><h2>Enable eBay API writes</h2>
+            <p>This final action authorizes publication and automatic price/stock updates. It remains unavailable until every prerequisite is complete.</p>
+            <label class="onboarding-confirm"><input id="confirmApiWrites" type="checkbox"><span>I confirm that the account, marketplace, policies, location and pricing rules have been reviewed.</span></label>
+            <button id="activateApiWrites" class="primary-button" type="button" disabled>Enable API writes</button>
+          </section>
+
+          <p id="onboardingError" class="form-error" role="alert" hidden></p>
+          <a id="openOverview" class="shop-button" href="{{ url_for('web_auth_api.shop_overview_page', shop_id=shop_id) }}" hidden>Open Overview</a>
+        </div>
+      </div>
+    </main>
+  </div>
+  {% include "web_ui_scripts.html" %}
+  <script src="{{ url_for('static', filename='web_onboarding.js') }}" defer></script>
+</body>
+</html>

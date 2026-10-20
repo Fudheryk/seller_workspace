@@ -6,10 +6,13 @@ from flask import Flask
 from projects.seller_workspace.services.supplier_monitor.api import init_app
 from projects.seller_workspace.services.supplier_monitor.processor import process_pending_observations
 from projects.seller_workspace.services.supplier_monitor.repository import (
+    delete_destination_alert,
+    enqueue_destination_alert,
     enqueue_due_browser_jobs,
     enqueue_vevor_campaign,
     initialize_schema,
     provider_for_url,
+    set_destination_alert_paused,
 )
 
 
@@ -154,7 +157,8 @@ def test_due_queue_prunes_old_success_payloads_but_keeps_product_monitored(tmp_p
     now = int(time.time())
     database = tmp_path / "monitor.db"
     _seed(database, now)
-    old = now - 15 * 86400
+    old = now - 366 * 86400
+    kept = now - 364 * 86400
     with sqlite3.connect(database) as conn:
         cursor = conn.execute(
             """INSERT INTO supplierMonitorJobs (
@@ -173,6 +177,22 @@ def test_due_queue_prunes_old_success_payloads_but_keeps_product_monitored(tmp_p
                          ?,?,'{}','applied')""",
             (job_id, old, old),
         )
+        kept_id = conn.execute(
+            """INSERT INTO supplierMonitorJobs (
+                   productId,shopId,provider,targetCountry,sourceUrl,sourceUpdatedAt,
+                   status,created,updated,completedAt
+               ) VALUES (3,11,'amazon','GB','https://www.amazon.co.uk/dp/FRESH',?,
+                         'succeeded',?,?,?)""",
+            (kept, kept, kept, kept),
+        ).lastrowid
+        conn.execute(
+            """INSERT INTO supplierMonitorObservations (
+                   jobId,productId,idempotencyKey,contractVersion,provider,resultState,
+                   observedAt,receivedAt,evidenceJson,applyStatus
+               ) VALUES (?,3,'kept-result','1.0','amazon','CONFIRMED_AVAILABLE',
+                         ?,?,'{}','applied')""",
+            (kept_id, kept, kept),
+        )
 
     enqueue_due_browser_jobs(now=now, database=database)
 
@@ -186,6 +206,9 @@ def test_due_queue_prunes_old_success_payloads_but_keeps_product_monitored(tmp_p
         assert conn.execute(
             "SELECT status FROM supplierMonitorJobs WHERE productId=2"
         ).fetchone() == ("queued",)
+        assert conn.execute(
+            "SELECT 1 FROM supplierMonitorObservations WHERE jobId=?", (kept_id,)
+        ).fetchone() is not None
 
 
 def test_amazon_provider_scope_is_limited_to_uk_storefront():
@@ -807,3 +830,156 @@ def test_captcha_job_can_resume_with_the_same_job_ticket(tmp_path, monkeypatch):
     ).status_code == 201
     result = process_pending_observations(database=database, now=now, record_history=False)
     assert result == {"applied": 1, "failed": 0, "processed": 1}
+
+
+def test_destination_alert_keeps_the_catalog_stock_and_carries_the_ship_to_payload(tmp_path, monkeypatch):
+    now = int(time.time())
+    database = tmp_path / "monitor.db"
+    _seed(database, now)
+    monkeypatch.setattr("projects.seller_workspace.services.supplier_monitor.repository.time.time", lambda: now)
+    alert = enqueue_destination_alert(
+        11,
+        "https://www.vevor.co.uk/example",
+        "CH",
+        now=now,
+        database=database,
+    )
+    assert alert["countryCode"] == "CH"
+    assert alert["ebayId"] == "1002"
+    assert alert["listingUrl"] == "/shops/11/listings?search=1002&from=alerts"
+    assert alert["watchLabel"] == "En cours"
+    assert alert["availabilityLabel"] == "En attente"
+    assert alert["resultLabel"] == "En attente"
+    assert 'choisir(".shipping-country", "CH")' in alert["script"]
+    assert "zipcode" not in alert["script"]
+
+    client = _app(database).test_client()
+    jobs = client.post(
+        "/api/supplier-monitor/jobs/claim",
+        json={"workerId": "chrome-alert", "limit": 5, "amazonCountry": "GB"},
+    ).get_json()["jobs"]
+    queued = next(job for job in jobs if job.get("executionPayload"))
+    assert queued["executionPayload"] == {
+        "type": "vevor-ship-to",
+        "countryCode": "CH",
+    }
+    response = client.post(
+        f"/api/supplier-monitor/jobs/{queued['id']}/observations",
+        json={
+            "ticket": queued["ticket"],
+            "contractVersion": "1.0",
+            "idempotencyKey": "alert-observation-1",
+            "resultState": "CONFIRMED_UNAVAILABLE",
+            "quantity": 0,
+            "deliveryCountry": "GB",
+            "title": "Example product",
+            "observedAt": now,
+            "evidence": {"availabilityText": "Nicht auf Lager"},
+        },
+    )
+    assert response.status_code == 201
+    assert process_pending_observations(database=database, now=now, record_history=False)["applied"] == 0
+    with sqlite3.connect(database) as conn:
+        product = conn.execute("SELECT price, quantity FROM products WHERE id=2").fetchone()
+        status = conn.execute(
+            "SELECT status FROM supplierMonitorJobs WHERE id=?",
+            (queued["id"],),
+        ).fetchone()[0]
+    assert product == (10, 1)
+    with sqlite3.connect(database) as conn:
+        status, retry_at, phase = conn.execute(
+            "SELECT status, retryAt, alertPhase FROM supplierMonitorJobs WHERE id=?",
+            (queued["id"],),
+        ).fetchone()
+    assert status == "queued"
+    assert retry_at == now + 15 * 60
+    assert phase == "active"
+    again = client.post(
+        "/api/supplier-monitor/jobs/claim",
+        json={"workerId": "chrome-alert", "limit": 5, "amazonCountry": "GB"},
+    ).get_json()["jobs"]
+    assert all(job["id"] != queued["id"] for job in again)
+
+    paused = set_destination_alert_paused(11, queued["id"], True, now=now, database=database)
+    assert paused["watchLabel"] == "En pause"
+    assert paused["availabilityLabel"] == "Indispo"
+    resumed = set_destination_alert_paused(11, queued["id"], False, now=now + 1, database=database)
+    assert resumed["watchLabel"] == "En cours"
+    try:
+        enqueue_destination_alert(
+            11, "https://www.vevor.co.uk/example", "CH",
+            now=now, database=database,
+        )
+    except ValueError as exc:
+        assert "déjà en cours" in str(exc)
+    else:
+        raise AssertionError("duplicate destination alert was accepted")
+    delete_destination_alert(11, queued["id"], database=database)
+
+    try:
+        enqueue_destination_alert(11, "https://www.vevor.it/example", "CH", now=now, database=database)
+    except ValueError as exc:
+        assert "vevor.de" in str(exc)
+    else:
+        raise AssertionError("foreign storefront was accepted")
+
+
+def test_available_destination_alert_sends_the_restock_email_and_stops(tmp_path, monkeypatch):
+    now = int(time.time())
+    database = tmp_path / "monitor.db"
+    _seed(database, now)
+    monkeypatch.setattr("projects.seller_workspace.services.supplier_monitor.repository.time.time", lambda: now)
+    sent = {}
+
+    def fake_send(shop_id, subject, body, attachment, callback_function=None, callback_function_parameter=None, **kwargs):
+        sent["shop_id"] = shop_id
+        sent["subject"] = subject
+        sent["body"] = body
+
+    monkeypatch.setattr("projects.seller_workspace.services.email.send_email", fake_send)
+    enqueue_destination_alert(
+        11, "https://www.vevor.co.uk/example", "CH",
+        now=now, database=database,
+    )
+    client = _app(database).test_client()
+    jobs = client.post(
+        "/api/supplier-monitor/jobs/claim",
+        json={"workerId": "chrome-alert", "limit": 5, "amazonCountry": "GB"},
+    ).get_json()["jobs"]
+    queued = next(job for job in jobs if job.get("executionPayload"))
+    response = client.post(
+        f"/api/supplier-monitor/jobs/{queued['id']}/observations",
+        json={
+            "ticket": queued["ticket"],
+            "contractVersion": "1.0",
+            "idempotencyKey": "alert-available-1",
+            "resultState": "CONFIRMED_AVAILABLE",
+            "price": 24.99,
+            "itemPrice": 20.0,
+            "shippingPrice": 4.99,
+            "currency": "GBP",
+            "quantity": 1,
+            "deliveryCountry": "GB",
+            "title": "Example product",
+            "observedAt": now,
+            "evidence": {"availabilityText": "Auf Lager"},
+        },
+    )
+    assert response.status_code == 201
+    assert sent["shop_id"] == 11
+    assert sent["subject"] == "Produit de nouveau disponible"
+    assert "1002" in sent["body"]
+    assert process_pending_observations(database=database, now=now, record_history=False)["applied"] == 0
+    with sqlite3.connect(database) as conn:
+        product = conn.execute("SELECT price, quantity FROM products WHERE id=2").fetchone()
+        status, phase, retry_at = conn.execute(
+            "SELECT status, alertPhase, retryAt FROM supplierMonitorJobs WHERE id=?",
+            (queued["id"],),
+        ).fetchone()
+    assert product == (10, 1)
+    assert (status, phase, retry_at) == ("succeeded", "completed", None)
+    again = client.post(
+        "/api/supplier-monitor/jobs/claim",
+        json={"workerId": "chrome-alert", "limit": 5, "amazonCountry": "GB"},
+    ).get_json()["jobs"]
+    assert all(job["id"] != queued["id"] for job in again)

@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS ebayListingHistory (
     supplierCurrency TEXT NOT NULL DEFAULT '',
     detailsJson TEXT NOT NULL DEFAULT '{}',
     occurredAt INTEGER NOT NULL,
+    firstDetectedAt INTEGER,
+    lastDetectedAt INTEGER,
+    detectionCount INTEGER NOT NULL DEFAULT 1,
     updated INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
     PRIMARY KEY(shopId, ebayId, state),
     FOREIGN KEY(shopId) REFERENCES shops(id)
@@ -43,6 +46,21 @@ CREATE INDEX IF NOT EXISTS idx_ebayListingHistory_shop_state_occurred
 def initialize_listing_history(database: str | Path = DATABASE) -> None:
     with sqlite3.connect(database) as conn:
         conn.executescript(_SCHEMA)
+        columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(ebayListingHistory)")}
+        for name, definition in (
+            ("firstDetectedAt", "INTEGER"),
+            ("lastDetectedAt", "INTEGER"),
+            ("detectionCount", "INTEGER NOT NULL DEFAULT 1"),
+        ):
+            if name not in columns:
+                conn.execute(f"ALTER TABLE ebayListingHistory ADD COLUMN {name} {definition}")
+        conn.execute(
+            """UPDATE ebayListingHistory SET
+                   firstDetectedAt=COALESCE(firstDetectedAt, occurredAt),
+                   lastDetectedAt=COALESCE(lastDetectedAt, occurredAt),
+                   detectionCount=COALESCE(detectionCount, 1)
+               WHERE firstDetectedAt IS NULL OR lastDetectedAt IS NULL"""
+        )
 
 
 def archive_listing(
@@ -132,8 +150,9 @@ def archive_listing(
                    shopId, ebayId, state, reasonCode, reasonText, marketplaceId,
                    title, sku, imageUrl, currentPrice, currency, productId,
                    sourceReference, sourceTitle, sourceUrl, supplierPrice,
-                   supplierCurrency, detailsJson, occurredAt
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   supplierCurrency, detailsJson, occurredAt, firstDetectedAt,
+                   lastDetectedAt, detectionCount
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                ON CONFLICT(shopId, ebayId, state) DO UPDATE SET
                    reasonCode=excluded.reasonCode, reasonText=excluded.reasonText,
                    marketplaceId=CASE WHEN excluded.marketplaceId='EBAY_UNKNOWN'
@@ -149,7 +168,11 @@ def archive_listing(
                    sourceUrl=COALESCE(NULLIF(excluded.sourceUrl, ''), ebayListingHistory.sourceUrl),
                    supplierPrice=COALESCE(excluded.supplierPrice, ebayListingHistory.supplierPrice),
                    supplierCurrency=COALESCE(NULLIF(excluded.supplierCurrency, ''), ebayListingHistory.supplierCurrency),
-                   detailsJson=excluded.detailsJson, occurredAt=excluded.occurredAt,
+                   detailsJson=excluded.detailsJson,
+                   occurredAt=ebayListingHistory.occurredAt,
+                   firstDetectedAt=COALESCE(ebayListingHistory.firstDetectedAt, ebayListingHistory.occurredAt, excluded.firstDetectedAt),
+                   lastDetectedAt=MAX(COALESCE(ebayListingHistory.lastDetectedAt, ebayListingHistory.occurredAt), excluded.lastDetectedAt),
+                   detectionCount=ebayListingHistory.detectionCount + 1,
                    updated=strftime('%s', 'now')""",
             (
                 int(shop_id), item_id, state, str(reason_code or ""), str(reason_text or ""),
@@ -162,6 +185,8 @@ def archive_listing(
                 str(source[3]) if source and source[3] is not None else None,
                 supplier_currency,
                 json.dumps(details or {}, ensure_ascii=False, sort_keys=True),
+                int(occurred_at or time.time()),
+                int(occurred_at or time.time()),
                 int(occurred_at or time.time()),
             ),
         )
@@ -245,8 +270,15 @@ def list_listing_history(
     if state not in HISTORY_STATES or limit < 1 or limit > 200 or offset < 0:
         raise ValueError("invalid listing history query")
     backfill_listing_history(shop_id, database=database)
-    clauses = ["shopId=?", "state=?"]
-    params: list[object] = [int(shop_id), state]
+    if state == "restricted":
+        clauses = [
+            "shopId=?",
+            "(state='restricted' OR (state='manual_ended' AND reasonCode='RequireCompliance'))",
+        ]
+        params: list[object] = [int(shop_id)]
+    else:
+        clauses = ["shopId=?", "state=?"]
+        params = [int(shop_id), state]
     if marketplace_id:
         clauses.append("marketplaceId=?")
         params.append(marketplace_id)
@@ -290,7 +322,7 @@ def list_listing_history(
             "updatesBlocked": True,
             "monitoringState": "blocked",
             "protection": ({"reason": "ebay_policy_violation", "details": {"policyId": str(row[13]), "policyText": str(row[14])}}
-                           if state == "restricted" else None),
+                           if str(row[16]) == "restricted" else None),
         })
     return values, total
 
@@ -309,6 +341,7 @@ def _manual_reason_label(value: object) -> str:
         "Ineffective": "Ineffective product (many impressions, no views)",
         "LowAvailability": "Low availability (frequently unavailable)",
         "CostTooHigh": "Cost too high",
+        "RequireCompliance": "Require compliance",
         "OtherListingError": "Duplicate or listing error",
         "Incorrect": "Incorrect price or information",
         "LostOrBroken": "Items are lost or broken",

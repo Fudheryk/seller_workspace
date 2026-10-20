@@ -13,6 +13,8 @@ from projects.seller_workspace.services.web_auth import (
     get_authenticated_web_user,
     revoke_web_session,
 )
+from projects.seller_workspace.services.shop_onboarding import provision_api_shop
+from projects.seller_workspace.services.ebay.listing.models import ListingContractError
 
 web_auth_api = Blueprint(
     "web_auth_api",
@@ -79,6 +81,41 @@ def dashboard_page():
     )
 
 
+@web_auth_api.post("/api/shops")
+def create_api_shop():
+    user = current_request_web_user()
+    if user is None:
+        return jsonify({"ok": False, "error": "authentication required"}), 401
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"ok": False, "error": "a JSON object is required"}), 400
+    try:
+        created = provision_api_shop(
+            user.user_id,
+            user.email,
+            payload.get("name"),
+            payload.get("marketplaceId"),
+            database=current_app.config.get("EBAY_LISTING_DATABASE", _database()),
+        )
+    except (ListingContractError, sqlite3.IntegrityError, ValueError) as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return (
+        jsonify(
+            {
+                "ok": True,
+                "shopId": created.shop_id,
+                "name": created.name,
+                "marketplaceId": created.marketplace_id,
+                "shopToken": created.token,
+                "onboardingUrl": url_for(
+                    "web_auth_api.onboarding_page", shop_id=created.shop_id
+                ),
+            }
+        ),
+        201,
+    )
+
+
 @web_auth_api.get("/shops/<int:shop_id>/listings")
 def listings_page(shop_id: int):
     user = current_request_web_user()
@@ -129,6 +166,33 @@ def aspects_page(shop_id: int):
     return render_template("web_aspects.html", user=user, shop_id=shop_id, shop_name=_display_shop_name(shop_id))
 
 
+@web_auth_api.get("/shops/<int:shop_id>/performance")
+def performance_page(shop_id: int):
+    user = current_request_web_user()
+    if user is None:
+        return redirect(url_for("web_auth_api.login_page"), code=302)
+    if shop_id not in user.shop_ids:
+        return render_template("web_forbidden.html", user=user), 403
+    return render_template("web_performance.html", user=user, shop_id=shop_id, shop_name=_display_shop_name(shop_id))
+
+
+@web_auth_api.get("/shops/<int:shop_id>/alerts")
+def alerts_page(shop_id: int):
+    user = current_request_web_user()
+    if user is None:
+        return redirect(url_for("web_auth_api.login_page"), code=302)
+    if shop_id not in user.shop_ids:
+        return render_template("web_forbidden.html", user=user), 403
+    from projects.seller_workspace.services.supplier_monitor.repository import DESTINATION_COUNTRIES
+    return render_template(
+        "web_alerts.html",
+        user=user,
+        shop_id=shop_id,
+        shop_name=_display_shop_name(shop_id),
+        countries=DESTINATION_COUNTRIES,
+    )
+
+
 @web_auth_api.get("/shops/<int:shop_id>/settings")
 def settings_page(shop_id: int):
     user = current_request_web_user()
@@ -146,7 +210,12 @@ def onboarding_page(shop_id: int):
         return redirect(url_for("web_auth_api.login_page"), code=302)
     if shop_id not in user.shop_ids:
         return render_template("web_forbidden.html", user=user), 403
-    return render_template("web_onboarding.html", user=user, shop_id=shop_id)
+    return render_template(
+        "web_onboarding.html",
+        user=user,
+        shop_id=shop_id,
+        shop_name=_display_shop_name(shop_id),
+    )
 
 
 @web_auth_api.post("/api/auth/login")

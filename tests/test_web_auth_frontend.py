@@ -4,7 +4,8 @@ ROOT = Path(__file__).resolve().parents[3] / "projects" / "seller_workspace" / "
 
 
 def test_workspace_ui_adds_loaders_from_login_through_navigation():
-    boot = (ROOT / "templates" / "web_ui_boot.html").read_text(encoding="utf-8")
+    boot = (ROOT / "static" / "web_ui_boot.js").read_text(encoding="utf-8")
+    boot_tag = (ROOT / "templates" / "web_ui_boot.html").read_text(encoding="utf-8")
     scripts = (ROOT / "templates" / "web_ui_scripts.html").read_text(encoding="utf-8")
     javascript = (ROOT / "static" / "web_ui.js").read_text(encoding="utf-8")
     css = (ROOT / "static" / "web_auth.css").read_text(encoding="utf-8")
@@ -25,6 +26,8 @@ def test_workspace_ui_adds_loaders_from_login_through_navigation():
     assert "ws-nav-loading" in boot
     assert "is-app-loading" in boot
     assert "location.pathname" in boot
+    assert "web_ui_boot.js" in boot_tag
+    assert "<script>" not in boot_tag
     assert "pageReady" in javascript
     assert "holdPage" in javascript
     assert "web_ui.js" in scripts
@@ -74,6 +77,12 @@ def test_dashboard_frontend_exposes_logout_and_shop_overview_navigation():
     assert "/api/auth/logout" in javascript
     assert 'credentials: "same-origin"' in javascript
     assert "shop_overview_page" in html
+    assert 'id="addShopButton"' in html
+    assert 'id="addShopDialog"' in html
+    assert 'id="newShopMarketplace"' in html
+    assert 'id="createdShopToken"' in html
+    assert 'fetch("/api/shops"' in javascript
+    assert "navigator.clipboard.writeText" in javascript
 
 
 def test_listings_frontend_uses_the_authenticated_listings_contract():
@@ -111,10 +120,13 @@ def test_listings_frontend_uses_the_authenticated_listings_contract():
     assert 'id="refreshListings"' in html
     assert "/api/shops/listings/refresh" in javascript
     assert 'id="syncAllListings"' in html
+    assert 'id="forceSupplierScrape"' in html
+    assert "Force scraping" in html
     assert 'id="syncSelectedListings"' in html
     assert "/api/shops/listings/sync" in javascript
     assert "synchronizePriceAndStock([...selectedItems])" in javascript
     assert "{ shopId, all: true }" in javascript
+    assert "forceScrape" in javascript
     assert "Synchronisation en cours" in javascript
     assert "WorkspaceSyncStatus.trackStarted" in javascript
     assert "WorkspaceSyncStatus.waitForCompletion" in javascript
@@ -180,6 +192,7 @@ def test_listings_frontend_uses_the_authenticated_listings_contract():
     assert 'value="Ineffective">Ineffective product (many impressions, no views)' in html
     assert 'value="LowAvailability">Low availability (frequently unavailable)' in html
     assert 'value="CostTooHigh">Cost too high' in html
+    assert 'value="RequireCompliance">Require compliance' in html
     assert 'id="markupUndoBar"' in html
     assert "/api/shops/listings/markup" in javascript
     assert 'idsOnly: true' in javascript
@@ -278,9 +291,14 @@ def test_activity_frontend_uses_normalized_events_without_html_injection():
     assert "Journal d’audit" in html
     assert "conservées pendant un an" in html
     assert "HTTP 404" in html
+    assert 'id="activityCapabilities"' in html
     assert "/api/shops/activity" in javascript
     assert "natureCounts" in javascript
     assert "title.textContent = event.title" in javascript
+    assert 'event.outcome === "pending"' in javascript
+    assert '"En cours"' in javascript
+    assert "textContent = item.explanation" in javascript
+    assert "textContent = item.stateLabel" in javascript
 
 
 def test_shop_overview_frontend_uses_real_shop_counts_and_health():
@@ -362,23 +380,27 @@ def test_settings_frontend_explains_multiplier_and_uses_persisted_api():
     assert "/api/shops/settings/selling-limit/refresh" in javascript
 
 
-def test_onboarding_frontend_uses_real_api_and_csv_workflows():
+def test_onboarding_frontend_guides_api_enrollment_until_write_validation():
     html = (ROOT / "templates" / "web_onboarding.html").read_text(encoding="utf-8")
     javascript = (ROOT / "static" / "web_onboarding.js").read_text(encoding="utf-8")
 
     assert 'id="connectEbay"' in html
-    assert 'id="csvImport"' in html
     assert 'id="defaultMarketplace"' in html
+    assert 'id="marketplaceConfigForm"' in html
+    assert 'id="confirmApiWrites"' in html
+    assert 'id="activateApiWrites"' in html
     assert 'id="logoutButton"' in html
-    assert "starts in the background within 5 minutes" in html
     assert 'aria-live="polite"' in html
+    assert "Import CSV" not in html
     assert "/api/shops/onboarding/connect" in javascript
-    assert "/api/shops/manual-listings/import" in javascript
-    assert "/api/shops/overview" in javascript
+    assert "/api/shops/onboarding/status" in javascript
     assert "/api/shops/onboarding/default-marketplace" in javascript
+    assert "/api/shops/onboarding/marketplace-config" in javascript
+    assert "/api/shops/onboarding/activate-api" in javascript
     assert "/api/auth/logout" in javascript
-    assert "payload.ebay.enrollmentDiscovery" in javascript
-    assert "payload.availableMarketplaceIds" in javascript
-    assert "starts within 5 minutes" in javascript
-    assert 'connect.disabled=waiting' in javascript
-    assert 'state.dataset.state=discovery.status' in javascript
+    assert "canActivateApiWrites" in javascript
+    assert "ENABLE-API-WRITES-" in javascript
+    assert "Waiting for eBay consent" in javascript
+    assert "setTimeout(loadStatus, 3000)" in javascript
+    assert "renderNextAction" in javascript
+    assert 'onboarding.steps.find((step) => step.state !== "complete")' in javascript
