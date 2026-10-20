@@ -1,0 +1,9 @@
+S0-02 — E-MAIL EBAY À COMPLÉTER ET ASSAINIR
+ItemID : 398364762416
+Date de réception : NON_RENSEIGNE
+Objet exact : NON_RENSEIGNE
+Texte exact assaini : NON_RENSEIGNE
+
+Avant enregistrement, supprimer adresse e-mail personnelle, nom d'acheteur,
+numéro de commande, téléphone et adresse postale. Ne pas résumer le texte eBay.
+

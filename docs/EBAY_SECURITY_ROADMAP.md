@@ -158,6 +158,11 @@ S0 et S2 démarrent tout de suite. S4 peut démarrer sur les données déjà en 
 **Priorité :** P0
 **Objectif :** limiter le risque de compte et obtenir la vérité de terrain avant tout développement.
 
+**Dossier d'exécution préparé :** `docs/security/s0/README.md`. Il contient
+les 6 fiches Klären, les modèles d'e-mail assainis, le tableau prérempli des
+45 annonces à contrôler et les registres nécessaires. Sa présence ne valide
+aucune tâche : seuls les relevés opérateur complétés constituent une preuve.
+
 ### TODO
 
 - [ ] **S0-01 [P0]** Ouvrir « Klären » sur les 6 annonces en violation et copier le texte intégral
