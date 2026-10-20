@@ -9,6 +9,16 @@ from projects.seller_workspace.services.ebay.discovered_listings import get_disc
 from projects.seller_workspace.services.ebay.listing_protection import POLICY_VIOLATION, REMOTE_ENDED, get_listing_protection
 
 
+def test_risk_pattern_covers_german_heat_press_synonyms():
+    for title in (
+        "VEVOR Wärmepresse 38x38 cm Sublimationsdrucker Transfer",
+        "VEVOR Waermepresse 38x38 cm",
+        "VEVOR 6 in 1 Heißpresse 38 x 30 cm",
+        "VEVOR 6 in 1 Heisspresse 38 x 30 cm",
+    ):
+        assert audit._RISK_PATTERN.search(title), title
+
+
 def test_seller_listing_audit_is_read_only_and_classifies_differences(monkeypatch):
     monkeypatch.setattr(
         audit, "get_shop_connection", lambda *args, **kwargs: SimpleNamespace(account_id=7)

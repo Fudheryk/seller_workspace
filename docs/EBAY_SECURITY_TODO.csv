@@ -1,7 +1,7 @@
 id,jalon,priorite,titre,statut,responsable,preuve,blocage
 S0-01,S0,P0,"Copier le texte intégral de Klären pour les 6 annonces",DONE,OPERATEUR,docs/security/s0/evidence/,Terminé le 2026-10-20 ; six relevés assainis
 S0-02,S0,P0,"Copier et assainir les e-mails de violation",DONE,OPERATEUR,docs/security/s0/evidence/,Terminé le 2026-10-20 ; six e-mails assainis
-S0-03,S0,P0,"Contrôler les 45 annonces à risque dans Seller Hub",TODO,NON_RENSEIGNE,docs/security/s0/risk_review.csv,Contrôle manuel Seller Hub requis
+S0-03,S0,P0,"Contrôler les 46 annonces à risque dans Seller Hub",IN_PROGRESS,OPERATEUR,docs/security/s0/risk_review.csv,"API terminée pour 46 ; 37 confirmations Seller Hub restantes"
 S0-04,S0,P0,"Corriger manuellement les fiches voisines si le motif est documentaire",TODO,NON_RENSEIGNE,docs/security/s0/manual_corrections.csv,Dépend des motifs S0-01 et S0-02
 S0-05,S0,P1,"Noter les exigences officielles par famille",TODO,NON_RENSEIGNE,docs/security/s0/family_requirements.md,Lecture des pages officielles requise
 S0-06,S0,P1,"Redémarrer et vérifier Flask et le dispatcher",TODO,NON_RENSEIGNE,docs/security/s0/operations_checklist.md,Action opérateur serveur requise

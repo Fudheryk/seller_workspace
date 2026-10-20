@@ -33,6 +33,19 @@ Ce dossier exécute uniquement les tâches manuelles `S0-01` à `S0-07` de
   `2026-10-20T14:30:00+02:00`.
 - Une preuve locale ne devient jamais un motif « confirmé par eBay ».
 
+## Avancement S0-03 au 20/10/2026
+
+- Les 46 annonces ont été lues individuellement avec Trading `GetItem`, sans
+  écriture eBay : 6 restrictions actives et 40 annonces actives sans signal
+  administratif.
+- Les colonnes préfixées `api_` conservent ce relevé séparément du contrôle
+  Seller Hub. `API_ACTIVE_NO_SIGNAL` ne signifie jamais « aucune violation ».
+- Six annonces ont une preuve Klären/e-mail et trois autres presses à chaud
+  figurent sans bandeau dans l'extrait Seller Hub assaini.
+- Les 37 lignes encore marquées `A_CONTROLER` doivent être recherchées dans
+  Seller Hub. Renseigner `NORMAL`, `HOLD_CORRIGEABLE`, `RETIREE` ou
+  `INTROUVABLE`, puis la date et le texte exact éventuellement affiché.
+
 ## Validation
 
 Les chemins des preuves sont consignés dans `EBAY_SECURITY_TODO.csv`. Une case
