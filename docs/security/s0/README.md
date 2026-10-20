@@ -17,7 +17,8 @@ Ce dossier exécute uniquement les tâches manuelles `S0-01` à `S0-07` de
    l'ordre déjà trié : presses à chaud, ultrasons, garde-corps, crics.
 4. `S0-04` — Si eBay demande un champ ou document précis, noter chaque
    correction humaine dans `manual_corrections.csv`. Ne rien corriger depuis
-   l'outil.
+   l'outil. La demande VEVOR en attente et le message prêt à envoyer sont
+   consignés dans `supplier_document_requests.md`.
 5. `S0-05` — Lire les sources officielles et remplir
    `family_requirements.md`. Séparer strictement texte officiel et déduction.
 6. `S0-06` — Suivre `operations_checklist.md` pour le redémarrage et les

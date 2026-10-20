@@ -177,8 +177,10 @@ suivantes.
   - **Preuve au 20/10/2026 :** les 53 annonces ont été contrôlées par `GetItem` (6 restrictions actives, 47 actives sans signal API). Seller Hub affiche exactement six violations sur les 907 offres actives ; les lots détaillés et la confirmation globale de l'opérateur ne signalent aucune autre anomalie. Le bandeau Seller Hub de `920005913545` confirme explicitement un masquage corrigeable jusqu'à résolution, et non un retrait définitif.
 - [ ] **S0-04 [P0]** Si le motif est documentaire, corriger d'abord les fiches voisines
   - **Terminé quand :** liste des annonces corrigées à la main, avec date et champ modifié. Aucune correction faite par l'outil.
-- [ ] **S0-05 [P1]** Lire les pages officielles listées en section 2 et noter les exigences par famille de produits
+  - **En attente fournisseur :** demander au support VEVOR la déclaration UE de conformité signée correspondant exactement au produit de l'annonce `920005913545`. Message et livrable attendus dans `docs/security/s0/supplier_document_requests.md`. Ne pas republier avant acceptation explicite d'eBay.
+- [x] **S0-05 [P1]** Lire les pages officielles listées en section 2 et noter les exigences par famille de produits
   - **Terminé quand :** une note par famille : ce que la page écrit, ou « rien de spécifique ».
+  - **Preuve au 20/10/2026 :** `docs/security/s0/family_requirements.md` distingue les exigences communes publiées par eBay, l'absence d'exigence explicite propre aux quatre familles et les hypothèses locales.
 - [ ] **S0-06 [P1]** Redémarrer Flask et le dispatcher, rechargement forcé
   - **Terminé quand :** les restrictions et la double lecture de quota sont actifs (vérifiables dans Activité).
 - [ ] **S0-07 [P1]** Décider qui crée une règle `BLOCK` (un opérateur, ou validation à deux)
