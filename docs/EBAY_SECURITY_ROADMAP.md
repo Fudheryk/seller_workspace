@@ -77,6 +77,7 @@ Le périmètre **US** est conservé en donnée, **désactivé et masqué par dé
 9. Journal unique : `ebayActivityEvents` via `record_activity_event`. Pas de second journal. L'affichage d'une page n'écrit rien. Aucun secret, jeton ni donnée acheteur dans les événements ni dans les exports.
 10. Une nouvelle table n'est créée que si aucune table actuelle ne porte la donnée, et la justification figure dans le plan du jalon.
 11. Le quota Analytics `traffic_report` n'est pas concerné par ce programme. Aucun appel `getTrafficReport`. Les appels Trading en lecture sont chiffrés et bornés avant lancement.
+12. **Le code décide, l'IA propose.** Une IA peut escalader un produit vers `REVIEW`, jamais le bloquer seule, jamais lever un blocage du code, jamais conclure « conforme ». Toute citation de l'IA est vérifiée par le code contre le corpus. Aucune stratégie « full IA » pour une décision de blocage.
 
 ---
 
@@ -125,13 +126,14 @@ Exemple de séparation obligatoire dans un dossier d'incident :
 | S2 : Collecte du motif | Semaines 1-2 | S1 | Texte de motif eBay conservé, ou import manuel | Page Activité (filtre) | Lot lecture seule prêt, non lancé |
 | S3 : Diagnostic et dossier de preuves | Semaines 2-4 | S2 | Dossiers, matrice, différentiel, propositions | Fichiers exportés, lecture seule | Non commencé |
 | S4 : Rubrique Sécurité | Semaines 3-6 | S1 (S2 et S3 enrichissent) | Écrans Alertes, Historique, Familles, Levée, Couverture | Navigation + 5 écrans | Non commencé |
-| S5 : Règles préventives | Semaines 5-8 | S4 | Règles mots-clés et familles, référentiel réglementaire, prévisualisation | Écrans Règles, Correspondances | Non commencé |
-| S6 : Contrôle à l'ajout de produit | Semaines 8-12 | S4, S5, audit du flux Publish | Point de contrôle `BLOCK` / `REVIEW` | Écran de revue dans Publish | Non commencé |
+| S5b : Corpus de conformité | Semaines 4-7 | S4 (S0 pour les motifs) | Corpus de normes et de pages eBay, passages numérotés, export zip reproductible | Écran Corpus (lecture) | Non commencé |
+| S5 : Règles préventives | Semaines 5-8 | S4, S5b | Règles mots-clés et familles, référentiel réglementaire, prévisualisation | Écrans Règles, Correspondances | Non commencé |
+| S6 : Contrôle à l'ajout de produit | Semaines 8-12 | S4, S5, S5b, audit du flux Publish | Point de contrôle `BLOCK` / `REVIEW`, puis vérification assistée par IA en mode ombre | Écran de revue dans Publish | Non commencé |
 | S7 : Correction assistée | Après S3 | S2, S3, accord explicite sur l'écriture | Propositions validées puis, séparément, envoi | Dossier de correction | Non commencé |
 | S8 : Apprentissage | En continu après S4 | S4, S5 | Fiches d'incident, règles candidates, mesures | Écran Apprentissage | Non commencé |
 
 ```
-S0 ──► S1 ──► S2 ──► S3 ──► S4 ──► S5 ──► S6
+S0 ──► S1 ──► S2 ──► S3 ──► S4 ──► S5b ──► S5 ──► S6
                       │             │
                       └──► S7 ◄─────┘
                              │
@@ -139,15 +141,17 @@ S0 ──► S1 ──► S2 ──► S3 ──► S4 ──► S5 ──► S6
                             S8
 ```
 
-S0 et S2 démarrent tout de suite. S4 peut démarrer sur les données déjà en base sans attendre S3. La partie D de la roadmap performance (collecte étendue) est indépendante et ne bloque pas ce programme.
+S5b s'insère entre S4 et S5 : les règles de S5 renvoient à des passages du corpus et S6 s'en sert. S0 et S2 démarrent tout de suite. S4 peut démarrer sur les données déjà en base sans attendre S3. La partie D de la roadmap performance (collecte étendue) est indépendante et ne bloque pas ce programme.
 
 ## 6. Gates (décisions GO / NO-GO)
 
 - **G-S1 Détection :** toute annonce du catalogue est contrôlée au moins une fois par semaine, et la couverture est visible. Sans cela, ne pas annoncer « catalogue vérifié ».
 - **G-S2 Motif :** par annonce restreinte, un `documentedReason` ou la mention explicite « non disponible ». Si My Messages ne contient pas les avis, l'import manuel devient le mode normal.
 - **G-S4 Interface :** un incident se comprend et se traite sans SQL, avec traçabilité de chaque action.
+- **G-S5b Corpus :** aucun export `shareable` sans confirmation par l'opérateur du statut de redistribution de chaque document. Aucune norme payante stockée en texte intégral.
 - **G-S5 Règles :** aucune règle activée sans prévisualisation et mesure des faux positifs.
 - **G-S6 Publish :** point d'accroche prouvé propre dans le flux existant. Sinon, S6 est reporté, pas contourné.
+- **G-IA Vérification assistée :** l'IA ne passe du mode ombre à l'escalade vers `REVIEW` qu'après un bilan chiffré du mode ombre validé par l'opérateur. Elle ne bloque jamais seule.
 - **G-S7 Écriture :** accord écrit de l'opérateur, périmètre limité, revérification juste avant l'envoi, test sur une seule annonce.
 
 ---
@@ -181,7 +185,7 @@ suivantes.
 - [x] **S0-05 [P1]** Lire les pages officielles listées en section 2 et noter les exigences par famille de produits
   - **Terminé quand :** une note par famille : ce que la page écrit, ou « rien de spécifique ».
   - **Preuve au 20/10/2026 :** `docs/security/s0/family_requirements.md` distingue les exigences communes publiées par eBay, l'absence d'exigence explicite propre aux quatre familles et les hypothèses locales.
-- [ ] **S0-06 [P1]** Redémarrer Flask et le dispatcher, rechargement forcé
+- [ ] **S0-06 [P1]** Redémarrer Flask, attendre le prochain passage cron du dispatcher, puis faire un rechargement forcé
   - **Terminé quand :** les restrictions et la double lecture de quota sont actifs (vérifiables dans Activité).
 - [ ] **S0-07 [P1]** Décider qui crée une règle `BLOCK` (un opérateur, ou validation à deux)
   - **Terminé quand :** la décision est écrite dans les notes de ce jalon.
@@ -568,6 +572,159 @@ juridique. Aucune écriture eBay. Aucun événement à l'affichage.
 
 ---
 
+## S5b : Corpus de conformité
+
+**Horizon :** semaines 4-7
+**Priorité :** P1
+**Objectif :** un corpus de références (règlements, références de normes, pages eBay, alertes) interrogeable par les règles de S5 et par la vérification de S6, avec des passages numérotés, une fraîcheur surveillée et un export zip reproductible pour analyse par un tiers.
+
+### Principe de stockage : ce qui peut sortir, ce qui ne sort pas
+
+| Statut `redistribution` | Ce qu'on stocke | Dans le zip `shareable` |
+|---|---|---|
+| `FULL` | Texte intégral (règlements et directives de l'UE, sous réserve de confirmation) | Oui |
+| `EXCERPT_ONLY` | URL, empreinte, résumé de l'opérateur, courts extraits | Extraits et résumé seulement |
+| `REFERENCE_ONLY` | Référence (numéro, titre, date, publication au Journal officiel), note | Référence seule |
+
+Les normes EN harmonisées sont des textes payants : `REFERENCE_ONLY`. Les pages d'aide eBay : `EXCERPT_ONLY`. Ces classements sont une proposition, **à faire confirmer** par l'opérateur (G-S5b).
+
+### TODO
+
+- [ ] **S5b-01 [P0]** Audit des sources et des droits
+  - **Terminé quand :** tableau par document candidat : titre réel, émetteur, URL, langue, date de relevé, statut de redistribution proposé. Aucune URL non lue. Aucun texte payant en texte intégral. Le tableau est validé par l'opérateur.
+- [ ] **S5b-02 [P0]** Schéma des documents et des passages
+  - **Terminé quand :** `meta.json` par document, `chunks.jsonl` par document, identifiants stables `document#passage`. L'emplacement (fichiers versionnés, index SQLite) est justifié dans le plan. Un document inchangé conserve les mêmes identifiants de passages après réimport.
+- [ ] **S5b-03 [P0]** Contenu initial
+  - **Terminé quand :** les pages eBay `id=4207`, `id=4300` (FR, DE, UK), `id=5407`, `id=5480`, `id=5225` sont dans le corpus avec leur titre réel. Les textes européens suivants sont proposés par l'agent après lecture, **[À VÉRIFIER]** un par un : règlement 2023/988 (GPSR), directive basse tension, directive CEM, directive et règlement machines, règlement produits de construction, RoHS, REACH et CLP selon les familles. La base d'alertes Safety Gate est évaluée comme source de rappels.
+- [ ] **S5b-04 [P0]** Import
+  - **Terminé quand :** import depuis une URL ou un fichier, calcul du `sha256`, découpage en passages, aucune interprétation. Une page inaccessible est signalée, jamais reconstituée de mémoire.
+- [ ] **S5b-05 [P1]** `families.json` : famille → documents applicables
+  - **Terminé quand :** chaque famille connue (ultrasons, crics pneumatiques, garde-corps, presses à chaud) renvoie vers ses documents, avec la raison de l'association. Une famille sans document est marquée « sans référence ».
+- [ ] **S5b-06 [P1]** Surveillance de la fraîcheur
+  - **Terminé quand :** relevé périodique des pages, comparaison des empreintes, événement agrégé dans `ebayActivityEvents` si une page change, ancien document passé en `superseded` sans suppression. Les conditions d'usage et la fréquence de relevé sont vérifiées avant d'activer le traitement. **[À VÉRIFIER]**
+- [ ] **S5b-07 [P0]** Export zip reproductible
+  - **Terminé quand :** commande `export_corpus` avec deux profils (`shareable`, `internal`). Deux exports successifs sur le même état produisent le même `checksums.sha256` (fichiers triés, horodatages fixes). Le zip contient `manifest.json`, `README.md`, `LICENSES.md`, `checksums.sha256` et la liste des documents exclus avec la raison.
+- [ ] **S5b-08 [P1]** Écran Corpus (lecture seule)
+  - **Terminé quand :** liste des documents, statut (`current` / `superseded`), date de relevé, empreinte, redistribution, familles liées, affichage des passages. Aucune écriture eBay. L'affichage n'écrit aucun événement.
+- [ ] **S5b-09 [P1]** Lien règle → passage
+  - **Terminé quand :** le `regulatoryRef` d'une règle de S5 peut pointer vers `document#passage`. La liste de liens eBay de S5-03 est alimentée par le corpus, avec saisie libre conservée.
+- [ ] **S5b-10 [P1]** Tests et documentation
+  - **Terminé quand :** les tests ci-dessous passent, la structure du corpus est documentée, et la commande d'export est ajoutée à la documentation CLI.
+
+### Structure du corpus
+
+```
+corpus/
+  manifest.json              index de tous les documents
+  documents/
+    eu-reg-2023-988/
+      meta.json
+      text.md                texte intégral si redistribuable
+      chunks.jsonl           passages numérotés
+    ebay-de-product-safety-4300/
+      meta.json
+      excerpt.md             extraits courts + résumé de l'opérateur
+      chunks.jsonl
+  families.json              famille → documents
+  CHANGELOG.md               ajouts, changements d'empreinte
+  LICENSES.md                statut de redistribution par document
+```
+
+### Exemples
+
+```json
+{
+  "id": "ebay-de-product-safety-4300",
+  "title": "Grundsatz zur Produktsicherheit",
+  "issuer": "eBay",
+  "type": "EBAY_POLICY",
+  "scope": "EU",
+  "marketplaces": ["EBAY_DE"],
+  "language": "de",
+  "url": "https://www.ebay.de/help/policies/prohibited-restricted-items/recalled-items-policy?id=4300",
+  "retrievedAt": "2026-10-20",
+  "inForceFrom": null,
+  "sha256": "<calculé à l'import>",
+  "status": "current",
+  "redistribution": "EXCERPT_ONLY",
+  "families": ["ultrasons", "crics", "presses-chaud"],
+  "operatorNote": "Le slug dit recalled-items, le titre réel est Grundsatz zur Produktsicherheit."
+}
+```
+
+```json
+{
+  "document": "ebay-de-product-safety-4300",
+  "passageId": "ebay-de-product-safety-4300#p012",
+  "text": "<extrait court>",
+  "position": 12,
+  "sha256": "<empreinte du passage>"
+}
+```
+
+```json
+{
+  "family": "ultrasons chauffants",
+  "documents": ["ebay-de-product-safety-4300", "ebay-fr-product-safety-4300", "ebay-fr-safety-disclosures-5407"],
+  "reason": "Équipement électrique à chauffage, 3 incidents sur 5 annonces",
+  "reviewedBy": "<opérateur>",
+  "reviewedAt": "<date>"
+}
+```
+
+Types de documents : `REGULATION`, `DIRECTIVE`, `HARMONISED_STANDARD_REF`, `EBAY_POLICY`, `GUIDANCE`, `RECALL_ALERT`, `INTERNAL_NOTE`.
+
+### Exemple de commande d'export
+
+```
+python scripts/maintenance/export_corpus.py --profile shareable --output exports/corpus_shareable_2026-10-20.zip
+```
+
+Contenu attendu du zip `shareable` : documents `FULL`, extraits et résumés des documents `EXCERPT_ONLY`, références des documents `REFERENCE_ONLY`, `families.json`, les règles de S5 en version figée et, si demandé, les dossiers de S3 sans donnée acheteur. Le profil `internal` ajoute le texte intégral stocké localement et l'historique d'incidents, jamais de secret ni de donnée acheteur.
+
+### Tests
+1. Deux exports successifs d'un même état ont le même `checksums.sha256`.
+2. Le profil `shareable` n'inclut aucun texte `REFERENCE_ONLY` ni texte intégral `EXCERPT_ONLY`.
+3. Les identifiants de passages sont stables après réimport d'un document inchangé.
+4. Un document dont l'empreinte change passe en `superseded`, l'ancienne version est conservée, un événement agrégé est écrit.
+5. Une page inaccessible est signalée, aucun contenu n'est reconstitué.
+6. Une famille sans document est affichée « sans référence ».
+7. L'affichage de l'écran Corpus n'écrit aucun événement.
+8. Aucun secret ni donnée acheteur dans le zip.
+9. Aucun appel d'écriture eBay.
+
+### Prompt pour l'agent
+
+````
+Mission S5b : corpus de conformité. Lis d'abord la section S5b de la
+roadmap sécurité et les sections 3 et 4.
+Phase 1, lecture seule : (1) relis chaque source candidate et remplis
+le tableau d'audit des droits (titre réel, émetteur, URL, langue,
+date, redistribution proposée), sans reconstituer une page
+inaccessible ; (2) propose l'emplacement de stockage (fichiers
+versionnés et index SQLite) et justifie toute nouvelle table ;
+(3) propose la structure meta.json, chunks.jsonl, families.json ;
+(4) décris l'export zip reproductible. Arrête-toi pour ma validation,
+y compris sur le statut de redistribution de chaque document.
+Phase 2 après validation : import, index, surveillance de fraîcheur,
+export, écran Corpus en lecture seule, tests, documentation, roadmap
+et CSV sans cocher ce qui n'est pas prouvé.
+Règles : aucune écriture eBay, aucune norme payante en texte intégral,
+aucune URL non lue, pas d'événement à l'affichage, pas de secret.
+````
+
+### Critères de sortie
+- [ ] Le corpus contient les documents validés, chacun avec empreinte, date et statut de redistribution.
+- [ ] Un zip `shareable` est généré, reproductible, et relu par l'opérateur avant tout partage.
+- [ ] Chaque famille connue a ses documents ou la mention « sans référence ».
+
+### Notes / décisions
+- Date de validation :
+- Responsable :
+- Risques ouverts : droits d'auteur à faire confirmer ; les pages eBay peuvent changer sans préavis ; un corpus incomplet ne doit jamais être lu comme « aucun écart ».
+
+---
+
 ## S6 : Contrôle à l'ajout de produit
 
 **Horizon :** semaines 8-12
@@ -591,6 +748,90 @@ juridique. Aucune écriture eBay. Aucun événement à l'affichage.
 - [ ] **S6-07 [P1]** Mesure d'efficacité
   - **Terminé quand :** nombre de produits bloqués, revus, contournés, et suite donnée à chacun.
 
+### Vérification assistée par IA (après le code, d'abord en mode ombre)
+
+**Stratégie retenue : hybride, le code décide.**
+
+| Couche | Rôle | Exemples |
+|---|---|---|
+| Code | Règles déterministes, `BLOCK` et `REVIEW` | Mots-clés (S5), famille déjà touchée, champs `Regulatory` requis par la catégorie, historique d'incidents |
+| IA ciblée | Interprétation, jamais décision finale | Classer un produit dans une famille, lire une fiche fournisseur (marquage CE, fabricant), rapprocher le produit de passages du corpus, expliquer un écart |
+| Humain | Tranche `REVIEW`, valide tout contournement | Écran de revue de S6-05 |
+
+Pas de « full IA » (non reproductible, citations inventées, pas de preuve) ni de « full code » (les familles nouvelles lui échappent). Pas de framework d'orchestration : un module dans l'application Flask.
+
+- [ ] **S6-08 [P0]** Contrat d'entrée et de sortie de l'IA
+  - **Terminé quand :** l'entrée est minimale (titre, catégorie, aspects, extraits de description tronqués, passages candidats du corpus via `families.json`), sans secret ni donnée acheteur. La sortie est un JSON validé par un schéma.
+- [ ] **S6-09 [P0]** Vérificateur de citations
+  - **Terminé quand :** chaque passage cité existe dans le corpus et la citation y figure mot pour mot. Sinon, la réponse est rejetée et un événement agrégé est écrit.
+- [ ] **S6-10 [P0]** Garde-fous
+  - **Terminé quand :** l'IA peut escalader vers `REVIEW`, jamais bloquer seule, jamais lever un blocage du code, jamais conclure « conforme » (au mieux « aucun écart détecté dans le corpus fourni »). IA indisponible ou réponse rejetée : les règles du code s'appliquent seules. Produit inconnu du code : `REVIEW`, pas « OK ».
+- [ ] **S6-11 [P0]** Mode ombre
+  - **Terminé quand :** l'IA tourne sur les 14 annonces restreintes et les 40 témoins de S3, sans aucun effet sur une décision. Chaque sortie est conservée avec son verdict de vérification.
+- [ ] **S6-12 [P1]** Cache et coût
+  - **Terminé quand :** résultat mis en cache par empreinte du produit (un appel par produit modifié, pas par consultation). Nombre d'appels et coût par produit rapportés.
+- [ ] **S6-13 [P1]** Lecture structurée d'une fiche fournisseur
+  - **Terminé quand :** extraction de champs (marquage CE présent, fabricant, adresse, document de conformité) avec « non renseigné » pour toute valeur absente, jamais une valeur inventée.
+- [ ] **S6-14 [P1]** Bilan du mode ombre (gate G-IA)
+  - **Terminé quand :** rapport chiffré : ce que l'IA trouve que le code ne trouve pas, faux positifs, citations rejetées, coût. Avec 14 incidents, la conclusion reste indicative : aucun gain n'est présenté comme prouvé. L'opérateur décide de l'activation pour l'escalade.
+
+Exemple de sortie IA attendue :
+
+```json
+{
+  "productRef": "<ebayId ou id candidat>",
+  "family": "ultrasons chauffants",
+  "familyConfidence": "MOYEN",
+  "findings": [
+    {
+      "type": "MISSING_FIELD",
+      "field": "Regulatory.ResponsiblePersons",
+      "evidencePassages": ["ebay-fr-safety-disclosures-5407#p004"],
+      "quote": "<citation exacte, courte>",
+      "explanation": "Information requise pour la catégorie, absente de la fiche."
+    }
+  ],
+  "suggestedAction": "REVIEW",
+  "notConclusive": "Absence d'écart dans le corpus fourni ne vaut pas conformité."
+}
+```
+
+Exemple d'instruction à l'IA (à adapter par l'agent) :
+
+```
+Tu aides un opérateur à relire un produit avant publication sur eBay.
+Tu ne décides rien et tu ne dis jamais qu'un produit est conforme.
+Réponds uniquement par un JSON conforme au schéma fourni.
+Chaque constat cite un identifiant de passage et une citation exacte
+issue des passages fournis. Si tu n'as pas de passage, écris
+« sans référence » et n'invente aucune norme ni aucun article.
+Si une information manque, écris « non renseigné ».
+```
+
+Tests :
+1. Une citation absente du corpus ou modifiée est rejetée.
+2. Une réponse hors schéma est rejetée.
+3. IA indisponible : le résultat du code est inchangé.
+4. L'IA ne peut ni bloquer seule ni lever un blocage.
+5. Produit inconnu : `REVIEW`.
+6. Même empreinte de produit : un seul appel (cache).
+7. Mode ombre : aucune décision ni écriture modifiée.
+8. Aucun secret ni donnée acheteur envoyés au modèle.
+
+Prompt pour l'agent :
+
+````
+Mission S6 partie IA : vérification assistée en mode ombre. Lis les
+sections S5b et S6 de la roadmap sécurité. Préalable : S5 et S5b
+livrés. Phase 1 (plan, arrêt) : choix du modèle laissé à l'opérateur,
+schéma JSON, minimisation des données envoyées, vérificateur de
+citations, cache, estimation du coût. Phase 2 après validation :
+implémentation, mode ombre sur les 14 annonces restreintes et les
+40 témoins, rapport chiffré. L'IA n'a aucun effet sur les décisions
+tant que G-IA n'est pas validé. Aucune écriture eBay. Aucune
+conclusion « conforme ».
+````
+
 ### Exemple de message à l'opérateur
 
 ```
@@ -604,6 +845,7 @@ Action : justification obligatoire pour continuer.
 
 ### Critères de sortie
 - [ ] Un produit d'une famille touchée ne passe pas sans revue tracée.
+- [ ] Le mode ombre de l'IA est mesuré et son bilan validé avant toute escalade automatique (G-IA).
 - [ ] Un contournement se retrouve dans Activité avec son motif.
 
 ### Notes / décisions
@@ -704,6 +946,10 @@ Leçon : vérifier Manufacturer et ResponsiblePersons avant publication de cette
 | Règle | Mot-clé ou famille, sévérité, version | Nouvelle table (aucun emplacement existant) |
 | Référence réglementaire | Portée, type, texte libre, lien | Liée à la règle |
 | Fiche d'apprentissage | Cause retenue, correction, résultat | Liée à l'incident |
+| Document du corpus | Métadonnées, empreinte, statut de redistribution | Fichiers versionnés + index SQLite léger, à justifier en S5b |
+| Passage du corpus | Texte découpé, identifiant stable `document#passage` | `chunks.jsonl` + index, à justifier en S5b |
+| Famille → documents | Association des familles aux documents applicables | `families.json` |
+| Sortie IA en mode ombre | Résultat JSON, passages cités, verdict du vérificateur de citations | Fichier JSONL ou table, à justifier en S6 |
 
 ## 8. Audit : événements par jalon
 
@@ -712,8 +958,10 @@ Leçon : vérifier Manufacturer et ResponsiblePersons avant publication de cette
 | S1 | Détection, transition `correctable → removed`, levée | `sourceKey` avec empreinte de preuve, jamais bloquée par un code déjà vu |
 | S2 | Import de motif, échec de lecture, réponse inexploitable | Une absence de message n'est pas une erreur |
 | S4 | Levée validée ou refusée, import de motif | L'affichage n'écrit rien |
+| S5b | Document ajouté, empreinte modifiée, document `superseded`, export généré (profil, nombre de documents) | Un changement d'empreinte est un signal, pas une erreur |
 | S5 | Règle créée, modifiée, désactivée, contrôle rétrospectif (agrégé) | Une correspondance attendue n'est pas une erreur |
 | S6 | Contrôle effectué, contournement avec motif, blocage | Un blocage est un événement métier, pas une erreur système |
+| S6 (IA) | Réponse IA rejetée (citation invalide), IA indisponible, escalade vers `REVIEW`, bilan du mode ombre | Agrégé par exécution, jamais un événement par produit consulté |
 | S7 | Proposition décidée, envoi eBay, échec d'envoi | Acteur et horodatage obligatoires |
 | S8 | Fiche close, règle candidate décidée | |
 
@@ -733,6 +981,9 @@ Leçon : vérifier Manufacturer et ResponsiblePersons avant publication de cette
 - Une règle trop large bloque des produits sains. Démarrer en `REVIEW`.
 - `ActiveList` ne remonte pas les blocages : ne jamais lire « présent dans mes annonces » comme « visible et achetable ».
 - Dérive de périmètre : la rubrique n'est pas un outil d'avis juridique.
+- Droits sur les textes : les normes EN harmonisées sont payantes et protégées ; les pages d'aide eBay sont protégées. À faire confirmer avant tout export à un tiers. Stocker la référence, l'URL, l'empreinte et une note plutôt que le texte intégral.
+- Hallucination de l'IA : normes ou articles inventés. Parade : citations vérifiées mot pour mot par le code, sinon rejet.
+- Sur-ingénierie : pas de framework d'orchestration d'agents. Un module dans l'application Flask suffit.
 - Les liens eBay peuvent changer : stocker la date de relevé et relire périodiquement.
 - Les références API marquées **[À VÉRIFIER]** peuvent être obsolètes (la Compliance API en est la preuve).
 
@@ -778,7 +1029,7 @@ roadmap. Ne modifie rien.
 2. **S2** en lecture seule en parallèle, puis **S1** restant (rotation, couverture).
 3. **S3** une fois les motifs connus.
 4. **S4** sur les données déjà en base, enrichi par S2 et S3.
-5. **S5**, puis **S6** si le flux Publish le permet.
+5. **S5b** (corpus), puis **S5**, puis **S6** si le flux Publish le permet, d'abord avec le code seul, puis l'IA en mode ombre.
 6. **S7** après accord explicite sur l'écriture.
 7. **S8** en continu.
 

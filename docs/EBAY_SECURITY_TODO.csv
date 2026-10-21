@@ -4,5 +4,5 @@ S0-02,S0,P0,"Copier et assainir les e-mails de violation",DONE,OPERATEUR,docs/se
 S0-03,S0,P0,"Contrôler les 53 annonces à risque dans Seller Hub",DONE,OPERATEUR,docs/security/s0/risk_review.csv,"Terminé le 2026-10-20 ; 6 restrictions et 47 états normaux"
 S0-04,S0,P0,"Corriger manuellement les fiches voisines si le motif est documentaire",WAITING_SUPPLIER,OPERATEUR,docs/security/s0/supplier_document_requests.md,"Contacter VEVOR et obtenir la déclaration UE de conformité signée du produit 920005913545"
 S0-05,S0,P1,"Noter les exigences officielles par famille",DONE,CODEX,docs/security/s0/family_requirements.md,"Lecture officielle du 2026-10-20 ; exigences communes et absence d'exigence familiale explicite documentées"
-S0-06,S0,P1,"Redémarrer et vérifier Flask et le dispatcher",TODO,NON_RENSEIGNE,docs/security/s0/operations_checklist.md,Action opérateur serveur requise
+S0-06,S0,P1,"Redémarrer Flask et vérifier le prochain passage cron du dispatcher",TODO,OPERATEUR,docs/security/s0/operations_checklist.md,Redémarrage Flask et validation opérationnelle requis
 S0-07,S0,P1,"Décider la gouvernance des règles BLOCK",TODO,NON_RENSEIGNE,docs/security/s0/decisions.md,Décision opérateur requise
