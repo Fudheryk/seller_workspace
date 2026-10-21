@@ -1,0 +1,16 @@
+%% Date: 2026-10-21
+%% Commit documente: 295dfdbfcc37f4776e0b25a12d48316abb5e87a9
+%% Sources consultees: data/database.db (sqlite_master/PRAGMA), services/supplier_monitor/repository.py, services/ebay/performance_collection.py
+erDiagram
+    shops ||--o{ supplierMonitorJobs : "shopId [FK]"
+    products ||--o{ supplierMonitorJobs : "productId [FK]"
+    supplierMonitorJobs ||--o{ supplierMonitorEvents : "jobId [FK]"
+    products ||--o{ supplierMonitorEvents : "productId [FK]"
+    supplierMonitorJobs ||--o{ supplierMonitorObservations : "jobId [FK]"
+    products ||--o{ supplierMonitorObservations : "productId [FK]"
+    products ||--o{ productScrapeRetries : "productId [FK]"
+    products ||--o{ trackings : "productId [FK]"
+    products ||--o{ supplierOfferChanges : "productId [implicit]"
+    listings ||--o{ ebayListingMetricDays : "shopId+ebayId [implicit]"
+    listings ||--o{ ebayListingTrafficObservationArchive : "shopId+ebayId [implicit]"
+    listings ||--o{ ebayOrderLines : "shopId+ebayId [implicit]"

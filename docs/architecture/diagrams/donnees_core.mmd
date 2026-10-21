@@ -1,0 +1,25 @@
+%% Date: 2026-10-21
+%% Commit documente: 295dfdbfcc37f4776e0b25a12d48316abb5e87a9
+%% Sources consultees: data/database.db (sqlite_master/PRAGMA), core/database.py
+erDiagram
+    sellers ||--o{ shops : "sellerId [FK]"
+    platforms ||--o{ shops : "platformId [FK]"
+    providers ||--o{ platforms : "providerId [FK]"
+    countries ||--o{ products : "countryId [FK]"
+    providers ||--o{ products : "providerId [FK]"
+    shops ||--o{ listings : "shopId [FK]"
+    products ||--o{ listings : "productId [FK]"
+    quantities ||--o{ listings : "quantityId [FK]"
+    shops ||--o{ catalogs : "shopId [FK]"
+    catalogs ||--o{ catalogProduct : "catalogId [FK]"
+    products ||--o{ catalogProduct : "productId [FK]"
+    shops ||--o{ shopCatalog : "shopId [FK]"
+    catalogs ||--o{ shopCatalog : "catalogId [FK]"
+    shops ||--o{ shopFeatures : "shopId [FK]"
+    features ||--o{ shopFeatures : "featureId [FK]"
+    products ||--o{ trackings : "productId [FK]"
+    shops ||--o{ shopParameters : "shopId [FK]"
+    timezones ||--o{ shopParameters : "timezoneId [FK]"
+    webUsers ||--o{ webSessions : "userId [FK]"
+    webUsers ||--o{ webUserShops : "userId [FK]"
+    shops ||--o{ webUserShops : "shopId [FK]"
