@@ -142,6 +142,26 @@ function channelLabel(value) {
   return labels[value] || String(value || "Unknown").replaceAll("_", " ");
 }
 
+async function loadSystemHealthMetric() {
+  const card = document.querySelector("#systemHealthMetricCard");
+  const score = document.querySelector("#systemHealthMetric");
+  const detail = document.querySelector("#systemHealthMetricDetail");
+  try {
+  const response = await fetch("/api/shops/system/health", { credentials: "same-origin" });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || "Health indisponible");
+    score.textContent = `${payload.score}/100`;
+    detail.textContent = payload.issueCount
+      ? `${payload.issueCount} anomalie${payload.issueCount > 1 ? "s" : ""} active${payload.issueCount > 1 ? "s" : ""}`
+      : "Aucune anomalie active";
+    card.dataset.level = payload.status;
+  } catch {
+    score.textContent = "—";
+    detail.textContent = "Health indisponible";
+    card.dataset.level = "critical";
+  }
+}
+
 function recentListingUrl(product) {
   const itemId = String(product.ebayId || "").trim();
   const value = itemId || String(product.reference || "").trim();
@@ -214,3 +234,4 @@ document.querySelector("#refreshSellingLimitOverview").addEventListener("click",
 window.setInterval(() => refreshSellingLimitOverview(false), 60 * 60 * 1000);
 document.querySelector("#logoutButton").addEventListener("click", async () => { await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }); window.location.replace("/login"); });
 loadOverview();
+loadSystemHealthMetric();

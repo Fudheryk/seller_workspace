@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import os
 from pathlib import Path
@@ -50,7 +51,7 @@ def current_request_web_user(*, database: str | Path | None = None):
 def _display_shop_name(shop_id: int) -> str:
     database = current_app.config.get("EBAY_LISTING_DATABASE", _database())
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             row = conn.execute(
                 "SELECT name FROM shopParameters WHERE shopId=?", (int(shop_id),)
             ).fetchone()
@@ -154,6 +155,21 @@ def activity_page(shop_id: int):
     if shop_id not in user.shop_ids:
         return render_template("web_forbidden.html", user=user), 403
     return render_template("web_activity.html", user=user, shop_id=shop_id, shop_name=_display_shop_name(shop_id))
+
+
+@web_auth_api.get("/shops/<int:shop_id>/health")
+def health_page(shop_id: int):
+    user = current_request_web_user()
+    if user is None:
+        return redirect(url_for("web_auth_api.login_page"), code=302)
+    if shop_id not in user.shop_ids:
+        return render_template("web_forbidden.html", user=user), 403
+    return render_template(
+        "web_health.html",
+        user=user,
+        shop_id=shop_id,
+        shop_name=_display_shop_name(shop_id),
+    )
 
 
 @web_auth_api.get("/shops/<int:shop_id>/aspects")
