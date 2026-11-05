@@ -2,7 +2,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 import time
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 from projects.seller_workspace.services.ebay.accounts import (
     finish_sync_run,
     get_shop_connection,
@@ -56,13 +56,20 @@ from projects.seller_workspace.services.ebay.listing_protection import (
     protect_listing,
 )
 from projects.seller_workspace.services.ebay.listing_history import archive_listing
+from projects.seller_workspace.services.ebay.discovered_listings import (
+    resolve_discovered_listing_category_id,
+)
 from projects.seller_workspace.services.ebay.listing_routes import (
     EbayListingRoute,
     get_listing_routes,
     save_inventory_listing_route,
 )
 from projects.seller_workspace.services.ebay.listing.seller_config import get_seller_marketplace_config
-from projects.seller_workspace.services.ebay.sync_state import filter_changed_listing_rows, record_listing_sync_success
+from projects.seller_workspace.services.ebay.sync_state import (
+    SyncIntent,
+    filter_changed_listing_rows,
+    record_listing_sync_success,
+)
 from projects.seller_workspace.services.ebay.selling_limit import (
     assert_listing_updates_within_selling_limit,
     selling_limit_guard_is_initialized,
@@ -95,7 +102,7 @@ COMPLIANCE_REFRESH_SECONDS = 24 * 60 * 60
 
 
 def _get_shop_ebay_domain(shop_id: int) -> str:
-    with sqlite3.connect(DATABASE) as conn:
+    with connect_database(DATABASE) as conn:
         row = conn.execute(
             """
             SELECT p.domain
@@ -217,6 +224,7 @@ def update_changed_shop_listings(
     database=DATABASE,
     progress_callback=None,
     audit_source="automatic_sync",
+    sync_intent: SyncIntent | str = SyncIntent.AUTOMATIC,
 ) -> EbayUpdateResult:
     """Send only price/stock deltas and remember ItemIDs confirmed by eBay."""
 
@@ -224,7 +232,12 @@ def update_changed_shop_listings(
     blocked_ids = get_blocked_listing_ids(shop_id, (row[1] for row in candidate_rows), database=database)
     blocked = set(blocked_ids)
     writable_rows = [row for row in candidate_rows if str(row[1]) not in blocked]
-    changed_rows = filter_changed_listing_rows(shop_id, writable_rows, database=database)
+    changed_rows = filter_changed_listing_rows(
+        shop_id,
+        writable_rows,
+        database=database,
+        intent=sync_intent,
+    )
     changed_rows, price_warnings = _apply_price_change_guard(shop_id, changed_rows, database=database)
     if changed_rows and selling_limit_guard_is_initialized(database):
         assert_listing_updates_within_selling_limit(shop_id, changed_rows, database=database)
@@ -382,7 +395,7 @@ def _compliance_due_listing_ids(
         if connection is None:
             return []
         placeholders = ",".join("?" for _ in item_ids)
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             tables = {
                 str(row[0]) for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
             }
@@ -817,7 +830,7 @@ def _listing_source_brands(shop_id: int, ebay_ids, *, database=DATABASE) -> dict
         return {}
     placeholders = ",".join("?" for _ in ids)
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             rows = conn.execute(
                 f"""SELECT CAST(listing.ebayId AS TEXT), COALESCE(provider.label, ''),
                            COALESCE(product.url, '')
@@ -833,12 +846,9 @@ def _listing_source_brands(shop_id: int, ebay_ids, *, database=DATABASE) -> dict
 
 
 def _listing_category_id(shop_id: int, ebay_id: str, *, database=DATABASE) -> str:
-    with sqlite3.connect(database) as conn:
-        row = conn.execute(
-            "SELECT categoryId FROM ebayDiscoveredListings WHERE shopId=? AND ebayId=?",
-            (int(shop_id), str(ebay_id)),
-        ).fetchone()
-    value = str(row[0] or "").strip() if row else ""
+    value = resolve_discovered_listing_category_id(
+        int(shop_id), str(ebay_id), database=database
+    )
     if not value:
         raise ListingContractError(f"eBay category is missing for listing {ebay_id}")
     return value
@@ -916,7 +926,7 @@ def _listing_source_costs(shop_id: int, ebay_ids, database) -> dict[str, Decimal
         return {}
     placeholders = ",".join("?" for _ in item_ids)
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             rows = conn.execute(
                 f"""
                 SELECT CAST(listing.ebayId AS TEXT), product.price
@@ -1119,7 +1129,7 @@ def _reconcile_missing_inventory_routes(
         return routes, [], 0
     placeholders = ",".join("?" for _ in missing)
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             rows = conn.execute(
                 f"""SELECT ebayId, marketplaceId, sku
                     FROM ebayDiscoveredListings
