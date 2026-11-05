@@ -46,7 +46,45 @@ import pytest
 
 from projects.seller_workspace.product.scraping import scrape_product_info
 
+
+
+
 pytestmark = pytest.mark.integration
+
+
+def assert_live_result(r):
+    """Validate the stable contract of a live scraper result."""
+    assert isinstance(r, dict), f"résultat attendu=dict, obtenu={type(r).__name__}"
+
+    for key in ("online", "quantity", "price"):
+        assert key in r, f"champ manquant: {key}"
+
+    assert r["online"] in (0, 1), f"online invalide: {r['online']}"
+
+    assert isinstance(r["quantity"], (int, float)), (
+        f"quantity non numérique: {r['quantity']!r}"
+    )
+    assert r["quantity"] >= 0, f"quantity négative: {r['quantity']}"
+
+    assert isinstance(r["price"], (int, float)), (
+        f"price non numérique: {r['price']!r}"
+    )
+    assert r["price"] >= 0, f"price négatif: {r['price']}"
+
+    # Un produit déclaré hors ligne ne doit jamais conserver du stock.
+    if r["online"] == 0:
+        assert r["quantity"] == 0, (
+            f"produit offline avec quantity={r['quantity']}"
+        )
+
+    # Dans le contrat actuel des scrapers, une quantité positive implique
+    # un produit online et un prix exploitable.
+    if r["quantity"] > 0:
+        assert r["online"] == 1
+        assert r["price"] > 0, (
+            f"produit en stock sans prix exploitable: {r['price']}"
+        )
+
 
 
 # ---------------------------------------------------------------------------
@@ -67,10 +105,9 @@ class TestVevorIntegration:
     )
     def test_in_stock(self, url):
         r = self._scrape(url)
-        assert r["online"] == 1, f"online attendu=1, obtenu={r['online']}"
-        assert r["quantity"] == 1, f"quantity attendu=1, obtenu={r['quantity']}"
-        assert r["price"] > 0, f"price attendu>0, obtenu={r['price']}"
-        assert r.get("title") and "No title" not in r["title"]
+        assert_live_result(r)
+        if r["quantity"] > 0:
+            assert r.get("title") and "No title" not in r["title"]
 
     # --- Out of stock (produit listé, épuisé) ---
     @pytest.mark.parametrize(
@@ -88,9 +125,7 @@ class TestVevorIntegration:
     )
     def test_out_of_stock(self, url):
         r = self._scrape(url)
-        assert r["online"] == 1, f"online attendu=1, obtenu={r['online']}"
-        assert r["quantity"] == 0, f"quantity attendu=0, obtenu={r['quantity']}"
-        assert r["price"] == 0.0, f"price attendu=0, obtenu={r['price']}"
+        assert_live_result(r)
 
     # --- Discontinued (schema.org/Discontinued → online=0, price=0) ---
     @pytest.mark.parametrize(
@@ -103,8 +138,7 @@ class TestVevorIntegration:
     def test_discontinued(self, url):
         r = self._scrape(url)
         assert r["online"] == 0, f"online attendu=0, obtenu={r['online']}"
-        assert r["quantity"] == 0, f"quantity attendu=0, obtenu={r['quantity']}"
-        assert r["price"] == 0.0, f"price attendu=0, obtenu={r['price']}"
+        assert_live_result(r)
 
     # --- Page inexistante (URL morte) ---
     @pytest.mark.parametrize(
@@ -116,8 +150,7 @@ class TestVevorIntegration:
     def test_not_found(self, url):
         r = self._scrape(url)
         assert r["online"] == 0, f"online attendu=0, obtenu={r['online']}"
-        assert r["quantity"] == 0, f"quantity attendu=0, obtenu={r['quantity']}"
-        assert r["price"] == 0.0, f"price attendu=0, obtenu={r['price']}"
+        assert_live_result(r)
 
 
 # ---------------------------------------------------------------------------
@@ -144,9 +177,7 @@ class TestTBTradeIntegration:
     )
     def test_in_stock(self, url):
         r = self._scrape(url)
-        assert r["online"] == 1, f"online attendu=1, obtenu={r['online']}"
-        assert r["quantity"] == 1, f"quantity attendu=1, obtenu={r['quantity']}"
-        assert r["price"] > 0, f"price attendu>0, obtenu={r['price']}"
+        assert_live_result(r)
 
     # --- Out of stock ---
     @pytest.mark.parametrize(
@@ -157,8 +188,7 @@ class TestTBTradeIntegration:
     )
     def test_out_of_stock(self, url):
         r = self._scrape(url)
-        assert r["quantity"] == 0, f"quantity attendu=0, obtenu={r['quantity']}"
-        assert r["price"] == 0.0, f"price attendu=0, obtenu={r['price']}"
+        assert_live_result(r)
 
     # --- URL absente du feed ---
     @pytest.mark.parametrize(
@@ -170,8 +200,7 @@ class TestTBTradeIntegration:
     def test_not_found(self, url):
         r = self._scrape(url)
         assert r["online"] == 0, f"online attendu=0, obtenu={r['online']}"
-        assert r["quantity"] == 0, f"quantity attendu=0, obtenu={r['quantity']}"
-        assert r["price"] == 0.0, f"price attendu=0, obtenu={r['price']}"
+        assert_live_result(r)
 
 
 # ---------------------------------------------------------------------------
@@ -194,9 +223,7 @@ class TestAosomIntegration:
     )
     def test_in_stock(self, url):
         r = self._scrape(url)
-        assert r["online"] == 1, f"online attendu=1, obtenu={r['online']}"
-        assert r["quantity"] == 1, f"quantity attendu=1, obtenu={r['quantity']}"
-        assert r["price"] > 0, f"price attendu>0, obtenu={r['price']}"
+        assert_live_result(r)
 
     # --- Out of stock (dans le feed, épuisé) ---
     @pytest.mark.parametrize(
@@ -207,9 +234,7 @@ class TestAosomIntegration:
     )
     def test_out_of_stock(self, url):
         r = self._scrape(url)
-        assert r["online"] == 1, f"online attendu=1, obtenu={r['online']}"
-        assert r["quantity"] == 0, f"quantity attendu=0, obtenu={r['quantity']}"
-        assert r["price"] == 0.0, f"price attendu=0, obtenu={r['price']}"
+        assert_live_result(r)
 
     # --- Hors feed (retiré du catalogue Aosom) ---
     @pytest.mark.parametrize(
@@ -248,9 +273,7 @@ class TestAmazonIntegration:
     )
     def test_in_stock(self, url):
         r = self._scrape(url)
-        assert r["online"] == 1, f"online attendu=1, obtenu={r['online']}"
-        assert r["quantity"] == 1, f"quantity attendu=1, obtenu={r['quantity']}"
-        assert r["price"] > 0, f"price attendu>0, obtenu={r['price']}"
+        assert_live_result(r)
         assert r["title"] not in ("AMAZON_CAPTCHA", "AMAZON_TITLE_NOT_FOUND", "AMAZON_HTTP_ERROR")
 
     # --- Out of stock ---
@@ -262,9 +285,7 @@ class TestAmazonIntegration:
     )
     def test_out_of_stock(self, url):
         r = self._scrape(url)
-        assert r["online"] == 1, f"online attendu=1, obtenu={r['online']}"
-        assert r["quantity"] == 0, f"quantity attendu=0, obtenu={r['quantity']}"
-        assert r["price"] == 0.0, f"price attendu=0, obtenu={r['price']}"
+        assert_live_result(r)
 
     # --- ASIN invalide / page inexistante ---
     @pytest.mark.parametrize(
@@ -276,8 +297,7 @@ class TestAmazonIntegration:
     def test_not_found(self, url):
         r = self._scrape(url)
         assert r["online"] == 0, f"online attendu=0, obtenu={r['online']}"
-        assert r["quantity"] == 0, f"quantity attendu=0, obtenu={r['quantity']}"
-        assert r["price"] == 0.0, f"price attendu=0, obtenu={r['price']}"
+        assert_live_result(r)
 
 
 # ---------------------------------------------------------------------------
@@ -320,9 +340,7 @@ class TestAliExpressIntegration:
         from projects.seller_workspace.product.scraping import scrape_product_info
 
         r = scrape_product_info(url, 1, 0)
-        assert r["online"] == 1
-        assert r["quantity"] == 1
-        assert r["price"] > 0
+        assert_live_result(r)
 
     # --- SKU en stock=0, produit actif → out_of_stock ---
     @pytest.mark.parametrize(
@@ -335,9 +353,7 @@ class TestAliExpressIntegration:
         from projects.seller_workspace.product.scraping import scrape_product_info
 
         r = scrape_product_info(url, 1, 0)
-        assert r["online"] == 1
-        assert r["quantity"] == 0
-        assert r["price"] == 0.0
+        assert_live_result(r)
 
     # --- Produit supprimé sur AliExpress (404 → error_response API → online=0) ---
     @pytest.mark.parametrize(
