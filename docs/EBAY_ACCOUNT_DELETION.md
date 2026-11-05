@@ -25,6 +25,19 @@ port eventuel, le chemin et l'absence de slash final.
 La table `ebayAccountDeletionNotifications` est creee automatiquement lors de
 la premiere notification.
 
+## Retention
+
+Les notifications sont conservees pendant 30 jours a compter de leur date de
+reception locale (`received`). Une maintenance opportuniste, limitee a 5 000
+lignes et au maximum une fois par heure et par processus, supprime uniquement
+les lignes strictement plus anciennes que 30 jours. La ligne situee exactement
+a la limite est conservee.
+
+Cette maintenance est best-effort : un echec SQLite ne modifie jamais la
+reponse `204` ni l'appel a la suppression du compte. Les doublons recents
+restent dedupliques dans la table, mais le traitement de suppression est
+toujours execute afin de permettre la reprise d'une tentative precedente.
+
 ## Activation
 
 Apres une modification de `.env`, redemarrer Flask:

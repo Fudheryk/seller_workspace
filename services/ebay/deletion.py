@@ -1,6 +1,7 @@
 import hashlib
 import os
 import re
+import threading
 import time
 
 from flask import jsonify, request
@@ -12,6 +13,12 @@ from projects.seller_workspace.services.ebay.accounts import delete_account_for_
 DEFAULT_ENDPOINT = "https://w3line.pro/eb/adne"
 TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{32,80}$")
 TOPIC = "MARKETPLACE_ACCOUNT_DELETION"
+NOTIFICATION_RETENTION_SECONDS = 30 * 24 * 60 * 60
+NOTIFICATION_PRUNE_INTERVAL_SECONDS = 60 * 60
+NOTIFICATION_PRUNE_BATCH_SIZE = 5_000
+
+_prune_lock = threading.Lock()
+_last_prune_monotonic = 0.0
 
 
 def get_verification_token() -> str:
@@ -54,11 +61,54 @@ def _initialize_table(conn) -> None:
             signaturePresent INTEGER NOT NULL DEFAULT 0
         )
         """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_ebayAccountDeletionNotifications_received
+        ON ebayAccountDeletionNotifications(received)
+        """)
+
+
+def _prune_expired_notifications(
+    database: str,
+    *,
+    now: int,
+    force: bool = False,
+    batch_size: int = NOTIFICATION_PRUNE_BATCH_SIZE,
+) -> int:
+    """Remove one bounded batch of expired notification receipts."""
+
+    global _last_prune_monotonic
+    monotonic_now = time.monotonic()
+    with _prune_lock:
+        if (
+            not force
+            and _last_prune_monotonic
+            and monotonic_now - _last_prune_monotonic < NOTIFICATION_PRUNE_INTERVAL_SECONDS
+        ):
+            return 0
+        cutoff = int(now) - NOTIFICATION_RETENTION_SECONDS
+        with connect_database(database) as conn:
+            _initialize_table(conn)
+            cursor = conn.execute(
+                """
+                DELETE FROM ebayAccountDeletionNotifications
+                WHERE notificationId IN (
+                    SELECT notificationId
+                    FROM ebayAccountDeletionNotifications
+                    WHERE received < ?
+                    ORDER BY received, notificationId
+                    LIMIT ?
+                )
+                """,
+                (cutoff, max(1, int(batch_size))),
+            )
+        _last_prune_monotonic = monotonic_now
+        return cursor.rowcount
 
 
 def record_notification(payload: dict, raw_payload: bytes, signature_present: bool) -> bool:
     notification = payload["notification"]
     data = notification["data"]
+    received = int(time.time())
     with connect_database(DATABASE) as conn:
         _initialize_table(conn)
         cursor = conn.execute(
@@ -77,7 +127,7 @@ def record_notification(payload: dict, raw_payload: bytes, signature_present: bo
             (
                 notification["notificationId"],
                 notification.get("eventDate"),
-                int(time.time()),
+                received,
                 _hash_optional(data.get("userId")),
                 _hash_optional(data.get("username")),
                 _hash_optional(data.get("eiasToken")),
@@ -85,7 +135,14 @@ def record_notification(payload: dict, raw_payload: bytes, signature_present: bo
                 int(signature_present),
             ),
         )
-        return cursor.rowcount == 1
+        created = cursor.rowcount == 1
+    try:
+        _prune_expired_notifications(DATABASE, now=received)
+    except sqlite3.Error as exc:
+        # Retention is best effort: it must never alter acknowledgement or
+        # account-deletion processing.
+        console(LogLevel.WARN, f"Could not prune eBay account deletion notifications: {exc}")
+    return created
 
 
 def validate_notification(payload) -> str | None:
