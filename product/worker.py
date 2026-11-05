@@ -1,12 +1,18 @@
 import time
+from pathlib import Path
 
 import projects.seller_workspace.core.lock_watch as LLW
+from projects.seller_workspace.core.database import DATABASE
 from projects.seller_workspace.core.logging import LogLevel, console
 from projects.seller_workspace.product.crawl_history import record_observations
 from projects.seller_workspace.product.persistence import TOUCH_PRODUCT_UPDATED
 from projects.seller_workspace.product.scrape_retry import clear_scrape_retry, schedule_captcha_retry
 from projects.seller_workspace.product.scraping import scrape_product_info
 from projects.seller_workspace.product.unconfirmed_archive import archive_amazon_unconfirmed
+from projects.seller_workspace.services.captcha_alerts import (
+    notify_captcha_detected,
+    server_client_context,
+)
 
 
 def _record_crawl_history(product_id, url, product_info, database=None):
@@ -136,6 +142,24 @@ def worker(
                 if captcha:
                     product_info["skip_update"] = True
                     product_info["error"] = product_info.get("error") or f"{provider.upper()}_CAPTCHA"
+                    alert_database = retry_database or DATABASE
+                    notify_captcha_detected(
+                        source="server_scraper",
+                        provider=provider,
+                        source_url=url,
+                        message=str(product_info.get("error") or f"{provider.upper()}_CAPTCHA"),
+                        product_id=int(product_id),
+                        worker_id="server-product-worker",
+                        client_context=server_client_context(
+                            user_agent=(
+                                "Googlebot/2.1 SEO fallback"
+                                if provider == "vevor" else "server provider client"
+                            )
+                        ),
+                        incident_key=f"server:{provider}:{product_id}:{int(time.time())}",
+                        database=alert_database,
+                        email_enabled=Path(alert_database).resolve() == Path(DATABASE).resolve(),
+                    )
                 _persist_retry_outcome(
                     product_id,
                     provider,

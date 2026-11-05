@@ -34,8 +34,10 @@ scraping du serveur excluent toutes les vitrines `amazon.*`. Le pays configuré
 est transmis lors de la réservation afin qu'une installation UK ne puisse pas
 prendre en lease un futur travail Amazon DE.
 
-En cas de CAPTCHA, le badge devient `!`, la queue se met en pause et l'onglet
-reste ouvert. Résoudre le CAPTCHA, puis cliquer sur **Reprendre**. Les résultats
+En cas de CAPTCHA, le badge devient `!` et l'onglet est détaché comme challenge
+opérateur. Le job est reporté côté serveur, son lease est libéré et la queue
+continue avec le produit suivant. Résoudre ou fermer le challenge depuis le
+popup ; il ne participe plus aux heartbeats ni aux cinq places de la queue locale. Les résultats
 sans coût total confirmé ou réservés aux membres Prime ne modifient jamais le
 produit. Pour VEVOR, un prix ou un état de stock ambigu est également remonté
 comme `UNCONFIRMED` et n'est jamais appliqué. Une alerte de destination

@@ -4,10 +4,13 @@ const elements = {
   statusBadge: document.querySelector("#statusBadge"),
   queueCount: document.querySelector("#queueCount"),
   serverQueueCount: document.querySelector("#serverQueueCount"),
+  challengeCount: document.querySelector("#challengeCount"),
   message: document.querySelector("#message"),
   pauseButton: document.querySelector("#pauseButton"),
   refreshButton: document.querySelector("#refreshButton"),
   jobs: document.querySelector("#jobs"),
+  challenges: document.querySelector("#challenges"),
+  challengeSection: document.querySelector("#challengeSection"),
   emptyState: document.querySelector("#emptyState"),
   serverUrl: document.querySelector("#serverUrl"),
   amazonCountry: document.querySelector("#amazonCountry"),
@@ -22,6 +25,7 @@ const labels = {
   submission_error: "Transmission à réessayer",
   retry_wait: "Réouverture planifiée",
   captcha: "CAPTCHA à résoudre",
+  captcha_detached: "CAPTCHA détaché",
   page_error: "Erreur de page",
 };
 
@@ -33,10 +37,12 @@ async function send(message) {
 
 function render(current, config) {
   const jobs = current.jobs || [];
-  const captcha = jobs.some((job) => job.localStatus === "captcha");
-  elements.statusBadge.textContent = captcha ? "CAPTCHA" : current.paused ? "En pause" : "Actif";
+  const challenges = current.captchaChallenges || [];
+  const captcha = challenges.length > 0;
+  elements.statusBadge.textContent = current.paused ? "En pause" : captcha ? "Actif · CAPTCHA" : "Actif";
   elements.statusBadge.className = `badge ${captcha ? "captcha" : current.paused ? "paused" : ""}`;
   elements.queueCount.textContent = String(jobs.length);
+  elements.challengeCount.textContent = String(challenges.length);
   elements.serverQueueCount.textContent = String(current.serverQueue?.counts?.queued || 0);
   elements.serverQueueCount.title = current.serverQueue
     ? `Loués : ${current.serverQueue.counts?.leased || 0} · Reçus : ${current.serverQueue.counts?.received || 0} · À revoir : ${current.serverQueue.counts?.needs_action || 0}`
@@ -48,6 +54,7 @@ function render(current, config) {
   elements.serverUrl.value = config.serverUrl;
   elements.amazonCountry.value = config.amazonCountry || "GB";
   elements.jobs.replaceChildren();
+  elements.challenges.replaceChildren();
   for (const job of jobs) {
     const item = document.createElement("li");
     item.className = "job";
@@ -87,7 +94,39 @@ function render(current, config) {
     item.append(release);
     elements.jobs.append(item);
   }
+  for (const challenge of challenges) {
+    const item = document.createElement("li");
+    item.className = "job";
+    const top = document.createElement("div");
+    top.className = "job-top";
+    const identity = document.createElement("strong");
+    identity.textContent = `Produit #${challenge.productId} · ${challenge.supplierHost || challenge.provider}`;
+    const challengeState = document.createElement("span");
+    challengeState.className = "state captcha";
+    challengeState.textContent = labels.captcha_detached;
+    top.append(identity, challengeState);
+    const url = document.createElement("small");
+    url.textContent = challenge.sourceUrl;
+    const hint = document.createElement("small");
+    hint.textContent = "Onglet conservé pour résolution ; la queue continue sur les autres produits.";
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.className = "secondary release";
+    dismiss.textContent = "Fermer le challenge";
+    dismiss.addEventListener("click", async () => {
+      dismiss.disabled = true;
+      try {
+        await send({ type: "MONITOR_DISMISS_CAPTCHA", jobId: challenge.id });
+        await load();
+      } finally {
+        dismiss.disabled = false;
+      }
+    });
+    item.append(top, url, hint, dismiss);
+    elements.challenges.append(item);
+  }
   elements.emptyState.hidden = jobs.length > 0;
+  elements.challengeSection.hidden = challenges.length === 0;
 }
 
 async function load() {

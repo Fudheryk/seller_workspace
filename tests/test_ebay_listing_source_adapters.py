@@ -53,6 +53,21 @@ VEVOR_HTML = """
 """
 
 
+def test_vevor_adapter_rejects_aws_waf_human_verification():
+    challenge = """
+    <html><head><title>Human Verification</title></head><body>
+      <div id="captcha-container"></div>
+      <script>window.gokuProps = {}; CaptchaScript.renderCaptcha();</script>
+      <script src="https://x.captcha.awswaf.com/captcha.js"></script>
+    </body></html>
+    """
+    with pytest.raises(ListingContractError, match="CAPTCHA"):
+        adapt_vevor_response(
+            SimpleNamespace(status_code=200, text=challenge),
+            "https://www.vevor.co.uk/category/product-p_010992801449",
+        )
+
+
 def test_server_and_extension_provider_whitelists_are_identical():
     server = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     extension = json.loads(EXTENSION_CONFIG.read_text(encoding="utf-8"))

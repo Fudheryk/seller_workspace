@@ -6,13 +6,14 @@ const DEFAULT_SERVER_URL = "https://w3line.pro:2590";
 const STATE_KEY = "supplierMonitorState";
 const SETTINGS_KEY = "supplierMonitorSettings";
 const MAX_QUEUE = 5;
+const CLAIM_REFILL_THRESHOLD = 1;
 const PUMP_ALARM = "supplier-monitor-pump";
 const HEARTBEAT_ALARM = "supplier-monitor-heartbeat";
 const MIN_PRODUCT_INTERVAL_MS = 5000;
 const TAB_REOPEN_DELAY_MS = 5000;
 const MAX_TAB_CLOSE_RETRIES = 3;
 const LEASE_REFRESH_MARGIN_SECONDS = 8 * 60;
-const SERVER_QUEUE_REFRESH_INTERVAL_MS = 15000;
+const SERVER_QUEUE_REFRESH_INTERVAL_MS = 60000;
 const PUMP_DEBOUNCE_MS = 250;
 const SUPPORTED_AMAZON_COUNTRIES = Object.freeze(["GB"]);
 const FEED_URLS = Object.freeze({
@@ -53,9 +54,40 @@ async function state() {
   const current = stored[STATE_KEY] || {};
   if (!current.workerId) current.workerId = crypto.randomUUID();
   if (!Array.isArray(current.jobs)) current.jobs = [];
+  if (!Array.isArray(current.captchaChallenges)) current.captchaChallenges = [];
+  const legacyChallenges = current.jobs.filter((job) => job.localStatus === "captcha");
+  if (legacyChallenges.length) {
+    for (const job of legacyChallenges) {
+      const supplierHost = normalizedSupplierHost(job.sourceUrl);
+      if (current.captchaChallenges.some((item) => item.supplierHost === supplierHost)) continue;
+      current.captchaChallenges.push({
+        id: Number(job.id),
+        productId: Number(job.productId),
+        provider: String(job.provider || "fournisseur"),
+        sourceUrl: String(job.sourceUrl || ""),
+        targetCountry: String(job.targetCountry || ""),
+        supplierHost,
+        tabId: job.tabId || null,
+        localStatus: "captcha_detached",
+        detachedAt: Date.now(),
+        lastError: "CAPTCHA confirmé — job reporté côté serveur",
+      });
+    }
+    current.jobs = current.jobs.filter((job) => job.localStatus !== "captcha");
+    // Earlier versions used paused=true as the CAPTCHA state itself.
+    current.paused = false;
+  }
   if (!Array.isArray(current.pendingAuditEvents)) current.pendingAuditEvents = [];
   if (typeof current.paused !== "boolean") current.paused = false;
   return current;
+}
+
+function normalizedSupplierHost(sourceUrl) {
+  try {
+    return new URL(String(sourceUrl || "")).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return "unknown";
+  }
 }
 
 async function saveState(value) {
@@ -65,14 +97,14 @@ async function saveState(value) {
 }
 
 async function updateBadge(current) {
-  const captcha = current.jobs.some((job) => job.localStatus === "captcha");
+  const captcha = current.captchaChallenges.length > 0;
   await chrome.action.setBadgeBackgroundColor({ color: captcha ? "#b42318" : "#175cd3" });
   await chrome.action.setBadgeText({
     text: captcha ? "!" : current.jobs.length ? String(current.jobs.length) : "",
   });
   await chrome.action.setTitle({
     title: captcha
-      ? "Amazon UK : CAPTCHA à résoudre"
+      ? "CAPTCHA fournisseur à résoudre — monitoring toujours actif"
       : current.paused
         ? "Monitoring fournisseurs en pause"
         : "Monitoring fournisseurs actif",
@@ -229,6 +261,10 @@ function unconfirmedObservation(job, errorCode, message) {
 }
 
 async function claim(current) {
+  // Keep a small local buffer and refill it in one request. Refilling after
+  // every completed product turns a batch-capable endpoint into one request
+  // per product without improving throughput.
+  if (current.jobs.length > CLAIM_REFILL_THRESHOLD) return current;
   const availableSlots = Math.max(0, MAX_QUEUE - current.jobs.length);
   if (!availableSlots) return current;
   const config = await settings();
@@ -266,7 +302,7 @@ async function claim(current) {
 
 function activeJob(current) {
   return current.jobs.find((job) =>
-    ["opening", "scraping", "submitting", "submission_error", "captcha", "retry_wait"].includes(job.localStatus)
+    ["opening", "scraping", "submitting", "submission_error", "retry_wait"].includes(job.localStatus)
   );
 }
 
@@ -375,10 +411,35 @@ async function submitJob(current, job) {
     job.pendingObservation = null;
     job.lastError = null;
     if (stateName === "CAPTCHA_REQUIRED") {
-      job.localStatus = "captcha";
-      current.paused = true;
-      current.lastError = "CAPTCHA Amazon à résoudre dans l’onglet conservé.";
-      return { current, completed: false };
+      const supplierHost = normalizedSupplierHost(job.sourceUrl);
+      const existingChallenge = current.captchaChallenges.find(
+        (item) => item.supplierHost === supplierHost
+      );
+      const challenge = {
+        id: Number(job.id),
+        productId: Number(job.productId),
+        provider: String(job.provider || "fournisseur"),
+        sourceUrl: String(job.sourceUrl || ""),
+        targetCountry: String(job.targetCountry || ""),
+        supplierHost,
+        tabId: job.tabId || null,
+        localStatus: "captcha_detached",
+        detachedAt: Date.now(),
+        lastError: "CAPTCHA confirmé — job reporté côté serveur",
+      };
+      if (!existingChallenge) current.captchaChallenges.push(challenge);
+      current.jobs = current.jobs.filter((item) => Number(item.id) !== Number(job.id));
+      current.nextOpenAt = Date.now() + MIN_PRODUCT_INTERVAL_MS;
+      current.lastError = `CAPTCHA ${challenge.provider.toUpperCase()} détaché ; passage au produit suivant.`;
+      // The server has parked the job in needs_action and released its lease.
+      // Keep the challenge tab for the operator, but never heartbeat it or let
+      // it participate in activeJob()/MAX_QUEUE accounting.
+      await saveState(current);
+      if (existingChallenge && job.tabId) {
+        await chrome.tabs.remove(job.tabId).catch(() => undefined);
+      }
+      setTimeout(() => pump(), MIN_PRODUCT_INTERVAL_MS);
+      return { current, completed: true };
     }
     current.nextOpenAt = Date.now() + MIN_PRODUCT_INTERVAL_MS;
     const tabId = job.tabId;
@@ -477,7 +538,10 @@ async function pump({ forceQueue = false } = {}) {
       }
       current = await openNext(current);
     }
-    current = await refreshServerQueue(current, forceQueue);
+    // Queue statistics are presentation data: do not poll them while the
+    // popup is closed. MONITOR_GET_STATE refreshes them for the UI, and a
+    // manual pump can still force an immediate refresh.
+    if (forceQueue) current = await refreshServerQueue(current, true);
     await saveState(current);
     return current;
   });
@@ -1211,7 +1275,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     if (message?.type === "MONITOR_GET_STATE") {
       const current = await state();
-      await refreshServerQueue(current, true);
+      await refreshServerQueue(current, false);
       return { ok: true, state: current, settings: await settings() };
     }
     if (message?.type === "MONITOR_SET_PAUSED") {
@@ -1227,13 +1291,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             job.lastError = null;
           }
         }
-        if (!current.paused) {
-          for (const job of current.jobs.filter((item) => item.localStatus === "captcha" && item.tabId)) {
-            job.localStatus = "opening";
-            chrome.tabs.reload(job.tabId).catch(() => undefined);
-          }
-          current.lastError = null;
-        }
+        if (!current.paused) current.lastError = null;
         await saveState(current);
         for (const tabId of tabsToClose) {
           await chrome.tabs.remove(tabId).catch(() => undefined);
@@ -1267,6 +1325,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type === "MONITOR_RELEASE_JOB") {
       return { ok: true, state: await releaseJob(message.jobId) };
     }
+    if (message?.type === "MONITOR_DISMISS_CAPTCHA") {
+      return serialized(async () => {
+        const current = await state();
+        const challenge = current.captchaChallenges.find(
+          (item) => Number(item.id) === Number(message.jobId)
+        );
+        if (!challenge) return { ok: true, state: current };
+        current.captchaChallenges = current.captchaChallenges.filter(
+          (item) => Number(item.id) !== Number(message.jobId)
+        );
+        await saveState(current);
+        if (challenge.tabId) await chrome.tabs.remove(challenge.tabId).catch(() => undefined);
+        return { ok: true, state: current };
+      });
+    }
     if (message?.type === "MONITOR_PUMP") return { ok: true, state: await pump({ forceQueue: true }) };
     return { ok: false };
   };
@@ -1277,6 +1350,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   serialized(async () => {
     let current = await state();
+    const detached = current.captchaChallenges.find((item) => Number(item.tabId) === Number(tabId));
+    if (detached) {
+      current.captchaChallenges = current.captchaChallenges.filter(
+        (item) => Number(item.tabId) !== Number(tabId)
+      );
+      await saveState(current);
+      return;
+    }
     const job = current.jobs.find((item) => Number(item.tabId) === Number(tabId));
     if (!job) return;
     current = await handleTabFailure(

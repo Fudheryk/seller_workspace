@@ -134,6 +134,20 @@ Chaque résultat non confirmé est conservé dans
 pour tous les listings qui suivent le produit. La clé d'idempotence empêche de
 dupliquer l'événement lors d'un retry HTTP.
 
+Un `CAPTCHA_REQUIRED` produit aussi l'événement Activity
+`supplier_captcha_detected` et une alerte par l'infrastructure email existante.
+L'alerte distingue `chrome_supplier_monitor`, `chrome_listing_capture` et
+`server_scraper`; elle inclut le worker, l'IP cliente vue derrière le proxy
+local, l'Origin, le User-Agent, le produit, le shop et l'URL, mais jamais le
+HTML de la page. Les incidents identiques sont regroupés sur une heure afin que
+les relances automatiques ne produisent pas une rafale d'emails. Le destinataire
+peut être défini par `CAPTCHA_ALERT_EMAIL`; à défaut, la configuration Health
+puis la configuration SMTP existantes sont réutilisées.
+
+La file navigateur considère un produit dû après 2 heures. Le fallback serveur
+VEVOR utilise sa limite distincte de 4 heures; dans les deux chemins, un CAPTCHA
+préserve le prix et la disponibilité déjà connus.
+
 Une soumission invalide accompagnée d'un ticket de travail valide est également
 conservée dans `supplierMonitorEvents` avec le motif de rejet. Les requêtes sans
 ticket valide ne sont pas auditées afin d'éviter qu'un appel public arbitraire

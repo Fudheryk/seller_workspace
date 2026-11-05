@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from projects.seller_workspace.core.database import DATABASE, connect_database
@@ -8,7 +9,27 @@ from projects.seller_workspace.core.logging import LogLevel, console
 from projects.seller_workspace.product.crawl_history import record_observations
 from projects.seller_workspace.services.ebay.automatic_sync import request_product_delta_sync
 from projects.seller_workspace.services.ebay.performance_collection import record_supplier_offer
-from projects.seller_workspace.services.supplier_monitor.repository import initialize_schema
+from projects.seller_workspace.services.supplier_monitor.repository import (
+    compact_applied_catalog_observations,
+    initialize_schema,
+)
+
+
+@dataclass(frozen=True)
+class _AppliedObservation:
+    observation_id: int
+    product_id: int
+    provider: str
+    state: str
+    price: float
+    quantity: int
+    title: str
+    observed_at: int
+    currency: str
+    shipping: float | None
+    commerce_changed: bool
+    destination: str | None
+    evidence_json: str
 
 
 def process_pending_observations(
@@ -22,7 +43,7 @@ def process_pending_observations(
         raise ValueError("limit must be between 1 and 1000")
     current = int(time.time()) if now is None else int(now)
     initialize_schema(database)
-    applied: list[tuple] = []
+    applied: list[_AppliedObservation] = []
     with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         rows = conn.execute(
@@ -30,7 +51,8 @@ def process_pending_observations(
             SELECT observation.id, observation.jobId, observation.productId,
                    observation.provider, observation.resultState,
                    observation.price, observation.shippingPrice, observation.currency,
-                   observation.quantity, observation.title, observation.observedAt
+                   observation.quantity, observation.title, observation.observedAt,
+                   observation.deliveryCountry, observation.evidenceJson
             FROM supplierMonitorObservations observation
             WHERE observation.applyStatus='pending'
             ORDER BY observation.receivedAt, observation.id
@@ -51,6 +73,8 @@ def process_pending_observations(
                 quantity,
                 title,
                 observed_at,
+                delivery_country,
+                evidence_json,
             ) = row
             product = conn.execute(
                 "SELECT price, quantity, title, created FROM products WHERE id=?",
@@ -97,65 +121,85 @@ def process_pending_observations(
             )
             commerce_changed = float(product[0] or 0) != next_price or int(product[1] or 0) != next_quantity
             applied.append(
-                (
-                    int(product_id),
-                    str(provider),
-                    str(result_state),
-                    next_price,
-                    next_quantity,
-                    next_title,
-                    int(observed_at),
-                    str(currency or ""),
-                    shipping_price,
-                    commerce_changed,
+                _AppliedObservation(
+                    observation_id=int(observation_id),
+                    product_id=int(product_id),
+                    provider=str(provider),
+                    state=str(result_state),
+                    price=next_price,
+                    quantity=next_quantity,
+                    title=next_title,
+                    observed_at=int(observed_at),
+                    currency=str(currency or ""),
+                    shipping=shipping_price,
+                    commerce_changed=commerce_changed,
+                    destination=str(delivery_country) if delivery_country else None,
+                    evidence_json=str(evidence_json or "{}"),
                 )
             )
 
-    for product_id, _provider, _state, price, _quantity, _title, observed_at, _currency, shipping, _changed in applied:
+    for item in applied:
         try:
             record_supplier_offer(
-                product_id,
-                price=price,
-                shipping=shipping,
-                observed_at=observed_at,
+                item.product_id,
+                price=item.price,
+                shipping=item.shipping,
+                observed_at=item.observed_at,
                 source="supplier_monitor",
                 database=database,
             )
         except Exception as exc:
             console(
                 LogLevel.ERROR,
-                f"Could not record supplier offer for product {product_id}: {exc}",
+                f"Could not record supplier offer for product {item.product_id}: {exc}",
             )
+    archived: list[tuple[int, str, str | None, str]] = []
     if record_history:
-        for product_id, provider, state, price, quantity, title, observed_at, currency, _shipping, _changed in applied:
+        for item in applied:
             try:
                 record_observations(
-                    product_id=product_id,
-                    provider=provider,
+                    product_id=item.product_id,
+                    provider=item.provider,
                     observations=[
                         {
-                            "observed_at": observed_at,
-                            "price": price,
-                            "quantity": quantity,
+                            "observed_at": item.observed_at,
+                            "price": item.price,
+                            "quantity": item.quantity,
                             "online": 1,
-                            "result_code": state,
-                            "title": title,
-                            "availability_text": state,
-                            "currency": currency,
+                            "result_code": item.state,
+                            "title": item.title,
+                            "availability_text": item.state,
+                            "currency": item.currency,
                         }
                     ],
                     accepted_attempt=1,
                     confidence="browser_confirmed",
                     decision_reason="supplier_monitor_extension",
                 )
+                archived.append(
+                    (
+                        item.observation_id,
+                        item.provider,
+                        item.destination,
+                        item.evidence_json,
+                    )
+                )
             except Exception as exc:
                 # The durable observation was already applied atomically. A
                 # secondary history failure must not cause a duplicate retry.
                 console(
                     LogLevel.ERROR,
-                    f"Could not archive supplier monitor observation for product {product_id}: {exc}",
+                    f"Could not archive supplier monitor observation for product {item.product_id}: {exc}",
                 )
-    changed_product_ids = [row[0] for row in applied if row[-1]]
+    if archived:
+        try:
+            compact_applied_catalog_observations(archived, database=database)
+        except Exception as exc:
+            # Application and technical history are already durable. Failed
+            # compaction is only a storage optimization and must not retry the
+            # supplier observation.
+            console(LogLevel.ERROR, f"Could not compact supplier monitor observations: {exc}")
+    changed_product_ids = [item.product_id for item in applied if item.commerce_changed]
     if changed_product_ids:
         try:
             request_product_delta_sync(changed_product_ids, now=current, database=database)

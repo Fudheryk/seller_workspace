@@ -10,7 +10,7 @@ def test_manifest_is_restricted_to_supported_suppliers_and_w3line():
     manifest = json.loads((EXTENSION / "manifest.json").read_text(encoding="utf-8"))
 
     assert manifest["manifest_version"] == 3
-    assert manifest["version"] == "0.4.11"
+    assert manifest["version"] == "0.4.14"
     assert manifest["permissions"] == ["alarms", "scripting", "storage", "tabs"]
     assert set(manifest["host_permissions"]) == {
         "https://w3line.pro/*",
@@ -42,9 +42,11 @@ def test_background_claims_supported_suppliers_and_keeps_a_bounded_durable_queue
     javascript = (EXTENSION / "background.js").read_text(encoding="utf-8")
 
     assert 'const MAX_QUEUE = 5;' in javascript
+    assert 'const CLAIM_REFILL_THRESHOLD = 1;' in javascript
     assert 'provider: "amazon"' not in javascript
     assert 'job.provider === "amazon"' in javascript
     assert 'amazonCountry: config.amazonCountry' in javascript
+    assert "await refreshServerQueue(current, false);" in javascript
     assert 'SUPPORTED_AMAZON_COUNTRIES = Object.freeze(["GB"])' in javascript
     assert 'job.provider === "vevor"' in javascript
     assert "/api/supplier-monitor/jobs/claim" in javascript
@@ -62,7 +64,13 @@ def test_background_claims_supported_suppliers_and_keeps_a_bounded_durable_queue
     assert 'job.provider === "tbtrade"' in javascript
     assert "discardExpiredLocalJobs" in javascript
     assert "LEASE_REFRESH_MARGIN_SECONDS = 8 * 60" in javascript
-    assert "SERVER_QUEUE_REFRESH_INTERVAL_MS = 15000" in javascript
+    assert "SERVER_QUEUE_REFRESH_INTERVAL_MS = 60000" in javascript
+    claim = _javascript_function(javascript, "claim")
+    assert "current.jobs.length > CLAIM_REFILL_THRESHOLD" in claim
+    assert "MAX_QUEUE - current.jobs.length" in claim
+    pump = javascript[javascript.index("async function pump"):
+                      javascript.index("async function heartbeatAll")]
+    assert "if (forceQueue) current = await refreshServerQueue(current, true);" in pump
     assert "function schedulePump" in javascript
     assert "if (Number(job.leaseExpiresAt || 0) > refreshBefore) continue;" in javascript
     assert "Le lease avait expiré ; le job local obsolète a été retiré." in javascript
@@ -75,6 +83,33 @@ def test_background_claims_supported_suppliers_and_keeps_a_bounded_durable_queue
     assert "const current = await state();" not in heartbeat
     assert "/api/supplier-monitor/queue" in javascript
     assert "shopToken" not in javascript
+
+
+def test_captcha_is_detached_without_pausing_or_heartbeating_the_worker():
+    javascript = (EXTENSION / "background.js").read_text(encoding="utf-8")
+    popup = (EXTENSION / "popup.js").read_text(encoding="utf-8")
+    html = (EXTENSION / "popup.html").read_text(encoding="utf-8")
+
+    assert "captchaChallenges" in javascript
+    assert 'localStatus: "captcha_detached"' in javascript
+    assert "current.jobs = current.jobs.filter" in javascript
+    assert "setTimeout(() => pump(), MIN_PRODUCT_INTERVAL_MS)" in javascript
+    assert 'message?.type === "MONITOR_DISMISS_CAPTCHA"' in javascript
+    assert "normalizedSupplierHost" in javascript
+    submit_job = _javascript_function(javascript, "submitJob")
+    captcha_branch = submit_job.split('stateName === "CAPTCHA_REQUIRED"', 1)[1]
+    assert "current.paused = true" not in captcha_branch
+    assert "current.captchaChallenges.push(challenge)" in captcha_branch
+    active_job = _javascript_function(javascript, "activeJob")
+    assert '"captcha"' not in active_job
+    heartbeat = _javascript_function(javascript, "refreshLeases")
+    assert "current.captchaChallenges" not in heartbeat
+
+    assert 'id="challengeSection"' in html
+    assert 'id="challenges"' in html
+    assert "Ils ne bloquent plus la queue" in html
+    assert 'type: "MONITOR_DISMISS_CAPTCHA"' in popup
+    assert "Fermer le challenge" in popup
 
 
 def test_amazon_parser_requires_uk_total_cost_and_handles_operator_states():
@@ -102,6 +137,9 @@ def test_vevor_parser_supports_four_storefronts_and_conservative_states():
     ):
         assert f'"{domain}": {{ country: "{country}", currency: "{currency}" }}' in parser
     assert "MIXED_AVAILABILITY_SIGNALS" in parser
+    assert "CAPTCHA_REQUIRED" in parser
+    assert "captcha.awswaf.com" in parser
+    assert 'resultState: challenge ? "CAPTCHA_REQUIRED" : "UNCONFIRMED"' in page
     assert "AVAILABILITY_NOT_CONFIRMED" in parser
     assert "ITEM_PRICE_MISSING" in parser
     assert 'shippingPrice: 0' in page
@@ -166,6 +204,12 @@ def test_vevor_parser_money_status_and_storefront_helpers_execute_in_node():
       assert.deepEqual(parser.storefront('https://www.vevor.fr/p_1'),
         {{ host: 'vevor.fr', country: 'FR', currency: 'EUR' }});
       assert.equal(parser.storefront('https://vevor.example/p_1'), null);
+      const challenge = {{
+        title: 'Human Verification',
+        documentElement: {{ outerHTML: '<div id="captcha-container"></div><script src="https://x.captcha.awswaf.com/captcha.js"></script>' }},
+        querySelector: (selector) => selector === '#captcha-container' ? {{}} : null,
+      }};
+      assert.equal(parser.captchaChallenge(challenge), true);
     """
     result = subprocess.run(
         ["node", "-e", script], capture_output=True, text=True, check=False

@@ -367,3 +367,45 @@ def test_worker_preserves_vevor_data_and_touches_check_date_when_unconfirmed(mon
     assert update_product_queue.empty()
     assert insert_tracking_queue.empty()
     assert update_tracking_queue.empty()
+
+
+def test_worker_reports_server_captcha_without_emailing_from_a_test_database(tmp_path, monkeypatch):
+    product_queue = Queue()
+    update_product_queue = Queue()
+    product_queue.put((790, "https://www.vevor.co.uk/product-p_123", 1, 0, 0))
+    product_queue.put(None)
+    alerts = []
+    monkeypatch.setattr(PW.LLW, "wait_for_unlock", lambda *_: None)
+    monkeypatch.setattr(PW, "_persist_retry_outcome", lambda *args, **kwargs: None)
+    monkeypatch.setattr(PW, "_archive_unconfirmed_source", lambda *args, **kwargs: None)
+    monkeypatch.setattr(PW, "_record_crawl_history", lambda *args, **kwargs: None)
+    monkeypatch.setattr(PW, "notify_captcha_detected", lambda **kwargs: alerts.append(kwargs))
+    monkeypatch.setattr(
+        PW,
+        "scrape_product_info",
+        lambda *args, **kwargs: {
+            "price": 0,
+            "quantity": 0,
+            "title": "N/A",
+            "online": 0,
+            "error": "Failed to fetch response",
+            "_crawl_provider": "vevor",
+            "_crawl_observations": [{"captcha": True}],
+        },
+    )
+
+    PW.worker(
+        product_queue,
+        {},
+        Queue(),
+        Queue(),
+        update_product_queue,
+        lock_level=1,
+        retry_database=tmp_path / "worker.db",
+    )
+
+    assert len(alerts) == 1
+    assert alerts[0]["source"] == "server_scraper"
+    assert alerts[0]["product_id"] == 790
+    assert alerts[0]["email_enabled"] is False
+    assert update_product_queue.get_nowait()[0] == PW.TOUCH_PRODUCT_UPDATED

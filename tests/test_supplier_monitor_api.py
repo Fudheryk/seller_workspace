@@ -1,6 +1,7 @@
 import sqlite3
 import time
 
+import pytest
 from flask import Flask
 
 from projects.seller_workspace.services.supplier_monitor.api import init_app
@@ -110,6 +111,110 @@ def test_claim_returns_only_due_browser_products_with_capability_tickets(tmp_pat
     assert [job["targetCountry"] for job in jobs] == ["GB", "GB", "GB", "GB"]
     assert all(job["ticket"] and job["contractVersion"] == "1.0" for job in jobs)
     assert {job["productId"] for job in jobs} == {1, 2, 4, 6}
+    with sqlite3.connect(database) as conn:
+        leased = conn.execute(
+            """SELECT COUNT(*), MIN(leaseExpiresAt), COUNT(DISTINCT ticketHash)
+               FROM supplierMonitorJobs WHERE status='leased'"""
+        ).fetchone()
+    assert leased == (4, now + 30 * 60, 4)
+    queue = client.get("/api/supplier-monitor/queue").get_json()["queue"]
+    assert queue["counts"]["leased"] == 4
+
+
+def test_unlisted_supplier_product_is_not_queued(tmp_path, monkeypatch):
+    now = int(time.time())
+    database = tmp_path / "monitor.db"
+    _seed(database, now)
+    with sqlite3.connect(database) as conn:
+        conn.execute("DELETE FROM listings WHERE productId=1")
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.supplier_monitor.repository.time.time",
+        lambda: now,
+    )
+
+    jobs = _app(database).test_client().post(
+        "/api/supplier-monitor/jobs/claim",
+        json={"workerId": "chrome-listed-only", "limit": 5, "amazonCountry": "GB"},
+    ).get_json()["jobs"]
+
+    assert 1 not in {job["productId"] for job in jobs}
+
+
+def test_expired_lease_is_reclaimed_and_claimed_with_a_new_ticket(tmp_path, monkeypatch):
+    now = int(time.time())
+    database = tmp_path / "monitor.db"
+    _seed(database, now)
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.supplier_monitor.repository.time.time",
+        lambda: now,
+    )
+    client = _app(database).test_client()
+    first = client.post(
+        "/api/supplier-monitor/jobs/claim",
+        json={"workerId": "chrome-a", "limit": 1},
+    ).get_json()["jobs"][0]
+
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.supplier_monitor.repository.time.time",
+        lambda: now + 1801,
+    )
+    second = client.post(
+        "/api/supplier-monitor/jobs/claim",
+        json={"workerId": "chrome-b", "limit": 1},
+    ).get_json()["jobs"][0]
+
+    assert second["id"] == first["id"]
+    assert second["attemptCount"] == 2
+    assert second["ticket"] != first["ticket"]
+
+
+def test_heartbeat_does_not_rewrite_a_healthy_lease(tmp_path, monkeypatch):
+    now = int(time.time())
+    database = tmp_path / "monitor.db"
+    _seed(database, now)
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.supplier_monitor.repository.time.time",
+        lambda: now,
+    )
+    client = _app(database).test_client()
+    job = client.post(
+        "/api/supplier-monitor/jobs/claim",
+        json={"workerId": "chrome-heartbeat", "limit": 1},
+    ).get_json()["jobs"][0]
+
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.supplier_monitor.repository.time.time",
+        lambda: now + 60,
+    )
+    response = client.post(
+        f"/api/supplier-monitor/jobs/{job['id']}/heartbeat",
+        json={"ticket": job["ticket"]},
+    )
+    assert response.status_code == 200
+    assert response.get_json()["leaseExpiresAt"] == now + 30 * 60
+    with sqlite3.connect(database) as conn:
+        unchanged = conn.execute(
+            "SELECT updated, leaseExpiresAt FROM supplierMonitorJobs WHERE id=?",
+            (job["id"],),
+        ).fetchone()
+    assert unchanged == (now, now + 30 * 60)
+
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.supplier_monitor.repository.time.time",
+        lambda: now + 901,
+    )
+    response = client.post(
+        f"/api/supplier-monitor/jobs/{job['id']}/heartbeat",
+        json={"ticket": job["ticket"]},
+    )
+    assert response.status_code == 200
+    assert response.get_json()["leaseExpiresAt"] == now + 901 + 30 * 60
+    with sqlite3.connect(database) as conn:
+        renewed = conn.execute(
+            "SELECT updated, leaseExpiresAt FROM supplierMonitorJobs WHERE id=?",
+            (job["id"],),
+        ).fetchone()
+    assert renewed == (now + 901, now + 901 + 30 * 60)
 
 
 def test_claim_rejects_an_amazon_country_not_supported_by_this_release(tmp_path, monkeypatch):
@@ -157,8 +262,8 @@ def test_due_queue_prunes_old_success_payloads_but_keeps_product_monitored(tmp_p
     now = int(time.time())
     database = tmp_path / "monitor.db"
     _seed(database, now)
-    old = now - 366 * 86400
-    kept = now - 364 * 86400
+    old = now - 15 * 86400
+    kept = now - 13 * 86400
     with sqlite3.connect(database) as conn:
         cursor = conn.execute(
             """INSERT INTO supplierMonitorJobs (
@@ -419,9 +524,10 @@ def test_unconfirmed_result_never_changes_product(tmp_path, monkeypatch):
     assert process_pending_observations(database=database, now=now, record_history=False)["processed"] == 0
     with sqlite3.connect(database) as conn:
         product = conn.execute("SELECT price, quantity, updated FROM products WHERE id=1").fetchone()
-        job_status = conn.execute(
-            "SELECT status FROM supplierMonitorJobs WHERE id=?", (job["id"],)
-        ).fetchone()[0]
+        job_state = conn.execute(
+            """SELECT status,workerId,correlationId,ticketHash,leaseExpiresAt,retryAt
+               FROM supplierMonitorJobs WHERE id=?""", (job["id"],)
+        ).fetchone()
         audit = conn.execute(
             """
             SELECT action, outcome, detailsJson FROM ebayActivityEvents
@@ -429,7 +535,7 @@ def test_unconfirmed_result_never_changes_product(tmp_path, monkeypatch):
             """
         ).fetchone()
     assert product == (10.0, 1, now - 10800)
-    assert job_status == "needs_action"
+    assert job_state == ("needs_action", None, None, None, None, now + 1800)
     assert audit[0:2] == ("supplier_scrape_failed", "error")
     assert "CAPTCHA_REQUIRED" in audit[2]
 
@@ -783,7 +889,7 @@ def test_vevor_available_result_requires_storefront_currency(tmp_path, monkeypat
     assert "currency must be GBP" in response.get_json()["error"]
 
 
-def test_captcha_job_can_resume_with_the_same_job_ticket(tmp_path, monkeypatch):
+def test_captcha_job_releases_lease_and_requires_a_new_claim_after_cooldown(tmp_path, monkeypatch):
     now = int(time.time())
     database = tmp_path / "monitor.db"
     _seed(database, now)
@@ -806,10 +912,15 @@ def test_captcha_job_can_resume_with_the_same_job_ticket(tmp_path, monkeypatch):
     assert client.post(
         f"/api/supplier-monitor/jobs/{job['id']}/observations", json=captcha
     ).status_code == 201
-    assert client.post(
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.supplier_monitor.repository.time.time",
+        lambda: now + 60,
+    )
+    heartbeat = client.post(
         f"/api/supplier-monitor/jobs/{job['id']}/heartbeat",
         json={"ticket": job["ticket"]},
-    ).status_code == 200
+    )
+    assert heartbeat.status_code == 409
 
     confirmed = {
         "ticket": job["ticket"],
@@ -822,14 +933,132 @@ def test_captcha_job_can_resume_with_the_same_job_ticket(tmp_path, monkeypatch):
         "currency": "GBP",
         "quantity": 1,
         "deliveryCountry": "GB",
-        "observedAt": now,
+        "observedAt": now + 60,
         "evidence": {"availabilityText": "In stock", "addToCart": True},
     }
     assert client.post(
         f"/api/supplier-monitor/jobs/{job['id']}/observations", json=confirmed
+    ).status_code == 409
+
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.supplier_monitor.repository.time.time",
+        lambda: now + 1801,
+    )
+    reclaimed = client.post(
+        "/api/supplier-monitor/jobs/claim", json={"workerId": "chrome-b", "limit": 1}
+    ).get_json()["jobs"][0]
+    assert reclaimed["id"] == job["id"]
+    assert reclaimed["ticket"] != job["ticket"]
+    confirmed["ticket"] = reclaimed["ticket"]
+    confirmed["observedAt"] = now + 1801
+    assert client.post(
+        f"/api/supplier-monitor/jobs/{job['id']}/observations", json=confirmed
     ).status_code == 201
-    result = process_pending_observations(database=database, now=now, record_history=False)
+    result = process_pending_observations(database=database, now=now + 1801, record_history=False)
     assert result == {"applied": 1, "failed": 0, "processed": 1}
+
+
+@pytest.mark.parametrize("provider", ["amazon", "vevor"])
+def test_captcha_transition_is_provider_independent(tmp_path, monkeypatch, provider):
+    now = int(time.time())
+    database = tmp_path / f"monitor-{provider}.db"
+    _seed(database, now)
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.supplier_monitor.repository.time.time",
+        lambda: now,
+    )
+    client = _app(database).test_client()
+    job = client.post(
+        "/api/supplier-monitor/jobs/claim",
+        json={"workerId": f"chrome-{provider}", "limit": 1, "provider": provider},
+    ).get_json()["jobs"][0]
+
+    response = client.post(
+        f"/api/supplier-monitor/jobs/{job['id']}/observations",
+        json={
+            "ticket": job["ticket"],
+            "contractVersion": "1.0",
+            "idempotencyKey": f"captcha-{provider}",
+            "resultState": "CAPTCHA_REQUIRED",
+            "price": None,
+            "currency": None,
+            "quantity": None,
+            "observedAt": now,
+            "evidence": {"challenge": "captcha"},
+        },
+    )
+
+    assert response.status_code == 201
+    with sqlite3.connect(database) as conn:
+        assert conn.execute(
+            "SELECT status,retryAt,workerId,ticketHash FROM supplierMonitorJobs WHERE id=?",
+            (job["id"],),
+        ).fetchone() == ("needs_action", now + 1800, None, None)
+        assert conn.execute(
+            "SELECT provider,resultState,applyStatus FROM supplierMonitorObservations WHERE jobId=?",
+            (job["id"],),
+        ).fetchone() == (provider, "CAPTCHA_REQUIRED", "ignored")
+
+
+def test_captcha_observation_alert_identifies_extension_client_once(tmp_path, monkeypatch):
+    now = int(time.time())
+    database = tmp_path / "monitor.db"
+    _seed(database, now)
+    monkeypatch.setattr("projects.seller_workspace.services.supplier_monitor.repository.time.time", lambda: now)
+    alerts = []
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.supplier_monitor.api.notify_captcha_detected",
+        lambda **kwargs: alerts.append(kwargs),
+    )
+    app = _app(database)
+    app.config["CAPTCHA_ALERT_EMAIL_ENABLED"] = True
+    client = app.test_client()
+    job = client.post(
+        "/api/supplier-monitor/jobs/claim",
+        json={"workerId": "chrome-alert-worker", "limit": 1},
+    ).get_json()["jobs"][0]
+    payload = {
+        "ticket": job["ticket"],
+        "contractVersion": "1.0",
+        "idempotencyKey": "captcha-alert-once",
+        "resultState": "CAPTCHA_REQUIRED",
+        "price": None,
+        "currency": None,
+        "quantity": None,
+        "observedAt": now,
+        "evidence": {"challenge": "aws_waf"},
+        "message": "Human Verification",
+    }
+    headers = {
+        "Origin": "chrome-extension://abcdefghijklmnop",
+        "User-Agent": "Mozilla/5.0 Chrome/140.0",
+        "X-Forwarded-For": "198.51.100.24",
+    }
+
+    first = client.post(
+        f"/api/supplier-monitor/jobs/{job['id']}/observations",
+        json=payload,
+        headers=headers,
+        environ_overrides={"REMOTE_ADDR": "127.0.0.1"},
+    )
+    duplicate = client.post(
+        f"/api/supplier-monitor/jobs/{job['id']}/observations",
+        json=payload,
+        headers=headers,
+        environ_overrides={"REMOTE_ADDR": "127.0.0.1"},
+    )
+
+    assert first.status_code == 201
+    assert duplicate.status_code == 200
+    assert len(alerts) == 1
+    assert alerts[0]["source"] == "chrome_supplier_monitor"
+    assert alerts[0]["worker_id"] == "chrome-alert-worker"
+    assert alerts[0]["client_context"] == {
+        "clientIp": "198.51.100.24",
+        "proxyPeerIp": "127.0.0.1",
+        "userAgent": "Mozilla/5.0 Chrome/140.0",
+        "origin": "chrome-extension://abcdefghijklmnop",
+    }
 
 
 def test_destination_alert_keeps_the_catalog_stock_and_carries_the_ship_to_payload(tmp_path, monkeypatch):

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -45,8 +46,8 @@ DESTINATION_COUNTRY_NAMES = dict(DESTINATION_COUNTRIES)
 DEFAULT_LEASE_SECONDS = 30 * 60
 ALERT_RECHECK_SECONDS = 15 * 60
 HISTORY_PRUNE_INTERVAL_SECONDS = 6 * 60 * 60
-SUCCESS_HISTORY_RETENTION_SECONDS = 365 * 24 * 60 * 60
-FAILED_HISTORY_RETENTION_SECONDS = 365 * 24 * 60 * 60
+SUCCESS_HISTORY_RETENTION_SECONDS = 14 * 24 * 60 * 60
+FAILED_HISTORY_RETENTION_SECONDS = 31 * 24 * 60 * 60
 RESULT_STATES = frozenset(
     {
         "CONFIRMED_AVAILABLE",
@@ -56,6 +57,28 @@ RESULT_STATES = frozenset(
         "CAPTCHA_REQUIRED",
         "NOT_FOUND_CONFIRMED",
     }
+)
+COMPACT_EVIDENCE_VERSION = 1
+COMPACT_EVIDENCE_MAX_BYTES = 1024
+_COMPACT_EVIDENCE_SOURCE_FIELDS = {
+    "availability": ("availabilitySource",),
+    "price": ("priceSourceUsed", "priceSource"),
+    "shipping": ("shippingModel",),
+    "feed": ("feed",),
+    "storefront": ("storefront",),
+}
+_COMPACT_EVIDENCE_FLAG_FIELDS = (
+    "addToCart",
+    "buyNow",
+    "feedFallback",
+    "jsonLdScopedToDelivery",
+    "metadataUnchangedAfterDestinationChange",
+    "priceAmbiguous",
+    "priceRereadAfterDeliveryChange",
+    "priceSourcesAgree",
+    "priceUnchangedFromInitial",
+    "visibleInStock",
+    "visibleOutOfStock",
 )
 CONFIRMED_STATES = frozenset({"CONFIRMED_AVAILABLE", "CONFIRMED_UNAVAILABLE"})
 CLIENT_EVENT_TYPES = frozenset(
@@ -72,6 +95,8 @@ CLIENT_EVENT_TYPES = frozenset(
 TRANSIENT_TRANSPORT_EVENT_TYPES = frozenset(
     {"observation_submit_failed", "heartbeat_failed"}
 )
+_INITIALIZED_DATABASES: set[str] = set()
+_SCHEMA_INITIALIZATION_LOCK = threading.Lock()
 
 
 SCHEMA = """
@@ -194,47 +219,58 @@ class ClaimedMonitorJob:
 
 
 def initialize_schema(database: str | Path = DATABASE) -> None:
-    with connect_database(database) as conn:
-        conn.executescript(SCHEMA)
-        job_table_sql = str(
+    database_key = str(Path(database).resolve())
+    if database_key in _INITIALIZED_DATABASES:
+        return
+    with _SCHEMA_INITIALIZATION_LOCK:
+        if database_key in _INITIALIZED_DATABASES:
+            return
+        with connect_database(database) as conn:
+            conn.executescript(SCHEMA)
+            _initialize_schema_migrations(conn)
+        _INITIALIZED_DATABASES.add(database_key)
+
+
+def _initialize_schema_migrations(conn) -> None:
+    job_table_sql = str(
+        conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='supplierMonitorJobs'"
+        ).fetchone()[0]
+    ).lower()
+    if "'aosom'" not in job_table_sql or "'tbtrade'" not in job_table_sql:
+        _migrate_supplier_job_providers(conn)
+    columns = {
+        str(row[1]) for row in conn.execute("PRAGMA table_info(supplierMonitorJobs)")
+    }
+    if "retryAt" not in columns:
+        conn.execute("ALTER TABLE supplierMonitorJobs ADD COLUMN retryAt INTEGER")
+    if "targetCountry" not in columns:
+        conn.execute("ALTER TABLE supplierMonitorJobs ADD COLUMN targetCountry TEXT")
+        conn.execute(
+            """
+            UPDATE supplierMonitorJobs
+            SET targetCountry=CASE
+                WHEN LOWER(sourceUrl) LIKE '%.co.uk/%' THEN 'GB'
+                WHEN LOWER(sourceUrl) LIKE '%.fr/%' THEN 'FR'
+                WHEN LOWER(sourceUrl) LIKE '%.de/%' THEN 'DE'
+                WHEN LOWER(sourceUrl) LIKE '%.com/%' THEN 'US'
+                ELSE NULL END
+            """
+        )
+    observation_columns = {
+        str(row[1]) for row in conn.execute("PRAGMA table_info(supplierMonitorObservations)")
+    }
+    column_types = {
+        "itemPrice": "REAL",
+        "shippingPrice": "REAL",
+        "deliveryCountry": "TEXT",
+    }
+    for name, column_type in column_types.items():
+        if name not in observation_columns:
             conn.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name='supplierMonitorJobs'"
-            ).fetchone()[0]
-        ).lower()
-        if "'aosom'" not in job_table_sql or "'tbtrade'" not in job_table_sql:
-            _migrate_supplier_job_providers(conn)
-        columns = {
-            str(row[1]) for row in conn.execute("PRAGMA table_info(supplierMonitorJobs)")
-        }
-        if "retryAt" not in columns:
-            conn.execute("ALTER TABLE supplierMonitorJobs ADD COLUMN retryAt INTEGER")
-        if "targetCountry" not in columns:
-            conn.execute("ALTER TABLE supplierMonitorJobs ADD COLUMN targetCountry TEXT")
-            conn.execute(
-                """
-                UPDATE supplierMonitorJobs
-                SET targetCountry=CASE
-                    WHEN LOWER(sourceUrl) LIKE '%.co.uk/%' THEN 'GB'
-                    WHEN LOWER(sourceUrl) LIKE '%.fr/%' THEN 'FR'
-                    WHEN LOWER(sourceUrl) LIKE '%.de/%' THEN 'DE'
-                    WHEN LOWER(sourceUrl) LIKE '%.com/%' THEN 'US'
-                    ELSE NULL END
-                """
+                f"ALTER TABLE supplierMonitorObservations ADD COLUMN {name} {column_type}"
             )
-        observation_columns = {
-            str(row[1]) for row in conn.execute("PRAGMA table_info(supplierMonitorObservations)")
-        }
-        column_types = {
-            "itemPrice": "REAL",
-            "shippingPrice": "REAL",
-            "deliveryCountry": "TEXT",
-        }
-        for name, column_type in column_types.items():
-            if name not in observation_columns:
-                conn.execute(
-                    f"ALTER TABLE supplierMonitorObservations ADD COLUMN {name} {column_type}"
-                )
-        _ensure_destination_alert_columns(conn)
+    _ensure_destination_alert_columns(conn)
 
 
 def _ensure_destination_alert_columns(conn) -> None:
@@ -951,8 +987,9 @@ def _prune_supplier_monitor_history(conn, current: int) -> int:
         int(row[0])
         for row in conn.execute(
             """SELECT id FROM supplierMonitorJobs
-               WHERE (status='succeeded' AND completedAt<?)
-                  OR (status='failed' AND completedAt<?)""",
+               WHERE ((status='succeeded' AND completedAt<?)
+                   OR (status='failed' AND completedAt<?))
+                 AND IFNULL(jobKind, 'catalog')='catalog'""",
             (success_cutoff, failed_cutoff),
         ).fetchall()
     ]
@@ -1150,11 +1187,17 @@ def heartbeat_job(
     database: str | Path = DATABASE,
 ) -> int:
     current = int(time.time()) if now is None else int(now)
-    expires = current + int(lease_seconds)
     with connect_database(database) as conn:
         row = _leased_job(conn, job_id, ticket, current)
         if row is None:
             raise PermissionError("job ticket is invalid or lease expired")
+        existing_expires = int(row[8])
+        # Old extension versions may request a heartbeat on every local UI
+        # refresh.  A healthy lease needs no write or fsync until half of its
+        # duration has elapsed.
+        if existing_expires >= current + max(1, int(lease_seconds) // 2):
+            return existing_expires
+        expires = current + int(lease_seconds)
         conn.execute(
             "UPDATE supplierMonitorJobs SET leaseExpiresAt=?, updated=? WHERE id=?",
             (expires, current, int(job_id)),
@@ -1292,7 +1335,9 @@ def submit_observation(
             conn.execute(
                 """
                 UPDATE supplierMonitorJobs
-                SET status='needs_action', updated=?, completedAt=NULL,
+                SET status='needs_action', workerId=NULL, correlationId=NULL,
+                    ticketHash=NULL, leaseExpiresAt=NULL,
+                    updated=?, completedAt=NULL,
                     retryAt=?, lastErrorCode=?, lastErrorMessage=?
                 WHERE id=?
                 """,
@@ -1356,6 +1401,93 @@ def submit_observation(
             database=database,
         )
     return result, True
+
+
+def compact_evidence_json(
+    evidence_json: str,
+    *,
+    provider: str,
+    destination: str | None,
+) -> str:
+    """Return the bounded diagnostic proof retained after a catalog apply."""
+
+    original = str(evidence_json or "{}")
+    try:
+        evidence = json.loads(original)
+    except (TypeError, json.JSONDecodeError):
+        evidence = {}
+    if not isinstance(evidence, dict):
+        evidence = {}
+
+    sources: dict[str, str] = {}
+    for output_name, input_names in _COMPACT_EVIDENCE_SOURCE_FIELDS.items():
+        for input_name in input_names:
+            value = evidence.get(input_name)
+            if isinstance(value, str) and value.strip():
+                sources[output_name] = value.strip()[:80]
+                break
+    flags = {
+        name: evidence[name]
+        for name in _COMPACT_EVIDENCE_FLAG_FIELDS
+        if isinstance(evidence.get(name), bool)
+    }
+    proof = {
+        "version": COMPACT_EVIDENCE_VERSION,
+        "provider": str(provider or "")[:32],
+        "destination": str(destination or "")[:8],
+        "sources": sources,
+        "flags": flags,
+        "sha256": hashlib.sha256(original.encode("utf-8")).hexdigest(),
+    }
+    encoded = json.dumps(proof, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    if len(encoded.encode("utf-8")) <= COMPACT_EVIDENCE_MAX_BYTES:
+        return encoded
+
+    # Defensive fallback: allowlisted values are bounded already, but the
+    # compact representation must remain bounded if fields are added later.
+    proof["sources"] = {}
+    proof["flags"] = {}
+    return json.dumps(proof, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def compact_applied_catalog_observations(
+    observations: list[tuple[int, str, str | None, str]],
+    *,
+    database: str | Path = DATABASE,
+) -> int:
+    """Compact archived catalog observations in one transaction.
+
+    Each tuple is ``(observation_id, provider, destination, evidence_json)``.
+    SQL guards make the operation a no-op for pending, failed, ignored and
+    alert observations even if a caller supplies their identifiers.
+    """
+
+    if not observations:
+        return 0
+    compacted = 0
+    with connect_database(database) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for observation_id, provider, destination, evidence_json in observations:
+            proof = compact_evidence_json(
+                evidence_json,
+                provider=provider,
+                destination=destination,
+            )
+            compacted += conn.execute(
+                """
+                UPDATE supplierMonitorObservations
+                SET title=NULL, evidenceJson=?
+                WHERE id=? AND applyStatus='applied'
+                  AND EXISTS (
+                      SELECT 1 FROM supplierMonitorJobs job
+                      WHERE job.id=supplierMonitorObservations.jobId
+                        AND IFNULL(job.jobKind, 'catalog')='catalog'
+                        AND job.status='succeeded'
+                  )
+                """,
+                (proof, int(observation_id)),
+            ).rowcount
+    return compacted
 
 
 def audit_rejected_submission(

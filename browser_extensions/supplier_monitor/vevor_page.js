@@ -17,7 +17,12 @@
       message: null,
     };
     if (!result.ok) {
-      return { ...base, resultState: "UNCONFIRMED", message: result.reason || "VEVOR_EXTRACTION_UNCONFIRMED" };
+      const challenge = result.reason === "CAPTCHA_REQUIRED";
+      return {
+        ...base,
+        resultState: challenge ? "CAPTCHA_REQUIRED" : "UNCONFIRMED",
+        message: challenge ? "VEVOR AWS WAF CAPTCHA requires operator action" : (result.reason || "VEVOR_EXTRACTION_UNCONFIRMED"),
+      };
     }
     if (!result.available) {
       return {

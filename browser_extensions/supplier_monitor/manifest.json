@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "W3Line Supplier Monitor",
   "description": "Vérifie prix et disponibilité Amazon UK, VEVOR, AOSOM UK et TBTrade UK.",
-  "version": "0.4.11",
+  "version": "0.4.14",
   "permissions": [
     "alarms",
     "scripting",

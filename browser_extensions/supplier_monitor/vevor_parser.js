@@ -476,6 +476,20 @@
     return parsed.origin + parsed.pathname;
   }
 
+  function captchaChallenge(document) {
+    const title = String(document?.title || "").toLowerCase();
+    const html = String(document?.documentElement?.outerHTML || "").toLowerCase();
+    const markers = [
+      title.includes("human verification"),
+      Boolean(document?.querySelector?.("#captcha-container")),
+      html.includes("captcha.awswaf.com"),
+      html.includes("captchascript.rendercaptcha"),
+      html.includes("window.gokuprops"),
+      html.includes("awswafcookiedomainlist"),
+    ];
+    return markers.filter(Boolean).length >= 2;
+  }
+
   function extract(document, pageUrl) {
     const site = storefront(pageUrl);
 
@@ -483,6 +497,19 @@
       return {
         ok: false,
         reason: "UNSUPPORTED_VEVOR_STOREFRONT"
+      };
+    }
+
+    if (captchaChallenge(document)) {
+      return {
+        ok: false,
+        reason: "CAPTCHA_REQUIRED",
+        site,
+        title: document?.title || null,
+        evidence: {
+          challenge: "aws_waf",
+          pageUrl,
+        },
       };
     }
 
@@ -649,6 +676,7 @@
   }
 
   const api = {
+    captchaChallenge,
     extract,
     parseMoney,
     statusFrom,

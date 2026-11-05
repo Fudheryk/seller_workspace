@@ -19,6 +19,7 @@
       <section class="summary">
         <div><strong id="queueCount">0</strong><span>queue locale</span></div>
         <div><strong id="serverQueueCount">—</strong><span>queue serveur</span></div>
+        <div><strong id="challengeCount">0</strong><span>CAPTCHA détachés</span></div>
         <div><strong>7</strong><span>sites</span></div>
         <div><strong>5</strong><span>maximum</span></div>
       </section>
@@ -37,6 +38,14 @@
         </div>
         <ol id="jobs" class="jobs"></ol>
         <p id="emptyState" class="empty">Aucun produit fournisseur à vérifier.</p>
+      </section>
+
+      <section id="challengeSection" hidden>
+        <div class="section-title">
+          <h2>Challenges opérateur</h2>
+          <span>Ils ne bloquent plus la queue</span>
+        </div>
+        <ol id="challenges" class="jobs"></ol>
       </section>
 
       <details>

@@ -5,6 +5,11 @@ from pathlib import Path
 from flask import Blueprint, current_app, jsonify, request
 
 from projects.seller_workspace.core.database import DATABASE
+from projects.seller_workspace.services.captcha_alerts import (
+    notify_captcha_detected,
+    request_client_context,
+    supplier_monitor_job_context,
+)
 from projects.seller_workspace.services.supplier_monitor.repository import (
     MAX_BROWSER_QUEUE,
     audit_rejected_submission,
@@ -125,6 +130,10 @@ def receive_observation(job_id: int):
     if payload is None:
         return _error("a JSON object is required", 400)
     ticket = str(payload.pop("ticket", "") or "")
+    # The non-confirmed transition deliberately releases worker ownership.
+    # Capture the diagnostic context first so CAPTCHA alerts keep identifying
+    # the Chrome worker that actually observed the challenge.
+    context = supplier_monitor_job_context(job_id, database=_database())
     try:
         observation, created = submit_observation(
             job_id,
@@ -140,6 +149,28 @@ def receive_observation(job_id: int):
         except Exception:
             current_app.logger.exception("Unable to audit rejected supplier observation")
         return _error(str(exc), 422)
+    if (
+        created
+        and payload.get("resultState") == "CAPTCHA_REQUIRED"
+        and current_app.config.get("CAPTCHA_ALERT_EMAIL_ENABLED", not current_app.testing)
+    ):
+        try:
+            notify_captcha_detected(
+                source="chrome_supplier_monitor",
+                provider=str(context.get("provider") or "unknown"),
+                source_url=str(context.get("sourceUrl") or ""),
+                message=str(payload.get("message") or "CAPTCHA_REQUIRED"),
+                observed_at=int(payload.get("observedAt") or 0) or None,
+                shop_id=context.get("shopId"),
+                product_id=context.get("productId"),
+                job_id=job_id,
+                worker_id=str(context.get("workerId") or ""),
+                client_context=request_client_context(request),
+                incident_key=f"observation:{payload.get('idempotencyKey')}",
+                database=_database(),
+            )
+        except Exception:
+            current_app.logger.exception("Unable to send supplier CAPTCHA alert")
     return _cors(jsonify({"ok": True, "created": created, "observation": observation})), 201 if created else 200
 
 

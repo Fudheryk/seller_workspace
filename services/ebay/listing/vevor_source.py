@@ -32,6 +32,8 @@ def adapt_vevor_response(response: object, source_url: str) -> AdaptedSource:
     product_id, canonical_url = canonicalize_vevor_product_url(source_url)
     status_code = int(getattr(response, "status_code", 0) or 0)
     html = str(getattr(response, "text", "") or "")
+    if _is_captcha_page(html):
+        raise ListingContractError("VEVOR source returned a CAPTCHA page")
     if status_code == 404 or _is_not_found_page(html):
         raise ListingContractError("VEVOR source product is unavailable or does not exist")
     if not 200 <= status_code < 300:
@@ -116,6 +118,19 @@ def adapt_vevor_response(response: object, source_url: str) -> AdaptedSource:
         videos=videos,
     )
     return AdaptedSource(raw_payload, product)
+
+
+def _is_captcha_page(html: str) -> bool:
+    lowered = str(html or "").casefold()
+    markers = (
+        "<title>human verification</title>",
+        'id="captcha-container"',
+        "captcha.awswaf.com",
+        "captchascript.rendercaptcha",
+        "window.gokuprops",
+        "awswafcookiedomainlist",
+    )
+    return sum(marker in lowered for marker in markers) >= 2
 
 
 def canonicalize_vevor_product_url(source_url: str) -> tuple[str, str]:

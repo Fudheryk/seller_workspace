@@ -20,6 +20,11 @@ def test_vevor_helpers_and_user_agent(monkeypatch):
     assert PS.is_vevor_url("https://example.com/product") is False
     assert PS.is_vevor_waf_challenge(None) is False
     assert PS.is_vevor_waf_challenge(_response("awsWaf", status=200)) is False
+    assert PS.is_vevor_waf_challenge(_response(
+        '<title>Human Verification</title><div id="captcha-container"></div>'
+        '<script src="https://x.captcha.awswaf.com/captcha.js"></script>',
+        status=200,
+    )) is True
     assert PS.is_vevor_waf_challenge(_response("awsWaf", status=202)) is True
     assert PS.is_vevor_waf_challenge(_response("gokuProps", status=202)) is True
 
@@ -125,6 +130,24 @@ def test_fetch_response_retries_vevor_waf_with_seo_headers(monkeypatch):
     assert get.call_count == 2
     assert "Googlebot" in get.call_args_list[0].kwargs["headers"]["User-Agent"]
     assert "Googlebot" in get.call_args_list[1].kwargs["headers"]["User-Agent"]
+
+
+def test_persistent_vevor_waf_is_reported_as_captcha_without_stock_update(monkeypatch):
+    monkeypatch.setattr(PS, "console", lambda *args, **kwargs: None)
+    challenge = _response(
+        '<title>Human Verification</title><div id="captcha-container"></div>'
+        '<script>window.gokuProps={}; CaptchaScript.renderCaptcha()</script>',
+        status=200,
+    )
+    monkeypatch.setattr(PS.http_session, "get", Mock(return_value=challenge))
+
+    result = PS.scrape_product_info(
+        "https://www.vevor.co.uk/product", 1, 0, include_diagnostics=True,
+    )
+
+    assert result["error"] == "Failed to fetch response"
+    assert result["_crawl_observations"][0]["result_code"] == "VEVOR_CAPTCHA"
+    assert result["_crawl_observations"][0]["captcha"] is True
 
 
 def test_fetch_response_uses_canonical_seo_page_for_vevor_immediately(monkeypatch):

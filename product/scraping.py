@@ -58,10 +58,21 @@ def is_vevor_url(url):
 
 
 def is_vevor_waf_challenge(response):
-    if response is None or response.status_code != 202:
+    if response is None:
         return False
-    text = response.text or ""
-    return "awsWaf" in text or "gokuProps" in text
+    text = str(response.text or "")
+    lowered = text.casefold()
+    if int(getattr(response, "status_code", 0) or 0) == 202:
+        return "awswaf" in lowered or "gokuprops" in lowered
+    strong_markers = (
+        "<title>human verification</title>",
+        'id="captcha-container"',
+        "captcha.awswaf.com",
+        "captchascript.rendercaptcha",
+        "window.gokuprops",
+        "awswafcookiedomainlist",
+    )
+    return sum(marker in lowered for marker in strong_markers) >= 2
 
 
 def get_vevor_seo_headers():
@@ -115,9 +126,11 @@ def fetch_response(url, online, unavailableDays):
             return response
         except requests.RequestException as e:
             status = getattr(getattr(e, "response", None), "status_code", None)
+            captcha = is_vevor_url(url) and "WAF challenge" in str(e)
             _fetch_diagnostics.failure = {
                 "http_status": status,
                 "message": str(e),
+                "captcha": captcha,
             }
             log_attempt = attempt > 3
             console(
@@ -324,6 +337,7 @@ def _scrape_product_once(url, online, unavailableDays, reset_amazon_session=Fals
         result = {"price": 0, "quantity": 0, "title": "N/A", "online": 0, "error": "Failed to fetch response"}
         failure = getattr(_fetch_diagnostics, "failure", None) or {}
         status = failure.get("http_status")
+        captcha = bool(failure.get("captcha"))
         observation = {
             "observed_at": int(started_at),
             "duration_ms": int((time.time() - started_at) * 1000),
@@ -331,9 +345,10 @@ def _scrape_product_once(url, online, unavailableDays, reset_amazon_session=Fals
             "quantity": 0,
             "online": 0,
             "title": "N/A",
-            "result_code": f"HTTP_{status}" if status else "FETCH_FAILED",
+            "result_code": "VEVOR_CAPTCHA" if captcha else (f"HTTP_{status}" if status else "FETCH_FAILED"),
             "http_status": status,
             "error": failure.get("message") or "Failed to fetch response",
+            "captcha": captcha,
         }
         return provider, result, observation
 
