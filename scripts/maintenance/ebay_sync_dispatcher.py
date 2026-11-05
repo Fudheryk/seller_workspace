@@ -163,9 +163,17 @@ def _dispatch_body(current_time: int, work: _OpenWork) -> int:
     _log("Dispatcher step daily-traffic-watch start")
     try:
         from datetime import datetime, timezone
-        from projects.seller_workspace.services.ebay.performance_collection import watch_missed_daily_traffic
-        watched = watch_missed_daily_traffic(datetime.fromtimestamp(current_time, timezone.utc))
-        _log(f"Daily traffic watch opened={watched.get('opened')} closed={watched.get('closed')}")
+        from projects.seller_workspace.services.ebay.performance_collection import (
+            enabled_performance_shop_ids,
+            watch_missed_daily_traffic,
+        )
+        moment = datetime.fromtimestamp(current_time, timezone.utc)
+        for shop_id in enabled_performance_shop_ids():
+            watched = watch_missed_daily_traffic(moment, shop_id=shop_id)
+            _log(
+                f"Shop {shop_id}: daily traffic watch "
+                f"opened={watched.get('opened')} closed={watched.get('closed')}"
+            )
     except Exception as exc:
         _log(f"Daily traffic watch failed: {exc}")
     _log("Dispatcher step daily-traffic-watch end")

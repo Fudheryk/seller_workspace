@@ -16,6 +16,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from projects.seller_workspace.core.database import connect_database
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 if str(PROJECT_ROOT) not in sys.path:
@@ -47,9 +48,11 @@ from projects.seller_workspace.services.ebay.marketplace_calendar import (  # no
 from projects.seller_workspace.services.ebay.performance_collection import (  # noqa: E402
     TRAFFIC_BATCH,
     fetch_traffic_report,
+    initialize_performance_collection,
     parse_traffic_report,
     record_traffic_audit,
 )
+from projects.seller_workspace.services.ebay.listing_daily_metrics import upsert_daily_metric  # noqa: E402
 from projects.seller_workspace.services.ebay.rest_client import EbayRestClient  # noqa: E402
 
 PARIS = ZoneInfo("Europe/Paris")
@@ -221,7 +224,7 @@ def _needs(conn, day: str, confirmed: list[str]) -> list[str]:
     placeholders = ",".join("?" * len(confirmed))
     for ebay_id, metric, updated in conn.execute(
         f"""
-        SELECT ebayId, metric, updated FROM ebayListingMetricDays
+        SELECT ebayId, metric, updated FROM ebayListingDailyMetricsVertical
         WHERE shopId=1 AND day=? AND metric IN ('impressions','views','total_impressions')
           AND ebayId IN ({placeholders})
         """,
@@ -299,7 +302,7 @@ def _apply_day(database: str, day: str, client, confirmed: list[str], needing: l
             else:
                 quality, value = row[metric]
                 targets[(ebay_id, metric)] = (value, quality)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         status = conn.execute(
             "SELECT status, reportStart, reportEnd FROM ebayListingTrafficDays WHERE shopId=1 AND marketplaceId='EBAY_FR' AND day=?",
             (day,),
@@ -310,7 +313,7 @@ def _apply_day(database: str, day: str, client, confirmed: list[str], needing: l
         placeholders = ",".join("?" * len(needing))
         for ebay_id, metric, value, quality, source, observed_at in conn.execute(
             f"""
-            SELECT ebayId, metric, value, quality, source, updated FROM ebayListingMetricDays
+            SELECT ebayId, metric, value, quality, source, updated FROM ebayListingDailyMetricsVertical
             WHERE shopId=1 AND day=? AND metric IN ('impressions','views','total_impressions')
               AND ebayId IN ({placeholders})
             """,
@@ -342,22 +345,15 @@ def _apply_day(database: str, day: str, client, confirmed: list[str], needing: l
                 conn.rollback()
                 return {"stopped": "archive", "day": day, "calls": calls}
         for (ebay_id, metric), (value, quality) in targets.items():
-            conn.execute(
-                """
-                INSERT INTO ebayListingMetricDays
-                    (shopId, ebayId, day, metric, value, quality, source, updated)
-                VALUES (1, ?, ?, ?, ?, ?, 'ebay_analytics', ?)
-                ON CONFLICT(shopId, ebayId, day, metric) DO UPDATE SET
-                    value=excluded.value, quality=excluded.quality,
-                    source=excluded.source, updated=excluded.updated
-                """,
-                (ebay_id, day, metric, value, quality, int(updated)),
+            upsert_daily_metric(
+                conn, 1, ebay_id, day, metric, value, quality,
+                "ebay_analytics", int(updated),
             )
         mismatch = 0
         for (ebay_id, metric), (value, quality) in targets.items():
             stored = conn.execute(
                 """
-                SELECT value, quality, updated FROM ebayListingMetricDays
+                SELECT value, quality, updated FROM ebayListingDailyMetricsVertical
                 WHERE shopId=1 AND ebayId=? AND day=? AND metric=?
                 """,
                 (ebay_id, day, metric),
@@ -371,7 +367,7 @@ def _apply_day(database: str, day: str, client, confirmed: list[str], needing: l
         for (ebay_id, metric), (value, quality) in targets.items():
             stored = conn.execute(
                 """
-                SELECT value, quality, updated FROM ebayListingMetricDays
+                SELECT value, quality, updated FROM ebayListingDailyMetricsVertical
                 WHERE shopId=1 AND ebayId=? AND day=? AND metric=?
                 """,
                 (ebay_id, day, metric),
@@ -416,12 +412,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--database", default=DATABASE)
     parser.add_argument("--execute", action="store_true")
     args = parser.parse_args(argv)
+    initialize_performance_collection(args.database)
     session_calls = 0
     view = quota_view(session_calls)
     print(json.dumps({"quotaBefore": view}, ensure_ascii=False, default=str), flush=True)
     if not args.execute:
         return 0
-    with sqlite3.connect(args.database) as conn:
+    with connect_database(args.database) as conn:
         records = _records(conn)
         pending_before = conn.execute(
             "SELECT COUNT(*) FROM ebayListingPerformanceRetries WHERE status='pending'"
@@ -441,7 +438,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         for day in DAYS:
             view = quota_view(session_calls)
-            with sqlite3.connect(args.database) as conn:
+            with connect_database(args.database) as conn:
                 confirmed = _confirmed(records, date.fromisoformat(day))
                 needing = _needs(conn, day, confirmed)
             calls = 0 if not needing else (len(needing) + TRAFFIC_BATCH - 1) // TRAFFIC_BATCH
@@ -470,7 +467,7 @@ def main(argv: list[str] | None = None) -> int:
             results.append(outcome)
             if outcome.get("stopped") != "completed" or not outcome.get("homogeneous"):
                 break
-            with sqlite3.connect(args.database) as conn:
+            with connect_database(args.database) as conn:
                 second = _needs(conn, day, confirmed)
             outcome["secondPassNeeds"] = len(second)
             if outcome.get("homogeneous") and second:
@@ -497,7 +494,7 @@ def main(argv: list[str] | None = None) -> int:
                 suffix=f"reread-{day}",
                 database=args.database,
             )
-    with sqlite3.connect(args.database) as conn:
+    with connect_database(args.database) as conn:
         pending_after = conn.execute(
             "SELECT COUNT(*) FROM ebayListingPerformanceRetries WHERE status='pending'"
         ).fetchone()[0]

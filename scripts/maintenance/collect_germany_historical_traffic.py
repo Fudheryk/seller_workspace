@@ -10,6 +10,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from projects.seller_workspace.core.database import connect_database
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 if str(PROJECT_ROOT) not in sys.path:
@@ -42,6 +43,7 @@ from projects.seller_workspace.services.ebay.performance_collection import (  # 
     active_listing_ids,
     archive_germany_day_observations,
     collect_germany_historical_day,
+    initialize_performance_collection,
     select_germany_historical_ids,
 )
 from projects.seller_workspace.services.ebay.rest_client import EbayRestClient  # noqa: E402
@@ -69,7 +71,7 @@ def _journaled(log_path: Path) -> int:
 
 def _digest(database: str, sql: str, params: tuple = ()) -> str:
     digest = hashlib.sha256()
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         for row in conn.execute(sql, params):
             digest.update(repr(tuple(row)).encode("utf-8"))
     return digest.hexdigest()
@@ -80,7 +82,7 @@ def _france_digest(database: str) -> str:
         database,
         """
         SELECT m.ebayId, m.day, m.metric, m.value, m.quality, m.source, m.updated
-        FROM ebayListingMetricDays m
+        FROM ebayListingDailyMetricsVertical m
         JOIN ebayDiscoveredListings d
           ON d.shopId=m.shopId AND d.ebayId=m.ebayId AND d.marketplaceId='EBAY_FR'
         WHERE m.shopId=1 AND m.metric IN ('impressions', 'views', 'total_impressions')
@@ -90,11 +92,11 @@ def _france_digest(database: str) -> str:
 
 
 def _observed_rows(database: str, day: str) -> list[tuple]:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         return list(conn.execute(
             """
             SELECT m.ebayId, m.metric, m.value, m.quality, m.source, m.updated
-            FROM ebayListingMetricDays m
+            FROM ebayListingDailyMetricsVertical m
             WHERE m.shopId=1 AND m.day=? AND m.quality='observed'
               AND m.metric IN ('impressions', 'views', 'total_impressions')
               AND (
@@ -138,7 +140,7 @@ def _quota_view(log_path: Path) -> dict:
 
 
 def _archive_is_clean(database: str, archived_at: int) -> bool:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         markets = {
             str(row[0])
             for row in conn.execute(
@@ -168,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--database", default=DATABASE)
     parser.add_argument("--execute", action="store_true")
     args = parser.parse_args(argv)
+    initialize_performance_collection(args.database)
     selection = select_germany_historical_ids(args.shop_id, args.database)
     log_path = PROJECT_ROOT / "projects" / "seller_workspace" / "runtime" / "logs" / "germany-pilot-traffic-http.log"
     budget = _quota_view(log_path)

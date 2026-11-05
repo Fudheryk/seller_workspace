@@ -31,7 +31,7 @@ Les durées sont indicatives.
 - 500 à 2 000 annonces eBay, produits neufs, catégories variées, dropshipping sans stock.
 - Publicité eBay au coût par vente (CPS). Le taux est celui du shop, aujourd’hui 2 %, identique sur les annonces.
 - Le trafic par annonce et par jour est accessible. La série n’est pas encore complète : le quota quotidien bloque le rattrapage.
-- V1 : observation jusqu’à 90 jours glissants. Le relevé quotidien est en place, sa réussite du matin reste à confirmer après la réinitialisation du quota.
+- V1 : observation jusqu’à 180 jours glissants, alignée sur la fenêtre du score. Le relevé quotidien est en place, sa réussite du matin reste à confirmer après la réinitialisation du quota.
 
 ## Avancement au 10 octobre 2026
 
@@ -450,12 +450,12 @@ L’écran reste en place. Pas de refonte graphique. À faire seulement pour ren
   - **Preuve :** le collecteur courant stocke seulement `LISTING_IMPRESSION_TOTAL`, `LISTING_VIEWS_TOTAL` et `TOTAL_IMPRESSION_TOTAL`. Aucune ventilation des vues n’est fabriquée.
 - [x] **J02-10A [P1]** Auditer et borner la disponibilité reconstruite
   - **Preuve :** chaque relevé vaut jusqu’à `updated + 4 h 30`, sans dépasser le relevé suivant ; un jour exige 75 % de couverture confirmée. Sous 50 % de jours connus dans la fenêtre, le score porte `AVAILABILITY_UNKNOWN`.
-- [ ] **J02-12 [P1]** Valider l’extension prospective des métriques de trafic
-  - **Terminé quand :** les huit métriques proposées sont validées puis collectées sans appel supplémentaire, à partir de la mise en service et sans rattrapage. Cette livraison ne modifie pas le collecteur.
+- [x] **J02-12 [P1]** Valider l’extension prospective des métriques de trafic
+  - **Preuve :** les deux ventilations d’impressions et les cinq ventilations de vues sont demandées dans le même `getTrafficReport`. Le stockage compact les conserve sans déduire les absences. `TRANSACTION` reste exclu : Fulfillment demeure la source des transactions. Le rattrapage explicitement demandé le 25 octobre 2026 est borné à une journée-marketplace par passage et respecte la réserve de quota.
 
 ### Proposition de collecte à valider — ventilation du trafic
 
-Le collecteur reste inchangé dans cette livraison. Une évolution séparée pourrait ajouter, au même `getTrafficReport`, `LISTING_IMPRESSION_SEARCH_RESULTS_PAGE`, `LISTING_IMPRESSION_STORE`, les cinq métriques `LISTING_VIEWS_SOURCE_*` et `TRANSACTION`. Cela ajoute huit valeurs de métrique, mais aucun appel : pour FR et DE, le coût courant reste environ cinq appels quotidiens par lots de 200. Le volume de cellules Analytics passe de trois à onze par annonce et par jour, soit environ 7 256 cellules supplémentaires pour 907 annonces. La mise en service serait prospective, sans rattrapage. Un rattrapage des 48 jours actuels coûterait environ 240 appels sur le quota partagé de 100 appels/jour et reste explicitement exclu. `TRANSACTION` n’est pas nécessaire au score : les lignes Fulfillment non annulées sont la source retenue.
+Implémenté le 25 octobre 2026 : le même `getTrafficReport` demande désormais `LISTING_IMPRESSION_SEARCH_RESULTS_PAGE`, `LISTING_IMPRESSION_STORE` et les cinq métriques `LISTING_VIEWS_SOURCE_*`. Cela ajoute sept valeurs, sans appel quotidien supplémentaire. `TRANSACTION` n’est volontairement pas collecté : les lignes Fulfillment non annulées restent la source retenue. Le rattrapage historique, accepté ultérieurement, réutilise le verrou Analytics, traite au plus une journée-marketplace par passage et s’arrête avant la réserve de quota.
 
 ## Constat du journal — 10 octobre 2026, 22 h 20
 
@@ -656,6 +656,8 @@ condition pour obtenir A et un score complet.
   - **Terminé quand :** Audit des recommandations
 - [ ] **J04-08 [P1]** Revoir les candidats au retrait dans Seller Workspace
   - **Terminé quand :** Conserver, demander une optimisation ou marquer `REMOVE_CANDIDATE` exige une confirmation. Aucune clôture n’est envoyée sans une nouvelle vérification
+
+Une fin normale conserve désormais sa référence fournisseur et son motif afin de produire un avertissement confirmable lors d'un nouvel ajout. Elle ne crée jamais à elle seule un blocage global : ce dernier appartient à Sécurité S6 et exige une violation de policy eBay prouvée.
 
 ## Critères de sortie du jalon
 - [ ] Tous les éléments P0 ont une preuve de réalisation.

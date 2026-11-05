@@ -363,14 +363,16 @@ def test_collecting_a_day_twice_does_not_duplicate_rows(tmp_path):
     collect_shop_day(1, "2026-09-10", Client(), "EBAY_FR", updated=10, database=database)
     collect_shop_day(1, "2026-09-10", Client(), "EBAY_FR", updated=11, database=database)
     with sqlite3.connect(database) as conn:
-        count = conn.execute("SELECT COUNT(*) FROM ebayListingMetricDays").fetchone()[0]
+        count = conn.execute("SELECT COUNT(*) FROM ebayListingDailyMetricsVertical").fetchone()[0]
         impressions = conn.execute(
-            "SELECT value, quality FROM ebayListingMetricDays WHERE metric='impressions'"
+            "SELECT value, quality FROM ebayListingDailyMetricsVertical WHERE metric='impressions'"
         ).fetchone()
-    assert count == 7
+    # Four Fulfillment cells plus ten Analytics cells (the three totals and
+    # seven source-level metrics). A second collection updates, never duplicates.
+    assert count == 14
     assert impressions == ("4", "observed")
     total = conn.execute(
-        "SELECT value, quality FROM ebayListingMetricDays WHERE metric='total_impressions'"
+        "SELECT value, quality FROM ebayListingDailyMetricsVertical WHERE metric='total_impressions'"
     ).fetchone()
     assert total == (None, "missing")
 

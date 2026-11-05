@@ -160,7 +160,7 @@ def test_local_day_bounds_follow_daylight_saving_and_month_edges():
     assert month_end.isoformat().startswith("2026-11-01T00:00:00")
 
 
-def test_daily_authorization_is_france_only_and_backfill_stays_closed():
+def test_daily_authorization_includes_uk_and_backfill_stays_closed():
     from projects.seller_workspace.services.ebay.marketplace_calendar import (
         due_daily_traffic_day,
         pilot_can_become_validated,
@@ -172,8 +172,8 @@ def test_daily_authorization_is_france_only_and_backfill_stays_closed():
     assert local_traffic_range_validated("EBAY_FR") is True
     assert traffic_daily_authorized("EBAY_FR") is True
     assert traffic_daily_authorized("EBAY_DE") is True
+    assert traffic_daily_authorized("EBAY_GB") is True
     assert traffic_daily_authorized("EBAY_US") is False
-    assert traffic_daily_authorized("EBAY_GB") is False
     assert traffic_backfill_authorized("EBAY_FR") is False
     assert traffic_backfill_authorized("EBAY_DE") is False
     paris = ZoneInfo("Europe/Paris")
@@ -189,8 +189,8 @@ def test_daily_authorization_is_france_only_and_backfill_stays_closed():
     assert "+02:00" in changed and "+01:00" in changed
     morning = datetime(2026, 10, 11, 6, 20, tzinfo=paris)
     assert due_daily_traffic_day("EBAY_DE", morning) == date(2026, 10, 10)
+    assert due_daily_traffic_day("EBAY_GB", morning) == date(2026, 10, 10)
     assert due_daily_traffic_day("EBAY_US", morning) is None
-    assert due_daily_traffic_day("EBAY_GB", morning) is None
     assert due_daily_traffic_day("EBAY_FR", morning, {"2026-10-10"}) is None
     assert due_daily_traffic_day("EBAY_FR", morning) == date(2026, 10, 10)
     final = {

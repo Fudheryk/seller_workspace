@@ -28,7 +28,7 @@ def load_env_file(path: Path) -> None:
 
 load_env_file(PROJECT_ROOT / "projects" / "infra" / ".env")
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3  # noqa: E402
+from projects.seller_workspace.core.database import DATABASE, connect_database  # noqa: E402
 from projects.seller_workspace.services.ebay.accounts import get_valid_access_token  # noqa: E402
 from projects.seller_workspace.services.ebay.listing.marketing_client import (  # noqa: E402
     EbayMarketingClient,
@@ -42,13 +42,17 @@ from projects.seller_workspace.services.ebay.performance_collection import (  # 
     collect_ad_spend,
     collect_shop_day,
     finish_performance_collection,
+    initialize_performance_collection,
     plan_daily_traffic,
     record_traffic_audit,
     refresh_recent_orders,
     snapshot_known_state,
+    traffic_report_calls_for_shop,
 )
+from projects.seller_workspace.services.ebay.listing_daily_metrics import prune_daily_metrics  # noqa: E402
 from projects.seller_workspace.services.ebay.ebay_api_quota import (  # noqa: E402
     analytics_collection_lock,
+    evaluate_backfill,
     note_traffic_calls,
     read_traffic_quota,
     save_quota_observation,
@@ -63,7 +67,7 @@ def shops(database: str, shop_id: int | None) -> list[tuple[int, str]]:
     if shop_id is not None:
         query += " AND shopId=?"
         parameters = (shop_id,)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         return [(int(row[0]), str(row[1])) for row in conn.execute(query, parameters)]
 
 
@@ -87,15 +91,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--show-quota", action="store_true", help="Print the analytics quota and exit")
     args = parser.parse_args(argv)
     if args.show_quota:
-        from projects.seller_workspace.services.ebay.ebay_api_quota import (
-            evaluate_backfill,
-            save_quota_observation,
-        )
-        from projects.seller_workspace.services.ebay.performance_collection import (
-            initialize_performance_collection,
-            traffic_report_calls_for_shop,
-        )
-
         initialize_performance_collection(args.database)
         quota = read_traffic_quota()
         shop_rows = shops(args.database, args.shop_id)
@@ -107,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
         calls_needed = max((item["calls"] for item in calls_by_shop), default=0)
         reserve = analytics_call_reserve(args.database)
         decision = evaluate_backfill(quota, calls_needed or 1, reserve=reserve)
-        with sqlite3.connect(args.database) as conn:
+        with connect_database(args.database) as conn:
             pending = conn.execute(
                 "SELECT COUNT(*) FROM ebayListingPerformanceRetries WHERE status='pending'"
             ).fetchone()
@@ -305,6 +300,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(json.dumps({"shopId": shop_id, "day": day, "retry": outcome}, ensure_ascii=False), flush=True)
             failures += len(result["errors"])
+    # Retention applies only to the compact table.  The legacy table remains
+    # untouched until its separately approved final removal.
+    with connect_database(args.database) as conn:
+        prune_daily_metrics(conn)
     return 1 if failures else 0
 
 

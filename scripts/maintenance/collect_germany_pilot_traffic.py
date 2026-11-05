@@ -10,6 +10,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from projects.seller_workspace.core.database import connect_database
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 if str(PROJECT_ROOT) not in sys.path:
@@ -41,6 +42,7 @@ from projects.seller_workspace.services.ebay.marketplace_calendar import (  # no
 from projects.seller_workspace.services.ebay.performance_collection import (  # noqa: E402
     active_listing_ids,
     collect_germany_pilot_lot,
+    initialize_performance_collection,
     select_germany_pilot_ids,
 )
 from projects.seller_workspace.services.ebay.rest_client import EbayRestClient  # noqa: E402
@@ -74,11 +76,11 @@ def _journaled(log_path: Path) -> int:
 def _full_coverage(database: str, listing_ids: list[str]) -> int:
     if not listing_ids:
         return 0
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             f"""
             SELECT COUNT(*) FROM (
-                SELECT ebayId FROM ebayListingMetricDays
+                SELECT ebayId FROM ebayListingDailyMetricsVertical
                 WHERE shopId=1 AND day='2026-10-10'
                   AND metric IN ('impressions', 'views', 'total_impressions')
                   AND ebayId IN ({",".join("?" * len(listing_ids))})
@@ -92,11 +94,11 @@ def _full_coverage(database: str, listing_ids: list[str]) -> int:
 
 
 def _france_digest(database: str) -> str:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             """
             SELECT m.ebayId, m.day, m.metric, m.value, m.quality, m.source, m.updated
-            FROM ebayListingMetricDays m
+            FROM ebayListingDailyMetricsVertical m
             JOIN ebayDiscoveredListings d
               ON d.shopId=m.shopId AND d.ebayId=m.ebayId AND d.marketplaceId='EBAY_FR'
             WHERE m.shopId=1
@@ -113,6 +115,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lot", type=int, choices=(1, 2, 3), required=True)
     parser.add_argument("--execute", action="store_true")
     args = parser.parse_args(argv)
+    initialize_performance_collection(args.database)
     listing_ids = select_germany_pilot_ids(args.shop_id, args.database)
     if args.lot == 3:
         chosen = listing_ids[400:]

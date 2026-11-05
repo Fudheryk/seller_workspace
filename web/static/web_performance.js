@@ -38,6 +38,12 @@ let performanceLoading = false;
 const incomingPerformance = new URLSearchParams(window.location.search);
 let sortBy = incomingPerformance.get("sort") || "";
 let sortDirection = incomingPerformance.get("direction") === "desc" ? "desc" : "asc";
+let requestSortBy = sortBy;
+let requestSortDirection = sortDirection;
+let loadedRows = [];
+let loadedCards = [];
+let loadedSelectedDay = "";
+const PERFORMANCE_PAGE_SIZE = 100;
 const requestedMarketplace = incomingPerformance.get("marketplace") || "";
 let chosenMarketplace = requestedMarketplace === "all" ? "" : (requestedMarketplace || "EBAY_DE");
 const MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
@@ -130,6 +136,14 @@ function scoreCell(parent, score) {
       : `${confidence}${bottleneck} · ${history}`;
     meta.title = `${confidence}${bottleneck}${score.status ? ` · ${score.status}` : ""}${score.reasons?.length ? ` · ${score.reasons.join(" · ")}` : ""}${score.warnings?.length ? ` · Prudence : ${score.warnings.join(" · ")}` : ""}`;
     item.append(meta);
+  } else {
+    const meta = document.createElement("small");
+    const history = Number(score?.windowDaysUsed) > 0
+      ? ` · fenêtre ${score.windowDaysUsed}/180 j`
+      : "";
+    meta.textContent = `${details}${history}`;
+    meta.title = details;
+    item.append(meta);
   }
   parent.append(item);
   return item;
@@ -156,7 +170,10 @@ function scoreComponentCell(parent, score, componentId) {
       const percent = Number.isFinite(parsed) ? new Intl.NumberFormat("fr-FR", { style: "percent", maximumFractionDigits: 2 }).format(parsed) : shown;
       const smooth = Number(component.smoothed);
       const smoothText = Number.isFinite(smooth) ? new Intl.NumberFormat("fr-FR", { style: "percent", maximumFractionDigits: 2 }).format(smooth) : "—";
-      raw.textContent = `${percent} brut · ${smoothText} lissé`;
+      const coverage = componentId === "attractiveness" && Number.isFinite(Number(score.attractivenessCoverage))
+        ? ` · couverture ${new Intl.NumberFormat("fr-FR", { style: "percent", maximumFractionDigits: 0 }).format(Number(score.attractivenessCoverage))}`
+        : "";
+      raw.textContent = `${percent} brut · ${smoothText} lissé${coverage}`;
     }
     item.append(value, raw);
   }
@@ -183,39 +200,103 @@ function availabilityRateCell(parent, availability) {
   parent.append(item);
 }
 
+function priceText(price) {
+  const amount = Number(price?.value);
+  if (!Number.isFinite(amount)) return "—";
+  const shown = amount.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${shown} ${price.currency || ""}`.trim();
+}
+
+function listingPriceCells(parent, row) {
+  const supplier = document.createElement("td");
+  supplier.className = "performance-price-cell";
+  supplier.textContent = priceText(row.supplierPrice);
+  parent.append(supplier);
+
+  const ebay = document.createElement("td");
+  ebay.className = "performance-price-cell";
+  const amount = document.createElement("strong");
+  amount.textContent = row.ebayPriceUnavailable ? "Indisponible" : priceText(row.ebayPrice);
+  ebay.append(amount);
+  if (row.ebayPriceUnavailable) {
+    const previous = document.createElement("small");
+    previous.textContent = row.ebayPrice
+      ? `${priceText(row.ebayPrice)} · dernier`
+      : "prix antérieur inconnu";
+    ebay.append(previous);
+    parent.append(ebay);
+    return;
+  }
+  const supplierValue = Number(row.supplierPrice?.value);
+  const ebayValue = Number(row.ebayPrice?.value);
+  const comparable = Number.isFinite(supplierValue) && supplierValue > 0 && Number.isFinite(ebayValue);
+  if (comparable) {
+    const detail = document.createElement("small");
+    const difference = Math.abs(ebayValue - supplierValue).toLocaleString(
+      "fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+    );
+    const multiplier = (ebayValue / supplierValue).toLocaleString(
+      "fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+    );
+    detail.textContent = `Δ ${difference} · ×${multiplier}`;
+    ebay.append(detail);
+  }
+  parent.append(ebay);
+}
+
 function appendRow(row) {
   const line = document.createElement("tr");
   const name = document.createElement("td");
   name.className = "performance-listing-cell";
+  const listing = document.createElement("a");
+  listing.className = "listing-product performance-listing-link";
+  listing.href = `/shops/${shopId}/listings?search=${encodeURIComponent(row.ebayId)}&from=performance`;
+  listing.title = "Ouvrir cette annonce dans Listings";
+  const thumbnail = document.createElement("img");
+  thumbnail.className = "listing-thumbnail";
+  thumbnail.alt = "";
+  thumbnail.loading = "lazy";
+  thumbnail.hidden = !row.imageUrl;
+  if (row.imageUrl) thumbnail.src = row.imageUrl;
+  thumbnail.addEventListener("error", () => { thumbnail.hidden = true; });
+  const identity = document.createElement("div");
   const title = document.createElement("strong");
   title.textContent = row.title || "Annonce sans titre";
+  const itemId = document.createElement("span");
+  itemId.textContent = `Item : ${row.ebayId}`;
+  identity.append(title, itemId);
+  listing.append(thumbnail, identity);
   const url = ebayItemUrl(row.marketplaceId, row.ebayId);
+  const actions = document.createElement("div");
+  actions.className = "performance-listing-actions";
   const open = document.createElement("button");
   open.type = "button";
   open.className = "activity-detail-button";
   open.dataset.localAction = "true";
   open.textContent = "Mois";
   open.addEventListener("click", () => openPerformanceMonth(row.ebayId, (day.value || "").slice(0, 7)));
-  name.append(title, document.createTextNode(" "), open);
+  actions.append(open);
   if (url) {
     const link = document.createElement("a");
     link.href = url;
     link.target = "_blank";
     link.rel = "noreferrer";
-    link.textContent = row.ebayId;
-    name.append(document.createElement("br"), link);
+    link.textContent = "eBay";
+    actions.append(link);
   }
+  name.append(listing, actions);
   line.append(name);
   const place = document.createElement("td");
   place.textContent = marketplaceLabel(row.marketplaceId);
   line.append(place);
+  listingPriceCells(line, row);
   scoreCell(line, row.diagnosticScore);
   availabilityRateCell(line, row.availabilityRate);
   scoreComponentCell(line, row.diagnosticScore, "visibility");
   scoreComponentCell(line, row.diagnosticScore, "attractiveness");
   scoreComponentCell(line, row.diagnosticScore, "conversion");
   trafficCell(line, row.impressions);
-  trafficCell(line, row.totalImpressions, "TOTAL_IMPRESSION_TOTAL : total général des impressions. Ce n’est pas les impressions recherche + boutique.").dataset.group = "detail";
+  trafficCell(line, row.totalImpressions, "TOTAL_IMPRESSION_TOTAL : total général affiché par Seller Hub.");
   trafficCell(line, row.views);
   cell(line, row.unitsSold?.label || "—", row.unitsSold?.state, "Unités commandées, journée UTC. Un remboursement ultérieur ne retire pas cette quantité.");
   cell(line, row.unitsNet?.label || "—", row.unitsNet?.state, "Unités encore comptées après une annulation, ou après une quantité remboursée explicitement indiquée. Un remboursement uniquement monétaire ne réduit pas cette quantité. Journée UTC.").dataset.group = "detail";
@@ -225,6 +306,75 @@ function appendRow(row) {
   cell(line, row.clickRate?.label || "—", row.clickRate?.state, row.clickRate?.title || CLICK_RATIO_TITLE).dataset.group = "detail";
   cell(line, row.conversionRate?.label || "—", row.conversionRate?.state, row.conversionRate?.title || "Unités vendues / vues. Non comparable tant que les ventes sont en journée UTC et les vues sur une autre fenêtre. Une commande peut contenir plusieurs unités.").dataset.group = "detail";
   rows.append(line);
+}
+
+const performanceCollator = new Intl.Collator("fr", { numeric: true, sensitivity: "base" });
+
+function observedNumber(metric) {
+  if (!metric || metric.state !== "observed") return null;
+  const value = Number(String(metric.label ?? "").replace(/\s/g, "").replace(",", ".").replace("%", ""));
+  return Number.isFinite(value) ? value : null;
+}
+
+function performanceSortValue(row, key) {
+  if (["title", "ebayId", "marketplaceId"].includes(key)) return String(row[key] || "");
+  if (key === "diagnosticScore") {
+    return ["available", "partial"].includes(row.diagnosticScore?.state)
+      ? Number(row.diagnosticScore.value)
+      : null;
+  }
+  if (["visibility", "attractiveness", "conversion"].includes(key)) {
+    const component = (row.diagnosticScore?.components || []).find((item) => item.id === key);
+    return component ? Number(component.score) : null;
+  }
+  if (key === "availabilityRate") {
+    return row.availabilityRate?.state === "observed" ? Number(row.availabilityRate.value) : null;
+  }
+  if (["supplierPrice", "ebayPrice"].includes(key)) {
+    const value = Number(row[key]?.value);
+    return Number.isFinite(value) ? value : null;
+  }
+  return observedNumber(row[key]);
+}
+
+function sortedLoadedRows() {
+  if (!sortBy) return [...loadedRows];
+  return loadedRows.map((row, index) => ({ row, index, value: performanceSortValue(row, sortBy) }))
+    .sort((left, right) => {
+      const leftMissing = left.value === null || left.value === undefined || Number.isNaN(left.value);
+      const rightMissing = right.value === null || right.value === undefined || Number.isNaN(right.value);
+      if (leftMissing !== rightMissing) return leftMissing ? 1 : -1;
+      if (leftMissing) return left.index - right.index;
+      const comparison = typeof left.value === "string"
+        ? performanceCollator.compare(left.value, right.value)
+        : left.value - right.value;
+      if (comparison) return sortDirection === "desc" ? -comparison : comparison;
+      return left.index - right.index;
+    })
+    .map((item) => item.row);
+}
+
+function renderLoadedRows() {
+  rows.replaceChildren();
+  sectionMarket = "";
+  for (const row of sortedLoadedRows()) {
+    if (!chosenMarketplace && row.marketplaceId !== sectionMarket) {
+      sectionMarket = row.marketplaceId;
+      const card = loadedCards.find((item) => item.marketplaceId === row.marketplaceId);
+      const section = document.createElement("tr");
+      section.className = "performance-market-section";
+      const heading = document.createElement("td");
+      heading.colSpan = dailyTable?.classList.contains("is-compact") ? 13 : 19;
+      const waiting = card?.statusLabel || (card?.status === "ready" ? "Disponible" : "En attente");
+      const shownPeriod = currentPeriod?.dayCount > 1
+        ? `${civilLabel(currentPeriod.startDay)} → ${civilLabel(currentPeriod.endDay)}`
+        : civilLabel(loadedSelectedDay);
+      heading.textContent = `${marketplaceLabel(row.marketplaceId)} · ${shownPeriod} · ${card?.timeZone || "fuseau non défini"} · ${card?.period || ""}. ${waiting}. Ventes : journée UTC.`;
+      section.append(heading);
+      rows.append(section);
+    }
+    appendRow(row);
+  }
 }
 
 function reconciliationText(title, side) {
@@ -283,7 +433,9 @@ function makeSortable(header, key) {
   button.addEventListener("click", () => {
     sortDirection = sortBy === key && sortDirection === "asc" ? "desc" : "asc";
     sortBy = key;
-    loadPerformance(true);
+    ensureDailyRateColumns();
+    renderLoadedRows();
+    rememberPerformance("day");
   });
   header.append(button);
   return header;
@@ -298,13 +450,15 @@ function ensureDailyRateColumns() {
   const leading = [
     ["", "Annonce", "", "", "title"],
     ["", "Marketplace", "", "", "marketplaceId"],
+    ["", "Prix fournisseur", "Dernier prix fournisseur connu.", "", "supplierPrice"],
+    ["", "Prix eBay", "Prix courant ; si indisponible, dernier prix commercial connu.", "", "ebayPrice"],
     ["", "Score", "Score relatif à la cohorte. Il peut être partiel V + C lorsque les sources de vues nécessaires à A ne sont pas collectées.", "", "diagnosticScore"],
     ["", "Dispo période", "Jours où le fournisseur était disponible en fin de journée UTC, rapportés aux jours connus et éligibles de la période.", "", "availabilityRate"],
     ["", "Visibilité", "Percentile des impressions internes par jour fournisseur confirmé en stock.", "", "visibility"],
     ["", "Attractivité", "Taux de clic interne lissé. Indisponible tant que les sources de vues ne sont pas collectées.", "", "attractiveness"],
     ["", "Conversion", "Transactions Fulfillment non annulées / vues totales, avec lissage bayésien.", "", "conversion"],
-    ["impressions", "Impressions", "LISTING_IMPRESSION_TOTAL : affichages sur la page de résultats de recherche, plus affichages dans la boutique du vendeur.", "", "impressions"],
-    ["total-impressions", "Impressions totales", "TOTAL_IMPRESSION_TOTAL : total général des impressions. Il ne remplace pas les impressions recherche + boutique.", "detail", "totalImpressions"],
+    ["impressions", "Impr. recherche + boutique", "LISTING_IMPRESSION_TOTAL : affichages sur la page de résultats de recherche, plus affichages dans la boutique du vendeur. Cette valeur sert au score de visibilité.", "", "impressions"],
+    ["total-impressions", "Impressions totales eBay", "TOTAL_IMPRESSION_TOTAL : total général affiché par Seller Hub.", "", "totalImpressions"],
     ["listing-views", "Vues", "LISTING_VIEWS_TOTAL : nombre total de vues de la page annonce, toutes origines.", "", "views"],
     ["ordered", "Unités commandées", "Quantité commandée sur la journée UTC. Elle reste visible si la commande est remboursée plus tard.", "", "unitsSold"],
     ["net", "Unités nettes", "Quantité encore comptée après une annulation, ou après une quantité remboursée explicitement indiquée. Un remboursement uniquement monétaire ne réduit pas cette quantité. Journée UTC.", "detail", "unitsNet"],
@@ -462,9 +616,14 @@ async function loadPerformance(reset, forceRefresh = false) {
   if (performanceLoading) return;
   performanceLoading = true;
   if (reset) {
+    requestSortBy = sortBy;
+    requestSortDirection = sortDirection;
     offset = 0;
     loaded = 0;
     sectionMarket = "";
+    loadedRows = [];
+    loadedCards = [];
+    loadedSelectedDay = "";
     rows.replaceChildren();
     const scroller = dailyTable?.closest(".table-scroll");
     if (scroller) {
@@ -490,10 +649,10 @@ async function loadPerformance(reset, forceRefresh = false) {
         marketplaceId: chosenMarketplace,
         search: search.value.trim(),
         refundAttachment: refundAttachmentValue(),
-        sortBy,
-        sortDirection,
+        sortBy: requestSortBy,
+        sortDirection: requestSortDirection,
         forceRefresh,
-        limit: 50,
+        limit: PERFORMANCE_PAGE_SIZE,
         offset,
       }),
     });
@@ -526,25 +685,11 @@ async function loadPerformance(reset, forceRefresh = false) {
   if (reset) renderSummary(payload);
   const page = payload.rows || [];
   const cards = payload.summary || [];
-  for (const row of page) {
-    if (!chosenMarketplace && row.marketplaceId !== sectionMarket) {
-      sectionMarket = row.marketplaceId;
-      const card = cards.find((item) => item.marketplaceId === row.marketplaceId);
-      const section = document.createElement("tr");
-      section.className = "performance-market-section";
-      const heading = document.createElement("td");
-      heading.colSpan = dailyTable?.classList.contains("is-compact") ? 9 : 16;
-      const waiting = card?.statusLabel || (card?.status === "ready" ? "Disponible" : "En attente");
-      const shownPeriod = currentPeriod?.dayCount > 1
-        ? `${civilLabel(currentPeriod.startDay)} → ${civilLabel(currentPeriod.endDay)}`
-        : civilLabel(selected);
-      heading.textContent = `${marketplaceLabel(row.marketplaceId)} · ${shownPeriod} · ${card?.timeZone || "fuseau non défini"} · ${card?.period || ""}. ${waiting}. Ventes : journée UTC.`;
-      section.append(heading);
-      rows.append(section);
-    }
-    appendRow(row);
-  }
-  loaded += page.length;
+  loadedRows.push(...page);
+  loadedCards = cards;
+  loadedSelectedDay = selected;
+  renderLoadedRows();
+  loaded = loadedRows.length;
   const total = payload.pagination?.total || 0;
   empty.hidden = total !== 0 || available.length !== 0;
   filterCount.textContent = available.length ? `${loaded} sur ${total} annonce(s)` : "";
@@ -883,32 +1028,121 @@ function exportPerformanceMonth() {
   downloadCsv(name, performanceMonthCsv(monthPayload));
 }
 
-const DAY_EXPORT_METRICS = [
+const PERIOD_EXPORT_REQUIRED_METRICS = [
   ["availabilityRate", "Disponibilité sur la période"],
   ["impressions", "Impressions recherche + boutique"],
   ["totalImpressions", "Impressions totales"],
   ["views", "Vues"],
   ["unitsSold", "Unités commandées"],
   ["unitsNet", "Unités nettes"],
-  ["unitsCancelled", "Unités annulées"],
-  ["unitsRefunded", "Unités remboursées"],
-  ["refundAmount", "Montant remboursé"],
-  ["clickRate", CLICK_RATIO_LABEL],
-  ["conversionRate", "Taux de conversion"],
 ];
-const DAY_EXPORT_NOTES = {
-  availabilityRate: "Jours disponibles en fin de journée UTC parmi les jours fournisseur connus et éligibles de la période.",
-  totalImpressions: "TOTAL_IMPRESSION_TOTAL : total général des impressions. Ce n’est pas les impressions recherche + boutique.",
-  unitsSold: "Unités commandées, journée UTC. Un remboursement ultérieur ne retire pas cette quantité.",
-  unitsNet: "Unités encore comptées après une annulation, ou après une quantité remboursée explicitement indiquée. Un remboursement uniquement monétaire ne réduit pas cette quantité. Journée UTC.",
-  unitsCancelled: "Annulations séparées des remboursements. Une absence n’est pas zéro.",
-  unitsRefunded: "Unités remboursées manquantes tant que la collecte n’est pas validée.",
-  refundAmount: "Montant remboursé manquant. Une absence n’est pas un zéro.",
-  clickRate: CLICK_RATIO_TITLE,
-  conversionRate: "Unités vendues / vues. Non comparable tant que les ventes sont en journée UTC et les vues sur une autre fenêtre. Une commande peut contenir plusieurs unités.",
-};
+const PERIOD_EXPORT_COMPONENTS = [
+  ["visibility", "Visibilité"],
+  ["attractiveness", "Attractivité"],
+  ["conversion", "Conversion"],
+];
 
-function performanceDayCsv(payload) {
+function scoreComponent(row, componentId) {
+  return (row.diagnosticScore?.components || []).find((item) => item.id === componentId) || null;
+}
+
+function scoreComponentText(row, componentId) {
+  const component = scoreComponent(row, componentId);
+  return component ? `${component.score}/100` : "—";
+}
+
+function scoreText(row) {
+  const score = row.diagnosticScore;
+  return ["available", "partial"].includes(score?.state) ? (score.label || `${score.value}/100`) : "—";
+}
+
+function ebayPriceText(row) {
+  if (!row.ebayPriceUnavailable) return priceText(row.ebayPrice);
+  return row.ebayPrice ? `Indisponible · dernier ${priceText(row.ebayPrice)}` : "Indisponible";
+}
+
+function metricIsMissing(metric) {
+  return !metric || [
+    "missing", "not_collected", "not_synced", "pending", "error", "to_recover", "suspended",
+  ].includes(metric.state);
+}
+
+function metricIsPartial(metric) {
+  return Boolean(metric?.partial) && !metricIsMissing(metric);
+}
+
+function priceIsMissing(price) {
+  return !price || !Number.isFinite(Number(price.value));
+}
+
+function performanceDataQuality(row) {
+  const missing = [];
+  const partial = [];
+  if (priceIsMissing(row.supplierPrice)) missing.push("Prix fournisseur");
+  if (priceIsMissing(row.ebayPrice)) missing.push(row.ebayPriceUnavailable ? "Dernier prix eBay" : "Prix eBay");
+  if (!["available", "partial"].includes(row.diagnosticScore?.state)) missing.push("Score");
+  if (row.diagnosticScore?.state === "partial") partial.push("Score global");
+  for (const [componentId, label] of PERIOD_EXPORT_COMPONENTS) {
+    if (!scoreComponent(row, componentId)) missing.push(label);
+  }
+  for (const [key, label] of PERIOD_EXPORT_REQUIRED_METRICS) {
+    if (metricIsMissing(row[key])) missing.push(label);
+    else if (metricIsPartial(row[key])) partial.push(label);
+  }
+  return {
+    missing: [...new Set(missing)],
+    partial: [...new Set(partial)],
+  };
+}
+
+function confirmPartialPerformanceExport(issues, completeness, totalRows) {
+  const dialog = document.querySelector("#performanceExportDialog");
+  const title = document.querySelector("#performanceExportTitle");
+  const summary = document.querySelector("#performanceExportSummary");
+  const reasons = document.querySelector("#performanceExportReasons");
+  if (!dialog || !title || !summary || !reasons || typeof dialog.showModal !== "function") {
+    return Promise.resolve(false);
+  }
+  const counts = new Map();
+  for (const issue of issues) {
+    for (const field of issue.missing) {
+      const key = `missing:${field}`;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    for (const field of issue.partial) {
+      const key = `partial:${field}`;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  title.textContent = completeness.missingCells
+    ? "Exporter une période incomplète ?"
+    : "Exporter avec une couverture partielle ?";
+  if (completeness.missingCells && completeness.partialCells) {
+    summary.textContent = `${issues.length}/${totalRows} annonce(s) présentent ${completeness.missingCells} valeur(s) absente(s) et ${completeness.partialCells} donnée(s) partielle(s).`;
+  } else if (completeness.missingCells) {
+    summary.textContent = `${issues.length}/${totalRows} annonce(s) présentent ${completeness.missingCells} valeur(s) principale(s) absente(s).`;
+  } else {
+    summary.textContent = `${issues.length}/${totalRows} annonce(s) ont ${completeness.partialCells} donnée(s) à couverture partielle, sans valeur principale absente.`;
+  }
+  reasons.replaceChildren();
+  for (const [key, count] of [...counts.entries()].sort((left, right) => right[1] - left[1])) {
+    const [kind, label] = key.split(":", 2);
+    const item = document.createElement("li");
+    const name = document.createElement("span");
+    const value = document.createElement("strong");
+    name.textContent = `${kind === "missing" ? "Valeur absente" : "Couverture partielle"} · ${label}`;
+    value.textContent = `${count} annonce${count > 1 ? "s" : ""}`;
+    item.append(name, value);
+    reasons.append(item);
+  }
+  dialog.returnValue = "cancel";
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "export"), { once: true });
+  });
+}
+
+function performancePeriodCsv(payload, completeness) {
   const place = chosenMarketplace ? marketplaceLabel(chosenMarketplace) : "Toutes les marketplaces";
   const filtered = (payload?.summary || []).find((card) => card.marketplaceId === chosenMarketplace);
   const filteredCoverage = chosenMarketplace ? (filtered?.coverageLabel || "") : (payload?.aggregate?.coverageLabel || "");
@@ -920,6 +1154,11 @@ function performanceDayCsv(payload) {
     csvLine(["Recherche", search.value.trim()]),
     csvLine(["Rattachement des remboursements", "Par date de vente"]),
     csvLine(["Annonces exportées", String((payload?.rows || []).length)]),
+    csvLine(["Contrôle des données principales", completeness.missingCells ? "Données manquantes" : (completeness.partialCells ? "Couverture partielle" : "Complet")]),
+    csvLine(["Annonces avec données manquantes", String(completeness.missingRows)]),
+    csvLine(["Cellules manquantes", String(completeness.missingCells)]),
+    csvLine(["Annonces avec couverture partielle", String(completeness.partialRows)]),
+    csvLine(["Cellules à couverture partielle", String(completeness.partialCells)]),
     csvLine(["Couverture de la marketplace affichée", filteredCoverage]),
     csvLine(["Couverture toutes marketplaces", payload?.aggregate?.coverageLabel || ""]),
     csvLine(["Note", "Une valeur Manquant, Non collecté, Non applicable ou Non comparable n’est pas un zéro. La couverture toutes marketplaces additionne les annonces actives de chaque marketplace, même quand les lignes sont filtrées. Vues / rech. + boutique est un ratio interne, pas le CTR eBay. Les ventes sont en journée UTC."]),
@@ -940,26 +1179,30 @@ function performanceDayCsv(payload) {
       card.unitsSold ?? "",
     ]));
   }
-  const group = ["", "", ""];
-  const detail = ["Identifiant eBay", "Titre", "Marketplace"];
-  for (const [, label] of DAY_EXPORT_METRICS) {
-    group.push(label, "", "", "", "");
-    detail.push("Valeur", "État", "Qualité", "Source", "Note");
-  }
-  rows.push("", csvLine(group), csvLine(detail));
+  rows.push("", csvLine([
+    "Identifiant eBay", "Titre", "Image", "Marketplace", "Prix fournisseur", "Prix eBay",
+    "Score", "Dispo période", "Visibilité", "Attractivité", "Conversion",
+    "Impressions recherche + boutique", "Impressions totales eBay", "Vues",
+    "Unités commandées", "Unités nettes", "Unités annulées", "Unités remboursées",
+    "Montant remboursé", CLICK_RATIO_LABEL, "Taux de conversion", "Données manquantes", "Données partielles",
+  ]));
   for (const row of payload?.rows || []) {
-    const line = [row.ebayId || "", row.title || "", marketplaceLabel(row.marketplaceId)];
-    for (const [key] of DAY_EXPORT_METRICS) {
-      const metric = row[key] ? { ...row[key] } : null;
-      if (metric && !metric.title && DAY_EXPORT_NOTES[key]) metric.title = DAY_EXPORT_NOTES[key];
-      line.push(...exportMetricCells(metric, false, ""));
-    }
-    rows.push(csvLine(line));
+    const quality = performanceDataQuality(row);
+    rows.push(csvLine([
+      row.ebayId || "", row.title || "", row.imageUrl || "", marketplaceLabel(row.marketplaceId),
+      priceText(row.supplierPrice), ebayPriceText(row), scoreText(row), row.availabilityRate?.label || "—",
+      scoreComponentText(row, "visibility"), scoreComponentText(row, "attractiveness"),
+      scoreComponentText(row, "conversion"), row.impressions?.label || "—",
+      row.totalImpressions?.label || "—", row.views?.label || "—", row.unitsSold?.label || "—",
+      row.unitsNet?.label || "—", row.unitsCancelled?.label || "—", row.unitsRefunded?.label || "—",
+      row.refundAmount?.label || "—", row.clickRate?.label || "—", row.conversionRate?.label || "—",
+      quality.missing.join(" · "), quality.partial.join(" · "),
+    ]));
   }
   return rows.join("\r\n");
 }
 
-async function exportPerformanceDay() {
+async function exportPerformancePeriod() {
   const button = document.querySelector("#performanceDayExport");
   if (button) button.disabled = true;
   status.textContent = "Préparation de l’export…";
@@ -968,7 +1211,7 @@ async function exportPerformanceDay() {
     let pageOffset = 0;
     let first = null;
     let total = 0;
-    for (let page = 0; page < 20; page += 1) {
+    while (true) {
       const response = await fetch("/api/shops/performance", {
         method: "POST",
         credentials: "same-origin",
@@ -981,6 +1224,8 @@ async function exportPerformanceDay() {
           marketplaceId: chosenMarketplace,
           search: search.value.trim(),
           refundAttachment: refundAttachmentValue(),
+          sortBy: sortBy || "ebayId",
+          sortDirection,
           limit: 100,
           offset: pageOffset,
         }),
@@ -988,7 +1233,7 @@ async function exportPerformanceDay() {
       if (response.status === 401) { window.location.replace("/login"); return; }
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
-        status.textContent = payload.error || "Impossible d’exporter la journée.";
+        status.textContent = payload.error || "Impossible d’exporter la période.";
         return;
       }
       if (!first) first = payload;
@@ -997,6 +1242,22 @@ async function exportPerformanceDay() {
       total = payload.pagination?.total || collected.length;
       pageOffset += batch.length;
       if (!payload.pagination?.hasMore || !batch.length || pageOffset >= total) break;
+      if (pageOffset >= 100000) throw new Error("export safety limit reached");
+    }
+    const issues = collected.map((row) => ({ row, ...performanceDataQuality(row) }))
+      .filter((item) => item.missing.length || item.partial.length);
+    const completeness = {
+      missingRows: issues.filter((item) => item.missing.length).length,
+      missingCells: issues.reduce((totalMissing, item) => totalMissing + item.missing.length, 0),
+      partialRows: issues.filter((item) => item.partial.length).length,
+      partialCells: issues.reduce((totalPartial, item) => totalPartial + item.partial.length, 0),
+    };
+    if (issues.length) {
+      const proceed = await confirmPartialPerformanceExport(issues, completeness, collected.length);
+      if (!proceed) {
+        status.textContent = `Export annulé · ${issues.length} annonce(s) avec données absentes ou partielles.`;
+        return;
+      }
     }
     const place = chosenMarketplace || "toutes";
     const periodName = startDay.value === endDay.value
@@ -1004,11 +1265,12 @@ async function exportPerformanceDay() {
       : `${startDay.value}_${endDay.value}`;
     downloadCsv(
       `performance-${place}-${periodName}.csv`,
-      performanceDayCsv({ ...first, rows: collected }),
+      performancePeriodCsv({ ...first, rows: collected }, completeness),
     );
-    status.textContent = `${civilLabel(startDay.value)}${startDay.value === endDay.value ? "" : ` → ${civilLabel(endDay.value)}`} · ${collected.length} annonce(s) exportée(s)`;
+    const completenessLabel = issues.length ? ` · export partiel (${issues.length} annonce(s))` : " · données complètes";
+    status.textContent = `${civilLabel(startDay.value)}${startDay.value === endDay.value ? "" : ` → ${civilLabel(endDay.value)}`} · ${collected.length} annonce(s) exportée(s)${completenessLabel}`;
   } catch {
-    status.textContent = "Impossible d’exporter la journée.";
+    status.textContent = "Impossible d’exporter la période.";
   } finally {
     if (button) button.disabled = false;
   }
@@ -1028,8 +1290,8 @@ function ensureDayExport() {
   button.type = "button";
   button.className = "secondary-button";
   button.dataset.localAction = "true";
-  button.textContent = "Exporter la journée";
-  button.addEventListener("click", exportPerformanceDay);
+  button.textContent = "Exporter la période";
+  button.addEventListener("click", exportPerformancePeriod);
   actions.append(button);
 }
 
@@ -1374,7 +1636,7 @@ detailToggle?.addEventListener("click", () => {
   detailToggle.textContent = compact ? "Afficher les détails" : "Masquer les détails";
   viewLabel.textContent = compact ? "Vue essentielle" : "Toutes les métriques";
   for (const heading of rows.querySelectorAll(".performance-market-section td")) {
-    heading.colSpan = compact ? 9 : 16;
+    heading.colSpan = compact ? 13 : 19;
   }
 });
 document.querySelector("#performanceSheetBack").addEventListener("click", () => {

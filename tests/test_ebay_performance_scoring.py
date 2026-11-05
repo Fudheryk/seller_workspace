@@ -4,6 +4,8 @@ from decimal import Decimal
 from datetime import date, datetime, timedelta, timezone
 import sqlite3
 
+import pytest
+
 from projects.seller_workspace.services.ebay.performance_scoring import (
     daily_availability,
     effective_weights,
@@ -131,6 +133,22 @@ def test_incoherent_attractiveness_day_is_excluded_and_returned_as_anomaly():
     attraction = _component(score, "attractiveness")
     assert Decimal(attraction["raw"]) == Decimal("0.1")
     assert score["anomalies"][0]["code"] == "INTERNAL_VIEWS_EXCEED_IMPRESSIONS"
+
+
+def test_attractiveness_requires_half_of_in_stock_days_but_missing_is_not_zero():
+    target = _record(
+        20,
+        availableComponents=["visibility", "conversion"],
+        attractivenessDays=[
+            {"day": "2026-10-01", "quality": "observed", "impressions": 20, "views": 2},
+            {"day": "2026-10-02", "quality": "missing"},
+            {"day": "2026-10-03", "quality": "missing"},
+        ],
+    )
+    score = _scores(target)[target["ebayId"]]
+    assert score["partial"] is True
+    assert all(component["id"] != "attractiveness" for component in score["components"])
+    assert score["attractivenessCoverage"] == pytest.approx(1 / 3)
 
 
 def test_bayesian_conversion_is_continuous_between_299_and_300_zero_sale_views():

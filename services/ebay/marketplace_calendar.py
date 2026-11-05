@@ -21,7 +21,7 @@ WEEKDAY_LABELS = ("L", "M", "Me", "J", "V", "S", "D")
 # A global true would open every marketplace, so this flag stays false.
 # Daily and backfill authorizations are separate and named by marketplace.
 LOCAL_TRAFFIC_RANGE_VALIDATED = False
-TRAFFIC_DAILY_AUTHORIZED = frozenset({"EBAY_FR", "EBAY_DE"})
+TRAFFIC_DAILY_AUTHORIZED = frozenset({"EBAY_FR", "EBAY_DE", "EBAY_GB"})
 TRAFFIC_BACKFILL_AUTHORIZED = frozenset()
 # The 29 historical retries stop on 2026-10-08. Daily continuity starts the
 # next civil day. Only an authorized marketplace may collect it.

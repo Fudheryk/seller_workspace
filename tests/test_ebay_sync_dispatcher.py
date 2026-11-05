@@ -19,6 +19,12 @@ def no_live_analytics(monkeypatch):
     monkeypatch.setattr(performance_collection, "run_due_daily_traffic_retry", lambda now: None)
     monkeypatch.setattr(performance_collection, "run_due_performance_retry", lambda now: None)
     monkeypatch.setattr(performance_collection, "run_due_ad_report", lambda now: None)
+    monkeypatch.setattr(performance_collection, "enabled_performance_shop_ids", lambda: [1])
+    monkeypatch.setattr(
+        performance_collection,
+        "watch_missed_daily_traffic",
+        lambda _moment, shop_id: {"opened": [], "closed": []},
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -341,6 +347,27 @@ def test_dispatcher_cron_is_bounded_and_the_daily_collector_is_unchanged():
     assert "/usr/bin/timeout --signal=TERM --kill-after=20s 4m " in dispatcher_line
     assert "python -u " in dispatcher_line
     assert "project-ebay-sync-dispatcher.lock" in dispatcher_line
+
+
+def test_daily_collector_starts_outside_the_repository(tmp_path):
+    """The cron has no ``cd`` and must bootstrap its own import path."""
+
+    script = (
+        Path(__file__).resolve().parents[1]
+        / "scripts"
+        / "maintenance"
+        / "collect_listing_performance.py"
+    )
+    completed = subprocess.run(
+        [sys.executable, str(script), "--help"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert "Collect listing impressions" in completed.stdout
 
 
 def test_closed_marketplaces_keep_historical_retries_pending(tmp_path, monkeypatch):

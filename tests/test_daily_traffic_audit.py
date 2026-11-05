@@ -3,10 +3,12 @@ from datetime import datetime, timezone
 
 from projects.seller_workspace.services.ebay.performance_collection import (
     collect_germany_pilot_lot,
+    enabled_performance_shop_ids,
     initialize_performance_collection,
     record_traffic_audit,
     watch_missed_daily_traffic,
 )
+from projects.seller_workspace.tests.sqlite_test_support import store_daily_metric
 
 
 def _database(tmp_path):
@@ -22,6 +24,20 @@ def _database(tmp_path):
     return path
 
 
+def test_enabled_performance_shops_match_the_daily_collector(tmp_path):
+    database = _database(tmp_path)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "CREATE TABLE shopEbayAccounts (shopId INTEGER PRIMARY KEY, enabled INTEGER NOT NULL)"
+        )
+        conn.executemany(
+            "INSERT INTO shopEbayAccounts VALUES (?, ?)",
+            ((11, 1), (1, 1), (7, 0)),
+        )
+
+    assert enabled_performance_shop_ids(database) == [1, 11]
+
+
 def _events(database):
     with sqlite3.connect(database) as conn:
         return conn.execute(
@@ -32,6 +48,11 @@ def _events(database):
 def test_missed_france_day_is_detected_without_the_cron_and_then_closed(tmp_path):
     database = _database(tmp_path)
     initialize_performance_collection(database)
+    with sqlite3.connect(database) as conn:
+        conn.executemany(
+            "INSERT INTO ebayDiscoveredListings VALUES (1, ?, ?, 'active', 1)",
+            (("111", "EBAY_DE"), ("222", "EBAY_FR")),
+        )
     early = datetime(2026, 10, 11, 4, 0, tzinfo=timezone.utc)
     assert watch_missed_daily_traffic(early, database=database)["opened"] == []
     late = datetime(2026, 10, 11, 6, 30, tzinfo=timezone.utc)
@@ -69,6 +90,10 @@ def test_bounded_history_does_not_open_a_missed_alert(tmp_path):
     database = _database(tmp_path)
     initialize_performance_collection(database)
     with sqlite3.connect(database) as conn:
+        conn.executemany(
+            "INSERT INTO ebayDiscoveredListings VALUES (1, ?, ?, 'active', 1)",
+            (("111", "EBAY_DE"), ("222", "EBAY_FR")),
+        )
         conn.execute(
             """INSERT INTO ebayListingTrafficDays
                (shopId, marketplaceId, day, timeZone, periodStart, periodEnd, status, updated)
@@ -77,6 +102,37 @@ def test_bounded_history_does_not_open_a_missed_alert(tmp_path):
         )
     late = datetime(2026, 10, 11, 6, 30, tzinfo=timezone.utc)
     assert watch_missed_daily_traffic(late, database=database)["opened"] == []
+    assert _events(database) == []
+
+
+def test_open_report_with_a_scheduled_retry_is_not_a_missed_day(tmp_path):
+    database = _database(tmp_path)
+    initialize_performance_collection(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "INSERT INTO ebayDiscoveredListings VALUES (1, '111', 'EBAY_DE', 'active', 1)"
+        )
+        conn.execute(
+            """INSERT INTO ebayListingTrafficDays
+               (shopId, marketplaceId, day, timeZone, periodStart, periodEnd, status, updated)
+               VALUES (1, 'EBAY_DE', '2026-10-10', 'Europe/Berlin', '', '', 'partial', 2)"""
+        )
+        conn.execute(
+            """INSERT INTO ebayListingDailyTrafficRetries
+               (shopId, marketplaceId, day, attemptIndex, nextRetryAt, status, lastError, updated)
+               VALUES (1, 'EBAY_DE', '2026-10-10', 1, ?, 'pending', 'report not final', 2)""",
+            (int(datetime(2026, 10, 11, 9, 20, tzinfo=timezone.utc).timestamp()),),
+        )
+    record_traffic_audit(
+        1, "EBAY_DE", "2026-10-10", "missed",
+        title="Journée EBAY_DE non collectée",
+        details={"status": "missing"},
+        database=database,
+    )
+    late = datetime(2026, 10, 11, 6, 30, tzinfo=timezone.utc)
+    watched = watch_missed_daily_traffic(late, database=database)
+    assert watched["opened"] == []
+    assert watched["closed"] == ["2026-10-10"]
     assert _events(database) == []
 
 
@@ -111,10 +167,9 @@ def test_germany_lot_stays_partial_and_keeps_france_rows(tmp_path):
             [(str(1000 + index), "EBAY_DE") for index in range(400)]
             + [("111", "EBAY_FR")],
         )
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-10-10', 'impressions', '7', 'observed', 'ebay_analytics', 5)"""
+        store_daily_metric(
+            conn, "111", "2026-10-10", "impressions", "7",
+            source="ebay_analytics", updated=5,
         )
 
     class Client:
@@ -158,7 +213,7 @@ def test_germany_lot_stays_partial_and_keeps_france_rows(tmp_path):
             "SELECT status FROM ebayListingTrafficDays WHERE marketplaceId='EBAY_DE'"
         ).fetchone()[0]
         french = conn.execute(
-            "SELECT value FROM ebayListingMetricDays WHERE ebayId='111'"
+            "SELECT value FROM ebayListingDailyMetricsVertical WHERE ebayId='111'"
         ).fetchone()[0]
     assert status == "partial"
     assert french == "7"
@@ -182,12 +237,11 @@ def test_germany_day_archive_is_idempotent_and_a_divergence_keeps_both_values(tm
             "INSERT INTO ebayDiscoveredListings VALUES (1, ?, ?, 'active', 1)",
             [("10", "EBAY_DE"), ("11", "EBAY_FR"), ("12", "EBAY_US")],
         )
-        conn.executemany(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, ?, '2026-10-09', 'impressions', ?, 'observed', 'ebay_analytics', 5)""",
-            [("10", "0"), ("11", "7"), ("12", "8")],
-        )
+        for ebay_id, value in [("10", "0"), ("11", "7"), ("12", "8")]:
+            store_daily_metric(
+                conn, ebay_id, "2026-10-09", "impressions", value,
+                source="ebay_analytics", updated=5,
+            )
     from projects.seller_workspace.services.ebay.performance_collection import (
         _merge_germany_historical_rows,
         archive_germany_day_observations,
@@ -210,14 +264,14 @@ def test_germany_day_archive_is_idempotent_and_a_divergence_keeps_both_values(tm
     assert merged["divergences"][0]["kind"] == "different_value"
     with sqlite3.connect(database) as conn:
         current = conn.execute(
-            "SELECT value, updated FROM ebayListingMetricDays WHERE ebayId='10'"
+            "SELECT value, updated FROM ebayListingDailyMetricsVertical WHERE ebayId='10'"
         ).fetchone()
         archived = conn.execute(
             """SELECT marketplaceId, ebayId, value, observedAt
                FROM ebayListingTrafficObservationArchive ORDER BY observedAt"""
         ).fetchall()
         french = conn.execute(
-            "SELECT value FROM ebayListingMetricDays WHERE ebayId='11'"
+            "SELECT value FROM ebayListingDailyMetricsVertical WHERE ebayId='11'"
         ).fetchone()[0]
     assert current == ("0", 5)
     assert archived == [("EBAY_DE", "10", "0", 5), ("EBAY_DE", "10", "4", 50)]
@@ -244,30 +298,25 @@ def test_october9_reconciliation_refuses_a_different_day_and_restore_returns_the
                (shopId, marketplaceId, day, timeZone, periodStart, periodEnd, status, updated)
                VALUES (1, 'EBAY_DE', '2026-10-09', 'Europe/Berlin', '', '', 'bounded', 1)"""
         )
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '10', '2026-10-09', 'impressions', '8', 'observed', 'ebay_analytics', 5)"""
+        store_daily_metric(
+            conn, "10", "2026-10-09", "impressions", "8",
+            source="ebay_analytics", updated=5,
         )
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '11', '2026-10-09', 'impressions', '7', 'observed', 'ebay_analytics', 5)"""
+        store_daily_metric(
+            conn, "11", "2026-10-09", "impressions", "7",
+            source="ebay_analytics", updated=5,
         )
     refused = reconcile_germany_october9_to_berlin(database=database, execute=True)
     assert refused["stopped"] == "incomplete"
     with sqlite3.connect(database) as conn:
-        assert conn.execute("SELECT value FROM ebayListingMetricDays WHERE ebayId='10'").fetchone()[0] == "8"
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '10', '2026-10-09', 'views', '1', 'observed', 'ebay_analytics', ?)""",
-            (BERLIN_OCTOBER9_STAMP,),
+        assert conn.execute("SELECT value FROM ebayListingDailyMetricsVertical WHERE ebayId='10'").fetchone()[0] == "8"
+        store_daily_metric(
+            conn, "10", "2026-10-09", "views", "1",
+            source="ebay_analytics", updated=BERLIN_OCTOBER9_STAMP,
         )
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '10', '2026-10-09', 'total_impressions', NULL, 'missing', 'ebay_analytics', 5)"""
+        store_daily_metric(
+            conn, "10", "2026-10-09", "total_impressions", None,
+            quality="missing", source="ebay_analytics", updated=5,
         )
         conn.execute(
             """INSERT INTO ebayListingTrafficObservationArchive
@@ -277,21 +326,20 @@ def test_october9_reconciliation_refuses_a_different_day_and_restore_returns_the
     still_refused = reconcile_germany_october9_to_berlin(database=database, execute=True)
     assert still_refused["stopped"] == "fingerprint"
     with sqlite3.connect(database) as conn:
-        conn.execute(
-            """UPDATE ebayListingMetricDays
-               SET value=NULL, quality='missing', updated=?
-               WHERE ebayId='10' AND metric='impressions'""",
-            (BERLIN_OCTOBER9_STAMP,),
+        store_daily_metric(
+            conn, "10", "2026-10-09", "impressions", None,
+            quality="missing", source="ebay_analytics",
+            updated=BERLIN_OCTOBER9_STAMP,
         )
     restored = restore_germany_october9_before_berlin_switch(database=database, listing_ids=["10"])
     with sqlite3.connect(database) as conn:
         impressions = conn.execute(
-            "SELECT value, quality, updated FROM ebayListingMetricDays WHERE ebayId='10' AND metric='impressions'"
+            "SELECT value, quality, updated FROM ebayListingDailyMetricsVertical WHERE ebayId='10' AND metric='impressions'"
         ).fetchone()
         status = conn.execute(
             "SELECT status FROM ebayListingTrafficDays WHERE marketplaceId='EBAY_DE'"
         ).fetchone()[0]
-        french = conn.execute("SELECT value FROM ebayListingMetricDays WHERE ebayId='11'").fetchone()[0]
+        french = conn.execute("SELECT value FROM ebayListingDailyMetricsVertical WHERE ebayId='11'").fetchone()[0]
         archives = conn.execute(
             "SELECT collectionId FROM ebayListingTrafficObservationArchive"
         ).fetchall()

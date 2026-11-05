@@ -7,6 +7,7 @@ A missing observation is stored as missing. It is never written as zero.
 """
 
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import csv
 import gzip
@@ -43,10 +44,24 @@ from projects.seller_workspace.services.ebay.performance_scoring import (
     daily_availability,
     score_listings,
 )
+from projects.seller_workspace.services.ebay.listing_daily_metrics import (
+    initialize_daily_metrics_schema,
+    upsert_daily_metric,
+    upsert_daily_metrics,
+)
+from projects.seller_workspace.services.ebay.sync_state import UNAVAILABLE_LISTING_PRICE
+from projects.seller_workspace.services.ebay.source_currency import infer_source_currency
 
 IMPRESSIONS = "impressions"
 VIEWS = "views"
 TOTAL_IMPRESSIONS = "total_impressions"
+IMPRESSIONS_SEARCH = "impressions_search"
+IMPRESSIONS_STORE = "impressions_store"
+VIEWS_DIRECT = "views_direct"
+VIEWS_OFF_EBAY = "views_off_ebay"
+VIEWS_OTHER_EBAY = "views_other_ebay"
+VIEWS_SEARCH = "views_search"
+VIEWS_STORE = "views_store"
 UNITS_SOLD = "units_sold"
 UNITS_NET = "units_net"
 SALES_AMOUNT = "sales_amount"
@@ -69,7 +84,18 @@ TRAFFIC_METRICS = {
     "LISTING_IMPRESSION_TOTAL": IMPRESSIONS,
     "LISTING_VIEWS_TOTAL": VIEWS,
     "TOTAL_IMPRESSION_TOTAL": TOTAL_IMPRESSIONS,
+    "LISTING_IMPRESSION_SEARCH_RESULTS_PAGE": IMPRESSIONS_SEARCH,
+    "LISTING_IMPRESSION_STORE": IMPRESSIONS_STORE,
+    "LISTING_VIEWS_SOURCE_DIRECT": VIEWS_DIRECT,
+    "LISTING_VIEWS_SOURCE_OFF_EBAY": VIEWS_OFF_EBAY,
+    "LISTING_VIEWS_SOURCE_OTHER_EBAY": VIEWS_OTHER_EBAY,
+    "LISTING_VIEWS_SOURCE_SEARCH_RESULTS_PAGE": VIEWS_SEARCH,
+    "LISTING_VIEWS_SOURCE_STORE": VIEWS_STORE,
 }
+TRAFFIC_SOURCE_METRICS = frozenset({
+    IMPRESSIONS_SEARCH, IMPRESSIONS_STORE,
+    VIEWS_DIRECT, VIEWS_OFF_EBAY, VIEWS_OTHER_EBAY, VIEWS_SEARCH, VIEWS_STORE,
+})
 LISTING_FIELDS = frozenset(
     {
         "sale_price",
@@ -100,19 +126,6 @@ PERFORMANCE_RETRY_DELAYS_SECONDS = (5 * 60, 10 * 60, 15 * 60, 30 * 60)
 DAILY_TRAFFIC_RETRY_DELAYS_SECONDS = (60 * 60, 3 * 60 * 60, 6 * 60 * 60, 24 * 60 * 60)
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS ebayListingMetricDays (
-    shopId INTEGER NOT NULL,
-    ebayId TEXT NOT NULL,
-    day TEXT NOT NULL,
-    metric TEXT NOT NULL,
-    value TEXT,
-    quality TEXT NOT NULL CHECK(quality IN ('observed', 'missing', 'not_applicable')),
-    source TEXT NOT NULL,
-    updated INTEGER NOT NULL,
-    PRIMARY KEY (shopId, ebayId, day, metric)
-);
-CREATE INDEX IF NOT EXISTS idx_ebayListingMetricDays_shop_day_metric
-ON ebayListingMetricDays(shopId, day, metric, ebayId);
 CREATE TABLE IF NOT EXISTS ebayListingTrafficObservationArchive (
     shopId INTEGER NOT NULL,
     marketplaceId TEXT NOT NULL,
@@ -248,8 +261,9 @@ class PerformanceCollectionError(ValueError):
 
 
 def initialize_performance_collection(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(SCHEMA)
+        initialize_daily_metrics_schema(conn)
         columns = {row[1] for row in conn.execute("PRAGMA table_info(ebayListingPerformanceRetries)")}
         if "callCount" not in columns:
             conn.execute("ALTER TABLE ebayListingPerformanceRetries ADD COLUMN callCount INTEGER NOT NULL DEFAULT 0")
@@ -285,7 +299,7 @@ def record_listing_observation(
     if int(shop_id) <= 0 or not item_id:
         raise PerformanceCollectionError("shop and eBay item are required")
     changed = []
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         for field, raw_value in fields.items():
             if field not in LISTING_FIELDS or raw_value is None:
                 continue
@@ -335,7 +349,7 @@ def record_supplier_offer(
         raise PerformanceCollectionError("product is required")
     fields = {"supplier_price": price, "supplier_shipping": shipping}
     changed = []
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         for field, raw_value in fields.items():
             if raw_value is None or not str(raw_value).strip():
                 continue
@@ -377,7 +391,7 @@ def record_comparable_offer(
     value = str(price).strip()
     if int(shop_id) <= 0 or not str(ebay_id).strip() or not value:
         raise PerformanceCollectionError("shop, listing and price are required")
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             INSERT INTO ebayComparableOffers
@@ -407,7 +421,7 @@ def store_metric_day(
     if quality != OBSERVED:
         value = None
     initialize_performance_collection(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         _upsert_metric(
             conn,
             int(shop_id),
@@ -561,7 +575,7 @@ def store_orders(
     saved = []
     for order in orders:
         saved.extend(parse_order_lines(order, fallback_day=day))
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executemany(
             """
             INSERT INTO ebayOrderLines (
@@ -729,7 +743,7 @@ def _open_order_days(shop_id: int, before: str, database: str | Path) -> list[st
     """
 
     initialize_performance_collection(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             """
             SELECT DISTINCT utcDay FROM ebayOrderLines
@@ -855,7 +869,7 @@ def fetch_traffic_report(client, marketplace_id: str, day: str, listing_ids: lis
         "/sell/analytics/v1/traffic_report",
         params={
             "dimension": "LISTING",
-            "metric": "LISTING_IMPRESSION_TOTAL,LISTING_VIEWS_TOTAL,TOTAL_IMPRESSION_TOTAL",
+            "metric": ",".join(TRAFFIC_METRICS),
             "filter": ",".join(filters),
         },
         marketplace_id=marketplace_id,
@@ -898,7 +912,7 @@ def analytics_call_reserve(database: str | Path = DATABASE) -> int:
     )
 
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             rows = conn.execute(
                 "SELECT shopId FROM shopEbayAccounts WHERE enabled=1 ORDER BY shopId"
             ).fetchall()
@@ -906,6 +920,19 @@ def analytics_call_reserve(database: str | Path = DATABASE) -> int:
         return DAILY_ANALYTICS_CALL_RESERVE
     measured = sum(traffic_report_calls_for_shop(int(row[0]), database) for row in rows)
     return reserve_covering(measured)
+
+
+def enabled_performance_shop_ids(database: str | Path = DATABASE) -> list[int]:
+    """Return every enabled eBay shop covered by the daily collector."""
+
+    try:
+        with connect_database(database) as conn:
+            rows = conn.execute(
+                "SELECT shopId FROM shopEbayAccounts WHERE enabled=1 ORDER BY shopId"
+            ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [int(row[0]) for row in rows]
 
 
 _ACTIVE_RETRY_STATUSES = frozenset({"pending", "retry", "running"})
@@ -1402,6 +1429,12 @@ def _day_row(
     total_quality: object = None,
     traffic_reading: str = "",
     existence_state: str = EXISTENCE_UNPROVEN,
+    image_url: str = "",
+    supplier_price: object = None,
+    supplier_currency: str = "",
+    ebay_price: object = None,
+    ebay_currency: str = "",
+    ebay_price_unavailable: bool = False,
 ) -> dict:
     place = str(marketplace or "")
     situation = _day_situation(day, place, now)
@@ -1439,7 +1472,11 @@ def _day_row(
     return {
         "ebayId": str(ebay_id),
         "title": str(title or ""),
+        "imageUrl": str(image_url or ""),
         "marketplaceId": place,
+        "supplierPrice": _price_payload(supplier_price, supplier_currency),
+        "ebayPrice": _price_payload(ebay_price, ebay_currency),
+        "ebayPriceUnavailable": bool(ebay_price_unavailable),
         "existenceState": existence_state,
         "impressions": impression_cell,
         "totalImpressions": total_cell,
@@ -1475,13 +1512,22 @@ def _utc_moment(value: object) -> datetime | None:
     return moment
 
 
+def _price_payload(value: object, currency: object) -> dict | None:
+    try:
+        amount = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    return {"value": format(amount, "f"), "currency": str(currency or "").upper()}
+
+
 def _listing_eligibility_context(conn, shop_id: int) -> tuple[dict, dict, dict]:
     """Load the stable eligibility inputs once for one shop."""
     catalog: dict[str, dict] = {}
-    for ebay_id, title, market, state, created in _optional_rows(
+    for ebay_id, title, image_url, market, state, created in _optional_rows(
         conn,
         """
-        SELECT ebayId, IFNULL(title, ''), marketplaceId, IFNULL(remoteState, ''), IFNULL(created, 0)
+        SELECT ebayId, IFNULL(title, ''), IFNULL(imageUrl, ''), marketplaceId,
+               IFNULL(remoteState, ''), IFNULL(created, 0)
         FROM ebayDiscoveredListings WHERE shopId=?
         """,
         (int(shop_id),),
@@ -1489,11 +1535,129 @@ def _listing_eligibility_context(conn, shop_id: int) -> tuple[dict, dict, dict]:
         catalog[str(ebay_id)] = {
             "ebayId": str(ebay_id),
             "title": str(title or ""),
+            "imageUrl": str(image_url or ""),
             "marketplaceId": str(market or ""),
             "discovered": int(created or 0),
             "active": str(state or "") == "active",
             "fromHistory": False,
+            "supplierPrice": None,
+            "supplierCurrency": "",
+            "ebayPrice": None,
+            "ebayCurrency": "",
+            "ebayQuantity": None,
+            "ebayPriceUnavailable": False,
         }
+    for ebay_id, current_price, currency, product_id, quantity, last_api, last_csv in _optional_rows(
+        conn,
+        """
+        SELECT ebayId, currentPrice, IFNULL(currency, ''), productId, availableQuantity,
+               IFNULL(lastSeenApiAt, 0), IFNULL(lastSeenCsvAt, 0)
+        FROM ebayDiscoveredListings WHERE shopId=?
+        """,
+        (int(shop_id),),
+    ):
+        item = catalog.get(str(ebay_id))
+        if item is None:
+            continue
+        item.update({
+            "ebayPrice": current_price,
+            "ebayCurrency": str(currency or ""),
+            "productId": product_id,
+            "ebayQuantity": quantity,
+            "lastDiscoveredAt": max(int(last_api or 0), int(last_csv or 0)),
+        })
+    for ebay_id, quantity, price, synced_at in _optional_rows(
+        conn,
+        "SELECT ebayId, quantity, price, lastSyncedAt FROM ebayListingSyncState WHERE shopId=?",
+        (int(shop_id),),
+    ):
+        item = catalog.get(str(ebay_id))
+        if item is not None and int(synced_at or 0) >= int(item.get("lastDiscoveredAt") or 0):
+            item["ebayPrice"] = price
+            item["ebayQuantity"] = quantity
+    for ebay_id, supplier_price, source_url in _optional_rows(
+        conn,
+        """
+        SELECT listing.ebayId, product.price, product.url
+        FROM ebayDiscoveredListings AS listing
+        JOIN products AS product ON product.id=listing.productId
+        WHERE listing.shopId=?
+        """,
+        (int(shop_id),),
+    ):
+        item = catalog.get(str(ebay_id))
+        if item is None:
+            continue
+        item["supplierPrice"] = supplier_price
+        item["supplierCurrency"] = infer_source_currency(
+            source_url, item.get("ebayCurrency") or ""
+        )
+    for ebay_id, historical_price in _optional_rows(
+        conn,
+        """
+        SELECT listing.ebayId,
+               (SELECT change.value
+                FROM supplierOfferChanges AS change
+                WHERE change.productId=listing.productId
+                  AND change.field='supplier_price'
+                  AND CAST(change.value AS REAL)>0
+                ORDER BY change.observedAt DESC
+                LIMIT 1)
+        FROM ebayDiscoveredListings AS listing
+        WHERE listing.shopId=?
+        """,
+        (int(shop_id),),
+    ):
+        item = catalog.get(str(ebay_id))
+        if item is None:
+            continue
+        try:
+            ebay_amount = Decimal(str(item.get("ebayPrice")))
+            supplier_amount = Decimal(str(item.get("supplierPrice")))
+        except (InvalidOperation, TypeError, ValueError):
+            supplier_amount = Decimal("0")
+            try:
+                ebay_amount = Decimal(str(item.get("ebayPrice")))
+            except (InvalidOperation, TypeError, ValueError):
+                continue
+        if ebay_amount != UNAVAILABLE_LISTING_PRICE:
+            continue
+        if historical_price is not None:
+            item["supplierPrice"] = historical_price
+        elif supplier_amount <= 0:
+            item["supplierPrice"] = None
+    for ebay_id, historical_price in _optional_rows(
+        conn,
+        """
+        SELECT listing.ebayId,
+               (SELECT change.value
+                FROM ebayListingFieldChanges AS change
+                WHERE change.shopId=listing.shopId
+                  AND change.ebayId=listing.ebayId
+                  AND change.field='sale_price'
+                  AND CAST(change.value AS REAL)>0
+                  AND CAST(change.value AS REAL)<>CAST(? AS REAL)
+                ORDER BY change.observedAt DESC
+                LIMIT 1)
+        FROM ebayDiscoveredListings AS listing
+        WHERE listing.shopId=?
+        """,
+        (str(UNAVAILABLE_LISTING_PRICE), int(shop_id)),
+    ):
+        item = catalog.get(str(ebay_id))
+        if item is None:
+            continue
+        try:
+            current_price = Decimal(str(item.get("ebayPrice")))
+            current_quantity = int(item.get("ebayQuantity"))
+        except (InvalidOperation, TypeError, ValueError):
+            continue
+        if current_price != UNAVAILABLE_LISTING_PRICE or current_quantity > 0:
+            continue
+        item["ebayPriceUnavailable"] = True
+        # The sentinel protects an out-of-stock listing; it is not a price a
+        # seller can interpret. Expose the last commercial price instead.
+        item["ebayPrice"] = historical_price if historical_price is not None else None
     ends: dict[str, datetime] = {}
     for ebay_id, title, market, state, occurred in _optional_rows(
         conn,
@@ -1516,10 +1680,15 @@ def _listing_eligibility_context(conn, shop_id: int) -> tuple[dict, dict, dict]:
         catalog[key] = {
             "ebayId": key,
             "title": str(title or ""),
+            "imageUrl": "",
             "marketplaceId": str(market or ""),
             "discovered": 0,
             "active": False,
             "fromHistory": True,
+            "supplierPrice": None,
+            "supplierCurrency": "",
+            "ebayPrice": None,
+            "ebayCurrency": "",
         }
     for ebay_id, created in _optional_rows(
         conn,
@@ -1586,6 +1755,40 @@ def _listing_eligibility_context(conn, shop_id: int) -> tuple[dict, dict, dict]:
     return catalog, ends, starts
 
 
+def _current_active_listing_ids(conn, shop_id: int) -> set[str]:
+    """Current Performance scope: remotely active and never manually ended."""
+
+    active = {
+        str(row[0])
+        for row in _optional_rows(
+            conn,
+            """SELECT ebayId FROM ebayDiscoveredListings
+               WHERE shopId=? AND remoteState='active'""",
+            (int(shop_id),),
+        )
+    }
+    manually_ended = {
+        str(row[0])
+        for row in _optional_rows(
+            conn,
+            """SELECT ebayId FROM ebayListingHistory
+               WHERE shopId=? AND state='manual_ended'""",
+            (int(shop_id),),
+        )
+    }
+    manually_ended.update(
+        str(row[0])
+        for row in _optional_rows(
+            conn,
+            """SELECT DISTINCT subjectId FROM ebayActivityEvents
+               WHERE shopId=? AND action='listing_ended_by_seller'""",
+            (int(shop_id),),
+        )
+        if row[0]
+    )
+    return active - manually_ended
+
+
 def _listing_day_signals(conn, shop_id: int, days: list[str]) -> tuple[dict, dict, dict]:
     """Load traffic evidence for a whole period in one pass."""
     if not days:
@@ -1595,7 +1798,7 @@ def _listing_day_signals(conn, shop_id: int, days: list[str]) -> tuple[dict, dic
     for ebay_id, metric_day, quality in _optional_rows(
         conn,
         """
-        SELECT ebayId, day, quality FROM ebayListingMetricDays
+        SELECT ebayId, day, quality FROM ebayListingDailyMetricsVertical
         WHERE shopId=? AND day>=? AND day<=?
           AND metric IN ('impressions', 'total_impressions', 'views')
         """,
@@ -1611,7 +1814,7 @@ def _listing_day_signals(conn, shop_id: int, days: list[str]) -> tuple[dict, dic
         str(ebay_id): str(first_day)
         for ebay_id, first_day in _optional_rows(
             conn,
-            """SELECT ebayId, MIN(day) FROM ebayListingMetricDays
+            """SELECT ebayId, MIN(day) FROM ebayListingDailyMetricsVertical
                WHERE shopId=? AND day<=? AND quality=?
                  AND metric IN ('impressions', 'total_impressions', 'views')
                GROUP BY ebayId""",
@@ -1709,11 +1912,11 @@ def list_shop_day_performance(
     moment = now or datetime.now(timezone.utc)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         days = [
             str(row[0])
             for row in conn.execute(
-                "SELECT DISTINCT day FROM ebayListingMetricDays WHERE shopId=? ORDER BY day DESC",
+                "SELECT DISTINCT day FROM ebayListingDailyMetricsVertical WHERE shopId=? ORDER BY day DESC",
                 (shop,),
             )
         ]
@@ -1734,7 +1937,11 @@ def list_shop_day_performance(
             }
         if selected not in days:
             days = [selected, *days]
-        eligible = _listings_eligible_on_day(conn, shop, selected)
+        current_active_ids = _current_active_listing_ids(conn, shop)
+        eligible = [
+            item for item in _listings_eligible_on_day(conn, shop, selected)
+            if str(item["ebayId"]) in current_active_ids
+        ]
         market_filter = str(marketplace_id or "").strip()
         term = str(search or "").strip().casefold()
         visible = [
@@ -1754,7 +1961,7 @@ def list_shop_day_performance(
             placeholders = ",".join("?" * len(eligible))
             for ebay_id, metric, value, quality in conn.execute(
                 f"""
-                SELECT ebayId, metric, value, quality FROM ebayListingMetricDays
+                SELECT ebayId, metric, value, quality FROM ebayListingDailyMetricsVertical
                 WHERE shopId=? AND day=? AND metric IN ({",".join("?" * len(metric_names))})
                   AND ebayId IN ({placeholders})
                 """,
@@ -1797,13 +2004,17 @@ def list_shop_day_performance(
                 impressions, impressions_quality, total_impressions, total_quality,
                 views, views_quality, units, units_quality, net_units, net_quality,
                 item.get("existenceState", EXISTENCE_UNPROVEN),
+                item.get("imageUrl", ""),
+                item.get("supplierPrice"), item.get("supplierCurrency", ""),
+                item.get("ebayPrice"), item.get("ebayCurrency", ""),
+                item.get("ebayPriceUnavailable", False),
             ))
         historical = {
             str(row[0])
             for row in conn.execute(
                 """
                 SELECT DISTINCT l.marketplaceId
-                FROM ebayListingMetricDays m
+                FROM ebayListingDailyMetricsVertical m
                 JOIN ebayDiscoveredListings l
                   ON l.shopId=m.shopId AND l.ebayId=m.ebayId
                 WHERE m.shopId=?
@@ -1976,6 +2187,12 @@ def list_shop_day_performance(
                 total_quality,
                 readings.get(str(marketplace), ""),
                 existence_state,
+                image_url,
+                supplier_price,
+                supplier_currency,
+                ebay_price,
+                ebay_currency,
+                ebay_price_unavailable,
             )
             for (
                 ebay_id, title, marketplace,
@@ -1985,6 +2202,9 @@ def list_shop_day_performance(
                 units, units_quality,
                 net_units, net_quality,
                 existence_state,
+                image_url,
+                supplier_price, supplier_currency,
+                ebay_price, ebay_currency, ebay_price_unavailable,
             ) in fetched
         ], france_reconciliation),
         "total": total,
@@ -2001,8 +2221,10 @@ def _period_bounds(start_day: str, end_day: str) -> tuple[date, date, list[str]]
         raise PerformanceCollectionError("startDay and endDay must use YYYY-MM-DD") from exc
     if last < first:
         raise PerformanceCollectionError("endDay must be on or after startDay")
-    if (last - first).days >= 90:
-        raise PerformanceCollectionError("performance periods are limited to 90 days")
+    if (last - first).days >= SCORE_WINDOW_DAYS:
+        raise PerformanceCollectionError(
+            f"performance periods are limited to {SCORE_WINDOW_DAYS} days"
+        )
     days = []
     cursor = first
     while cursor <= last:
@@ -2034,6 +2256,7 @@ def _period_metric(total: Decimal, observed: int, eligible: int, label: str) -> 
 
 _PERFORMANCE_SORT_FIELDS = {
     "title", "ebayId", "marketplaceId", "diagnosticScore",
+    "supplierPrice", "ebayPrice",
     "visibility", "attractiveness", "conversion", "availabilityRate",
     "impressions", "totalImpressions", "views", "unitsSold", "unitsNet",
     "unitsCancelled", "unitsRefunded", "refundAmount", "clickRate", "conversionRate",
@@ -2069,6 +2292,12 @@ def _performance_sort_value(row: dict, field: str):
     if field == "availabilityRate":
         availability = row.get("availabilityRate") or {}
         return availability.get("value") if availability.get("state") == "observed" else None
+    if field in {"supplierPrice", "ebayPrice"}:
+        price = row.get(field)
+        try:
+            return Decimal(str(price.get("value"))) if isinstance(price, dict) else None
+        except InvalidOperation:
+            return None
     return _performance_metric_decimal(row.get(field))
 
 
@@ -2232,7 +2461,7 @@ def _period_page(
 
 
 def _latest_price_resets(conn, shop_id: int, through: date) -> dict[str, date]:
-    """Latest observed >15 % sale-price change per listing, without rewriting history."""
+    """Latest real >15 % sale-price change, excluding the out-of-stock sentinel."""
 
     previous: dict[str, Decimal] = {}
     resets: dict[str, date] = {}
@@ -2248,6 +2477,10 @@ def _latest_price_resets(conn, shop_id: int, through: date) -> dict[str, date]:
         try:
             current = Decimal(str(value))
         except InvalidOperation:
+            continue
+        # 9.99 is an operational out-of-stock marker, not a commercial price.
+        # Neither entering nor leaving that state may restart the score window.
+        if current == UNAVAILABLE_LISTING_PRICE:
             continue
         old = previous.get(item_id)
         if old is not None and old > 0 and abs(current - old) / old > PRICE_RESET_PCT:
@@ -2399,6 +2632,7 @@ def _score_window_records(
         totals = {IMPRESSIONS: Decimal(0), VIEWS: Decimal(0), UNITS_SOLD: Decimal(0)}
         observed = {IMPRESSIONS: 0, VIEWS: 0, UNITS_SOLD: 0}
         transaction_total = 0
+        attractiveness_days = []
         for current_day in in_stock_days:
             for name in totals:
                 value, quality = metrics.get((item_id, current_day, name), (None, ""))
@@ -2411,6 +2645,19 @@ def _score_window_records(
                 observed[name] += 1
             if metrics.get((item_id, current_day, UNITS_SOLD), (None, ""))[1] == OBSERVED:
                 transaction_total += int(transactions.get((item_id, current_day), 0))
+            source_cells = [
+                metrics.get((item_id, current_day, name), (None, ""))
+                for name in (IMPRESSIONS_SEARCH, IMPRESSIONS_STORE, VIEWS_SEARCH, VIEWS_STORE)
+            ]
+            if all(quality == OBSERVED and value is not None for value, quality in source_cells):
+                attractiveness_days.append({
+                    "day": current_day,
+                    "quality": OBSERVED,
+                    "impressions": str(Decimal(str(source_cells[0][0])) + Decimal(str(source_cells[1][0]))),
+                    "views": str(Decimal(str(source_cells[2][0])) + Decimal(str(source_cells[3][0]))),
+                })
+            else:
+                attractiveness_days.append({"day": current_day, "quality": MISSING})
         coverage = {
             name: Decimal(observed[name]) / Decimal(len(in_stock_days))
             for name in totals
@@ -2433,8 +2680,13 @@ def _score_window_records(
             reasons.append("VIEWS_COVERAGE_LT_50")
         if coverage[UNITS_SOLD] < MIN_METRIC_COVERAGE:
             reasons.append("FULFILLMENT_COVERAGE_LT_50")
-        if "attractiveness" not in available_components:
-            reasons.append("VIEWS_SOURCE_UNKNOWN")
+        attractiveness_observed = sum(item["quality"] == OBSERVED for item in attractiveness_days)
+        attractiveness_coverage = Decimal(attractiveness_observed) / Decimal(len(in_stock_days))
+        if attractiveness_coverage < MIN_METRIC_COVERAGE:
+            reasons.append(
+                "VIEWS_SOURCE_UNKNOWN" if not attractiveness_observed
+                else "ATTRACTIVENESS_COVERAGE_LT_50"
+            )
         if len(available_components) >= 2:
             blocking = ""
         elif proven_start is None:
@@ -2455,6 +2707,8 @@ def _score_window_records(
             ),
             "viewsTotal": totals[VIEWS],
             "transactions": transaction_total,
+            "attractivenessDays": attractiveness_days,
+            "attractivenessCoverage": float(attractiveness_coverage),
             "metricCoverage": {name: float(value) for name, value in coverage.items()},
             "reasons": reasons,
         })
@@ -2490,7 +2744,7 @@ def record_score_anomalies(
     if not anomalies:
         return 0
     initialize_activity_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         before = conn.total_changes
         for ebay_id, code, details in anomalies:
             record_activity_event(
@@ -2543,9 +2797,12 @@ def list_shop_period_performance(
     while score_cursor <= last:
         score_days.append(score_cursor.isoformat())
         score_cursor += timedelta(days=1)
+    with connect_database(database) as conn:
+        current_active_ids = _current_active_listing_ids(conn, int(shop_id))
+    active_catalog_signature = tuple(sorted(current_active_ids))
     cache_key = (
         str(Path(database).resolve()), int(shop_id), first.isoformat(), last.isoformat(),
-        _refund_attachment(refund_attachment),
+        _refund_attachment(refund_attachment), active_catalog_signature,
     )
     if not force_refresh:
         cached = _period_cache_get(cache_key)
@@ -2569,7 +2826,7 @@ def list_shop_period_performance(
     catalog: dict[str, dict] = {}
     eligibility: dict[tuple[str, str], bool] = {}
     score_eligibility: dict[tuple[str, str], bool] = {}
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         listing_metadata = {
             str(ebay_id): (str(category_id or ""), str(category_name or ""), product_id)
             for ebay_id, category_id, category_name, product_id in _optional_rows(
@@ -2582,11 +2839,16 @@ def list_shop_period_performance(
         eligible_by_day = {current_day: score_eligible_by_day.get(current_day, []) for current_day in days}
         for current_day, items in score_eligible_by_day.items():
             for item in items:
-                if item.get("existenceState") == ONLINE_PROVEN:
+                if (
+                    str(item["ebayId"]) in current_active_ids
+                    and item.get("existenceState") == ONLINE_PROVEN
+                ):
                     score_eligibility[(str(item["ebayId"]), current_day)] = True
         for current_day in days:
             for item in eligible_by_day.get(current_day, []):
                 key = item["ebayId"]
+                if str(key) not in current_active_ids:
+                    continue
                 entry = catalog.setdefault(key, {
                     **item,
                     "eligibleDays": 0,
@@ -2608,15 +2870,19 @@ def list_shop_period_performance(
         }
         metrics: dict[tuple[str, str, str], tuple[object, str]] = {}
         for ebay_id, metric, metric_day, value, quality in conn.execute(
-            """SELECT ebayId, metric, day, value, quality FROM ebayListingMetricDays
+            """SELECT ebayId, metric, day, value, quality FROM ebayListingDailyMetricsVertical
                WHERE shopId=? AND day>=? AND day<=?
-                 AND metric IN ('impressions','total_impressions','views','units_sold','units_net')""",
+                 AND metric IN (
+                    'impressions','total_impressions','views','units_sold','units_net',
+                    'impressions_search','impressions_store','views_direct','views_off_ebay',
+                    'views_other_ebay','views_search','views_store'
+                 )""",
             (shop, score_first.isoformat(), last.isoformat()),
         ):
             metrics[(str(ebay_id), str(metric_day), str(metric))] = (value, str(quality or ""))
         available_days = [
             str(row[0]) for row in conn.execute(
-                "SELECT DISTINCT day FROM ebayListingMetricDays WHERE shopId=? ORDER BY day DESC",
+                "SELECT DISTINCT day FROM ebayListingDailyMetricsVertical WHERE shopId=? ORDER BY day DESC",
                 (shop,),
             )
         ]
@@ -2692,7 +2958,13 @@ def list_shop_period_performance(
         rows.append({
             "ebayId": entry["ebayId"],
             "title": entry["title"],
+            "imageUrl": entry.get("imageUrl", ""),
             "marketplaceId": entry["marketplaceId"],
+            "supplierPrice": _price_payload(
+                entry.get("supplierPrice"), entry.get("supplierCurrency", "")
+            ),
+            "ebayPrice": _price_payload(entry.get("ebayPrice"), entry.get("ebayCurrency", "")),
+            "ebayPriceUnavailable": bool(entry.get("ebayPriceUnavailable", False)),
             "categoryId": entry.get("categoryId", ""),
             "categoryName": entry.get("categoryName", ""),
             "impressions": cells[IMPRESSIONS],
@@ -2825,11 +3097,11 @@ def describe_proven_capabilities(shop_id: int, *, database: str | Path = DATABAS
     """
 
     shop = int(shop_id)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute("PRAGMA query_only = ON")
         impressions = _local_count(
             conn,
-            """SELECT COUNT(*) FROM ebayListingMetricDays
+            """SELECT COUNT(*) FROM ebayListingDailyMetricsVertical
                WHERE shopId=? AND metric='impressions' AND quality='observed'""",
             (shop,),
         )
@@ -2837,13 +3109,13 @@ def describe_proven_capabilities(shop_id: int, *, database: str | Path = DATABAS
         refunds = _local_count(conn, "SELECT COUNT(*) FROM ebayOrderRefunds WHERE shopId=?", (shop,))
         ad_spend = _local_count(
             conn,
-            """SELECT COUNT(*) FROM ebayListingMetricDays
+            """SELECT COUNT(*) FROM ebayListingDailyMetricsVertical
                WHERE shopId=? AND metric='ad_spend' AND quality='observed'""",
             (shop,),
         )
         fees = _local_count(
             conn,
-            """SELECT COUNT(*) FROM ebayListingMetricDays
+            """SELECT COUNT(*) FROM ebayListingDailyMetricsVertical
                WHERE shopId=? AND metric='selling_fee' AND quality='observed'""",
             (shop,),
         )
@@ -3114,43 +3386,6 @@ def _audit_field_observations(
     return series
 
 
-def _append_supplier_monitor(conn, product_id: int, end_day: str, supplier_history: list[dict], availability_history: list[dict]) -> None:
-    """Use confirmed supplier checks. An unconfirmed read is not a price or a stock state."""
-
-    try:
-        rows = conn.execute(
-            """
-            SELECT resultState, price, observedAt FROM supplierMonitorObservations
-            WHERE productId=? AND observedAt IS NOT NULL
-            ORDER BY observedAt
-            """,
-            (int(product_id),),
-        ).fetchall()
-    except sqlite3.OperationalError:
-        return
-    labels = {"CONFIRMED_AVAILABLE": "Disponible", "CONFIRMED_UNAVAILABLE": "Indisponible"}
-    for state, price, observed_at in rows:
-        moment = int(observed_at or 0)
-        if moment <= 0 or day_from_timestamp(moment) >= end_day:
-            continue
-        label = labels.get(str(state or ""))
-        if not label:
-            continue
-        availability_history.append({
-            "day": day_from_timestamp(moment),
-            "value": label,
-            "source": "supplier_monitor",
-            "observedAt": moment,
-        })
-        if label == "Disponible" and price is not None and str(price).strip():
-            supplier_history.append({
-                "day": day_from_timestamp(moment),
-                "value": str(price).strip(),
-                "source": "supplier_monitor",
-                "observedAt": moment,
-            })
-
-
 def _tracking_series(conn, product_id: int, end_day: str) -> list[dict]:
     columns = {
         str(row[1]) for row in conn.execute("PRAGMA table_info(trackings)").fetchall()
@@ -3208,7 +3443,7 @@ def listing_month_performance(
     initialize_performance_collection(database)
     shop = int(shop_id)
     start, end = days[0].isoformat(), (days[-1] + timedelta(days=1)).isoformat()
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         try:
             found = conn.execute(
                 """
@@ -3254,7 +3489,7 @@ def listing_month_performance(
         metric_history: dict[str, list[dict]] = {SALE_PRICE: [], "ad_rate": [], "title": []}
         for day, metric, value, quality, source, updated in conn.execute(
             """
-            SELECT day, metric, value, quality, source, updated FROM ebayListingMetricDays
+            SELECT day, metric, value, quality, source, updated FROM ebayListingDailyMetricsVertical
             WHERE shopId=? AND ebayId=? AND day<?
             """,
             (shop, listing_id, end),
@@ -3316,7 +3551,6 @@ def listing_month_performance(
                 availability_history = _tracking_series(conn, int(product_id), end)
             except sqlite3.OperationalError:
                 availability_history = []
-            _append_supplier_monitor(conn, int(product_id), end, supplier_history, availability_history)
             supplier_history.sort(key=lambda item: item["observedAt"])
             availability_history.sort(key=lambda item: item["observedAt"])
         stock_history: list[dict] = []
@@ -3441,7 +3675,7 @@ def listing_month_performance(
     changes = []
     readings = {}
     first_observed_traffic_day = min(traffic_observed_days) if traffic_observed_days else None
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         for reading_day, reading_status in conn.execute(
             """
             SELECT day, status FROM ebayListingTrafficDays
@@ -3707,7 +3941,7 @@ def active_listing_ids(shop_id: int, database: str | Path = DATABASE) -> list[tu
     """Return each active listing with its marketplace. The marketplace is empty when unknown."""
 
     initialize_performance_collection(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         try:
             rows = conn.execute(
                 """
@@ -3766,7 +4000,7 @@ def snapshot_known_state(*, observed_at: int, database: str | Path = DATABASE) -
     initialize_performance_collection(database)
     moment = int(observed_at)
     day = day_from_timestamp(moment)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         try:
             listings = conn.execute("""
                 SELECT shopId, ebayId, currentPrice, title, categoryId, categoryName, marketplaceId
@@ -3807,8 +4041,8 @@ def snapshot_known_state(*, observed_at: int, database: str | Path = DATABASE) -
             for product_id, value in _rows_if_table(
                 conn,
                 """
-                SELECT productId, shippingPrice FROM supplierMonitorObservations
-                WHERE shippingPrice IS NOT NULL
+                SELECT productId, value FROM supplierOfferChanges
+                WHERE field='supplier_shipping' AND value IS NOT NULL
                 ORDER BY observedAt
                 """,
             )
@@ -3866,19 +4100,6 @@ def snapshot_known_state(*, observed_at: int, database: str | Path = DATABASE) -
                         moment,
                     )
                 )
-            if title is not None and str(title).strip():
-                metric_rows.append(
-                    (
-                        int(shop_id),
-                        str(ebay_id),
-                        day,
-                        "title",
-                        str(title).strip(),
-                        OBSERVED,
-                        "local_snapshot",
-                        moment,
-                    )
-                )
             if fields.get("ad_rate"):
                 metric_rows.append(
                     (
@@ -3911,17 +4132,7 @@ def snapshot_known_state(*, observed_at: int, database: str | Path = DATABASE) -
             """,
             field_rows,
         )
-        conn.executemany(
-            """
-            INSERT INTO ebayListingMetricDays
-                (shopId, ebayId, day, metric, value, quality, source, updated)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(shopId, ebayId, day, metric) DO UPDATE SET
-                value=excluded.value, quality=excluded.quality,
-                source=excluded.source, updated=excluded.updated
-            """,
-            metric_rows,
-        )
+        upsert_daily_metrics(conn, metric_rows)
         conn.executemany(
             """
             INSERT INTO supplierOfferChanges
@@ -3941,7 +4152,7 @@ def traffic_day_is_validated(
     database: str | Path = DATABASE,
 ) -> bool:
     initialize_performance_collection(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT status FROM ebayListingTrafficDays
@@ -3958,7 +4169,7 @@ def validated_traffic_days(
     database: str | Path = DATABASE,
 ) -> set[str]:
     initialize_performance_collection(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             """
             SELECT day FROM ebayListingTrafficDays
@@ -3977,7 +4188,7 @@ def settled_traffic_days(
     """Days that already have a reading. Bounded history is not due again."""
 
     initialize_performance_collection(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             """
             SELECT day FROM ebayListingTrafficDays
@@ -4009,9 +4220,12 @@ def record_traffic_audit(
 
     from projects.seller_workspace.services.ebay.activity import record_activity_event
 
-    if kind == "missed" and day and traffic_day_status(shop_id, marketplace_id, day, database) in {
-        "pilot", "validated", "bounded", "unconfirmed",
-    }:
+    if kind == "missed" and day and (
+        traffic_day_status(shop_id, marketplace_id, day, database) in {
+            "pilot", "validated", "bounded", "unconfirmed", "partial",
+        }
+        or daily_traffic_retry_waiting(shop_id, marketplace_id, day, database=database)
+    ):
         close_traffic_audit(shop_id, marketplace_id, day, kind, database=database)
         return
     payload = {"kind": kind, "day": day, "marketplaceId": marketplace_id, "resolved": False}
@@ -4047,7 +4261,7 @@ def close_traffic_audit(
 
     initialize_activity_schema(database)
     key = _traffic_audit_key(shop_id, marketplace_id, day, kind, suffix)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             "SELECT detailsJson FROM ebayActivityEvents WHERE sourceKey=? AND outcome='error'",
             (key,),
@@ -4072,6 +4286,30 @@ def close_traffic_audit(
         )
 
 
+def daily_traffic_retry_waiting(
+    shop_id: int,
+    marketplace_id: str,
+    day: str,
+    *,
+    now: int | None = None,
+    database: str | Path = DATABASE,
+) -> bool:
+    """A later daily attempt is still ahead. The day was read and is not missed."""
+
+    initialize_performance_collection(database)
+    moment = int(time.time() if now is None else now)
+    with connect_database(database) as conn:
+        row = conn.execute(
+            """
+            SELECT 1 FROM ebayListingDailyTrafficRetries
+            WHERE shopId=? AND marketplaceId=? AND day=? AND status='pending'
+              AND nextRetryAt IS NOT NULL AND nextRetryAt>?
+            """,
+            (int(shop_id), str(marketplace_id), day, moment),
+        ).fetchone()
+    return row is not None
+
+
 def watch_missed_daily_traffic(
     now: datetime,
     *,
@@ -4089,7 +4327,12 @@ def watch_missed_daily_traffic(
         raise ValueError("now must include a timezone")
     opened = []
     closed = []
-    for market in sorted(TRAFFIC_DAILY_AUTHORIZED):
+    active_markets = {
+        marketplace
+        for _ebay_id, marketplace in active_listing_ids(shop_id, database)
+        if marketplace
+    }
+    for market in sorted(TRAFFIC_DAILY_AUTHORIZED.intersection(active_markets)):
         zone_name = marketplace_time_zone(market)
         if not zone_name:
             continue
@@ -4101,6 +4344,14 @@ def watch_missed_daily_traffic(
             last = last_completed_civil_day(market, now)
             close_traffic_audit(shop_id, market, last.isoformat(), "missed", database=database)
             closed.append(last.isoformat())
+            continue
+        if traffic_day_status(shop_id, market, due.isoformat(), database) == "partial" or (
+            daily_traffic_retry_waiting(
+                shop_id, market, due.isoformat(), now=int(now.timestamp()), database=database,
+            )
+        ):
+            close_traffic_audit(shop_id, market, due.isoformat(), "missed", database=database)
+            closed.append(due.isoformat())
             continue
         record_traffic_audit(
             shop_id,
@@ -4122,11 +4373,11 @@ GERMANY_PILOT_LOT_SIZE = 200
 def _germany_pilot_coverage(shop_id: int, day: str, listing_ids: list[str], database: str | Path) -> int:
     if not listing_ids:
         return 0
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         covered = conn.execute(
             f"""
             SELECT COUNT(*) FROM (
-                SELECT ebayId FROM ebayListingMetricDays
+                SELECT ebayId FROM ebayListingDailyMetricsVertical
                 WHERE shopId=? AND day=? AND ebayId IN ({",".join("?" * len(listing_ids))})
                   AND metric IN ('impressions', 'views', 'total_impressions')
                 GROUP BY ebayId
@@ -4141,7 +4392,7 @@ def _germany_pilot_coverage(shop_id: int, day: str, listing_ids: list[str], data
 def select_germany_pilot_ids(shop_id: int, database: str | Path = DATABASE) -> list[str]:
     """Active Germany listings, sorted. This does not call eBay."""
 
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             """
             SELECT ebayId FROM ebayDiscoveredListings
@@ -4341,7 +4592,7 @@ def select_germany_historical_ids(shop_id: int, database: str | Path = DATABASE)
     """
 
     active = select_germany_pilot_ids(shop_id, database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         history = {
             str(row[0])
             for row in _optional_rows(
@@ -4400,11 +4651,11 @@ def archive_germany_day_observations(
     if ebay_ids is not None:
         limited = f" AND m.ebayId IN ({','.join('?' * len(ebay_ids))})"
         params.extend(ebay_ids)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         candidates = list(conn.execute(
             f"""
             SELECT m.ebayId, m.metric, m.value, m.quality, m.source, m.updated
-            FROM ebayListingMetricDays m
+            FROM ebayListingDailyMetricsVertical m
             WHERE m.shopId=? AND m.day=?
               AND m.metric IN ('impressions', 'views', 'total_impressions')
               {limited}
@@ -4488,7 +4739,7 @@ def reconcile_germany_october9_to_berlin(
     if prepared.get("stopped"):
         return prepared
     chosen = list(prepared["listingIds"])
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         current, fresh = _october9_germany_maps(conn, shop_id, chosen, metrics)
         expected_keys = {(ebay_id, metric) for ebay_id in chosen for metric in metrics}
         if set(current) != expected_keys:
@@ -4541,13 +4792,9 @@ def reconcile_germany_october9_to_berlin(
         for (ebay_id, metric), (value, quality, source, observed_at) in target.items():
             if current[(ebay_id, metric)] == (value, quality, source, observed_at):
                 continue
-            conn.execute(
-                """
-                UPDATE ebayListingMetricDays
-                SET value=?, quality=?, source=?, updated=?
-                WHERE shopId=? AND ebayId=? AND day='2026-10-09' AND metric=?
-                """,
-                (value, quality, source, int(observed_at), int(shop_id), ebay_id, metric),
+            upsert_daily_metric(
+                conn, int(shop_id), ebay_id, "2026-10-09", metric,
+                value, quality, source, int(observed_at),
             )
         written, _fresh = _october9_germany_maps(conn, shop_id, chosen, metrics)
         confirmed = _traffic_cell_fingerprint(chosen, metrics, {
@@ -4609,7 +4856,7 @@ def restore_germany_october9_before_berlin_switch(
     else:
         chosen = list(listing_ids)
     restored = 0
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         for ebay_id in chosen:
             for metric in metrics:
                 row = conn.execute(
@@ -4637,13 +4884,9 @@ def restore_germany_october9_before_berlin_switch(
                     ).fetchone()
                 if row is None:
                     continue
-                conn.execute(
-                    """
-                    UPDATE ebayListingMetricDays
-                    SET value=?, quality=?, source=?, updated=?
-                    WHERE shopId=? AND ebayId=? AND day='2026-10-09' AND metric=?
-                    """,
-                    (row[0], row[1], row[2], int(row[3]), int(shop_id), ebay_id, metric),
+                upsert_daily_metric(
+                    conn, int(shop_id), ebay_id, "2026-10-09", metric,
+                    row[0], row[1], row[2], int(row[3]),
                 )
                 restored += 1
         conn.execute(
@@ -4662,7 +4905,7 @@ def _october9_germany_maps(conn, shop_id: int, chosen: list[str], metrics: tuple
     for ebay_id, metric, value, quality, source, updated in conn.execute(
         f"""
         SELECT ebayId, metric, value, quality, source, updated
-        FROM ebayListingMetricDays
+        FROM ebayListingDailyMetricsVertical
         WHERE shopId=? AND day='2026-10-09' AND ebayId IN ({placeholders})
           AND metric IN ('impressions', 'views', 'total_impressions')
         """,
@@ -4718,12 +4961,12 @@ def _merge_germany_historical_rows(
     preserved = 0
     written = 0
     divergences = []
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         for _shop_id, ebay_id, row_day, metric, value, quality, source, row_updated in rows:
             current = conn.execute(
                 """
                 SELECT value, quality, source, updated
-                FROM ebayListingMetricDays
+                FROM ebayListingDailyMetricsVertical
                 WHERE shopId=? AND ebayId=? AND day=? AND metric=?
                 """,
                 (int(shop_id), ebay_id, row_day, metric),
@@ -4755,19 +4998,11 @@ def _merge_germany_historical_rows(
                     "fresh": value,
                 })
                 continue
-            cursor = conn.execute(
-                """
-                INSERT INTO ebayListingMetricDays
-                    (shopId, ebayId, day, metric, value, quality, source, updated)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(shopId, ebayId, day, metric) DO UPDATE SET
-                    value=excluded.value, quality=excluded.quality,
-                    source=excluded.source, updated=excluded.updated
-                WHERE ebayListingMetricDays.quality!=?
-                """,
-                (int(shop_id), ebay_id, row_day, metric, value, quality, source, row_updated, OBSERVED),
+            changed = upsert_daily_metric(
+                conn, int(shop_id), ebay_id, row_day, metric, value, quality,
+                source, row_updated, protect_observed=True,
             )
-            written += int(cursor.rowcount or 0)
+            written += int(changed)
     return {"preserved": preserved, "written": written, "divergences": divergences}
 
 
@@ -4906,11 +5141,11 @@ def collect_germany_historical_day(
             database=database,
         )
     covered = _germany_pilot_coverage(shop_id, day, chosen, database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         placeholders = ",".join("?" * len(chosen))
         old_observed = conn.execute(
             f"""
-            SELECT COUNT(*) FROM ebayListingMetricDays
+            SELECT COUNT(*) FROM ebayListingDailyMetricsVertical
             WHERE shopId=? AND day=? AND quality='observed' AND updated!=?
               AND metric IN ('impressions', 'views', 'total_impressions')
               AND ebayId IN ({placeholders})
@@ -4964,7 +5199,7 @@ def select_germany_day_ids(shop_id: int, day: str, database: str | Path = DATABA
     if prepared.get("stopped"):
         return prepared
     start, exclusive_end = local_day_bounds(date.fromisoformat(day), "Europe/Berlin")
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         active = {
             str(row[0]): datetime.fromtimestamp(int(row[1] or 0), timezone.utc)
             for row in conn.execute(
@@ -5205,11 +5440,11 @@ def collect_germany_prepared_ids(
             database=database,
         )
     covered = _germany_pilot_coverage(shop_id, day, chosen, database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         placeholders = ",".join("?" * len(chosen))
         old_observed = conn.execute(
             f"""
-            SELECT COUNT(*) FROM ebayListingMetricDays
+            SELECT COUNT(*) FROM ebayListingDailyMetricsVertical
             WHERE shopId=? AND day=? AND quality='observed' AND updated!=?
               AND metric IN ('impressions', 'views', 'total_impressions')
               AND ebayId IN ({placeholders})
@@ -5263,7 +5498,7 @@ def collected_traffic_days(
     """Days already stored as a reading. They are not fetched again."""
 
     initialize_performance_collection(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             """
             SELECT day FROM ebayListingTrafficDays
@@ -5281,7 +5516,7 @@ def traffic_day_status(
     database: str | Path = DATABASE,
 ) -> str:
     initialize_performance_collection(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT status FROM ebayListingTrafficDays
@@ -5352,7 +5587,7 @@ def _mark_traffic_day(
     zone_name = marketplace_time_zone(marketplace_id) or ""
     start, end = local_day_bounds(date.fromisoformat(day), zone_name)
     initialize_performance_collection(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         current = conn.execute(
             """
             SELECT status FROM ebayListingTrafficDays
@@ -5406,6 +5641,7 @@ def collect_shop_day(
     include_orders: bool = True,
     collected_at: datetime | None = None,
     only_marketplace: str = "",
+    force_traffic_refresh: bool = False,
 ) -> dict:
     """Read one day of traffic and orders for the shop's active listings.
 
@@ -5434,7 +5670,7 @@ def collect_shop_day(
             result["trafficDays"].append({"marketplace": market, "day": day, "status": "in_progress"})
             continue
         existing = traffic_day_status(shop_id, market, day, database)
-        if existing in {"pilot", "validated", "bounded", "unconfirmed"}:
+        if not force_traffic_refresh and existing in {"pilot", "validated", "bounded", "unconfirmed"}:
             result["trafficDays"].append({"marketplace": market, "day": day, "status": existing})
             continue
         batches = [market_ids[start : start + TRAFFIC_BATCH] for start in range(0, len(market_ids), TRAFFIC_BATCH)]
@@ -5515,6 +5751,7 @@ def collect_shop_day(
             )
             for kind in ("missed", "quota", "report_open"):
                 close_traffic_audit(shop_id, market, day, kind, database=database)
+            close_traffic_audit(shop_id, market, "", "marketplace", database=database)
     if include_orders:
         try:
             orders = fetch_orders(client, day)
@@ -5676,7 +5913,7 @@ def describe_bounded_france_lot(
 
 
 def _ended_listing_count(shop_id: int, marketplace_id: str, database: str | Path) -> int:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         try:
             row = conn.execute(
                 """
@@ -5700,7 +5937,7 @@ def _listing_creation_stamps(shop_id: int, ebay_ids: list[str], database: str | 
         return {}
     stamps: dict[str, int] = {}
     placeholders = ",".join("?" * len(ebay_ids))
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         try:
             rows = conn.execute(
                 f"""
@@ -5794,7 +6031,7 @@ def _select_france_restart_listings(
     paris = ZoneInfo("Europe/Paris")
     rows: dict[str, dict] = {}
     starts: dict[str, tuple] = {}
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         for ebay_id, state, created in _optional_rows(
             conn,
             """
@@ -5966,7 +6203,9 @@ def collect_bounded_france_traffic(
             "calls": 0,
             "days": [],
         }
-    if TRAFFIC_BACKFILL_AUTHORIZED or (TRAFFIC_DAILY_AUTHORIZED - frozenset({"EBAY_FR", "EBAY_DE"})):
+    if TRAFFIC_BACKFILL_AUTHORIZED or (
+        TRAFFIC_DAILY_AUTHORIZED - frozenset({"EBAY_FR", "EBAY_DE", "EBAY_GB"})
+    ):
         return {
             "marketplace": market,
             "stopped": "refused",
@@ -6152,12 +6391,12 @@ def _store_new_traffic_rows(rows: list[tuple], database: str | Path) -> int:
         return 0
     initialize_performance_collection(database)
     preserved = 0
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         for shop_id, ebay_id, day, metric, value, quality, source, updated in rows:
             current = conn.execute(
                 """
                 SELECT value, quality, source, updated
-                FROM ebayListingMetricDays
+                FROM ebayListingDailyMetricsVertical
                 WHERE shopId=? AND ebayId=? AND day=? AND metric=?
                 """,
                 (shop_id, ebay_id, day, metric),
@@ -6165,17 +6404,9 @@ def _store_new_traffic_rows(rows: list[tuple], database: str | Path) -> int:
             if current is not None and str(current[1]) == OBSERVED:
                 preserved += 1
                 continue
-            conn.execute(
-                """
-                INSERT INTO ebayListingMetricDays
-                    (shopId, ebayId, day, metric, value, quality, source, updated)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(shopId, ebayId, day, metric) DO UPDATE SET
-                    value=excluded.value, quality=excluded.quality,
-                    source=excluded.source, updated=excluded.updated
-                WHERE ebayListingMetricDays.quality!=?
-                """,
-                (shop_id, ebay_id, day, metric, value, quality, source, updated, OBSERVED),
+            upsert_daily_metric(
+                conn, shop_id, ebay_id, day, metric, value, quality, source,
+                updated, protect_observed=True,
             )
     return preserved
 
@@ -6192,12 +6423,12 @@ def _traffic_totals(
     if ebay_ids is not None:
         limited = f" AND ebayId IN ({','.join('?' * len(ebay_ids))})"
         limited_params = tuple(ebay_ids)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         for metric in TRAFFIC_METRICS.values():
             observed = conn.execute(
                 f"""
                 SELECT COUNT(*), COALESCE(SUM(CAST(value AS INTEGER)), 0)
-                FROM ebayListingMetricDays
+                FROM ebayListingDailyMetricsVertical
                 WHERE shopId=? AND day=? AND metric=? AND quality='observed' AND value IS NOT NULL
                 {limited}
                 """,
@@ -6205,7 +6436,7 @@ def _traffic_totals(
             ).fetchone()
             missing = conn.execute(
                 f"""
-                SELECT COUNT(*) FROM ebayListingMetricDays
+                SELECT COUNT(*) FROM ebayListingDailyMetricsVertical
                 WHERE shopId=? AND day=? AND metric=? AND quality='missing'
                 {limited}
                 """,
@@ -6231,7 +6462,8 @@ def collect_ad_spend(
     """Request Promoted Listings spend for one day.
 
     Only the marketplaces authorized for the daily reading are requested:
-    EBAY_FR and EBAY_DE. EBAY_US and the other marketplaces are not asked.
+    EBAY_FR, EBAY_DE and EBAY_GB. EBAY_US and the other marketplaces are not
+    asked.
     Only fees present in a completed report are stored. A listing left out of
     the file stays absent. A report that is not ready yet is polled later and
     is not an error.
@@ -6377,7 +6609,7 @@ def finish_performance_collection(
     report = summary or {}
     messages = [str(item).strip() for item in errors if str(item).strip()]
     initialize_performance_collection(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         previous = conn.execute(
             "SELECT attemptIndex, callCount FROM ebayListingPerformanceRetries WHERE shopId=? AND day=?",
             (int(shop_id), day),
@@ -6570,7 +6802,7 @@ def _france_historical_rows(conn, shop_id: int, day: str = "", ebay_id: str = ""
     return list(conn.execute(
         f"""
         SELECT m.ebayId, m.day, m.metric, m.value, m.quality, m.source, m.updated
-        FROM ebayListingMetricDays m
+        FROM ebayListingDailyMetricsVertical m
         JOIN ebayDiscoveredListings d
           ON d.shopId=m.shopId AND d.ebayId=m.ebayId
         JOIN ebayListingTrafficDays t
@@ -6597,7 +6829,7 @@ def archive_bounded_france_observations(
 
     initialize_performance_collection(database)
     collection = str(collection_id or "")
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         candidates = _france_historical_rows(conn, int(shop_id))
         inserted = 0
         for ebay_id, day, metric, value, quality, source, observed_at in candidates:
@@ -6667,7 +6899,7 @@ def describe_france_traffic_reconciliation(
         "historicalCount": 0,
         "comparisons": [],
     }
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         traffic = conn.execute(
             """
             SELECT updated, status FROM ebayListingTrafficDays
@@ -6688,7 +6920,7 @@ def describe_france_traffic_reconciliation(
         stored = list(conn.execute(
             f"""
             SELECT m.ebayId, m.metric, m.value, m.quality, m.source, m.updated
-            FROM ebayListingMetricDays m
+            FROM ebayListingDailyMetricsVertical m
             JOIN ebayDiscoveredListings d
               ON d.shopId=m.shopId AND d.ebayId=m.ebayId AND d.marketplaceId='EBAY_FR'
             WHERE m.shopId=? AND m.day=? AND m.metric IN ('impressions', 'views', 'total_impressions')
@@ -6805,7 +7037,7 @@ def reconcile_validated_france_retries(
     initialize_performance_collection(database)
     reconciled: list[str] = []
     pending: list[dict] = []
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         validated_days = {
             str(row[0])
             for row in conn.execute(
@@ -6882,7 +7114,7 @@ def retire_obsolete_traffic_retry_errors(
     initialize_performance_collection(database)
     retired: list[str] = []
     pending: list[dict] = []
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         collected = {
             (str(market), str(day))
             for market, day in conn.execute(
@@ -6949,7 +7181,7 @@ def claim_due_performance_retry(now: int, database: str | Path = DATABASE) -> di
     """Claim the oldest due day. A run left running for 15 minutes is reclaimed."""
 
     initialize_performance_collection(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             UPDATE ebayListingPerformanceRetries
@@ -6994,7 +7226,7 @@ def _utc_yesterday(now: int) -> str:
 
 def _pending_performance_days(database: str | Path) -> int:
     initialize_performance_collection(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         return int(
             conn.execute(
                 "SELECT COUNT(*) FROM ebayListingPerformanceRetries WHERE status='pending'"
@@ -7025,7 +7257,7 @@ def _schedule_daily_traffic_retry(
         return
     initialize_performance_collection(database)
     next_retry_at = int(updated) + _daily_retry_delay(0)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         current = conn.execute(
             """
             SELECT status FROM ebayListingDailyTrafficRetries
@@ -7066,7 +7298,7 @@ def run_due_daily_traffic_retry(now: int | None = None, database: str | Path = D
 
     current = int(time.time()) if now is None else int(now)
     initialize_performance_collection(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT shopId, marketplaceId, day, attemptIndex
@@ -7189,7 +7421,7 @@ def _finish_daily_traffic_retry(
     error: str = "",
 ) -> None:
     next_retry_at = None if status == "succeeded" else int(now) + max(0, int(delay))
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             UPDATE ebayListingDailyTrafficRetries
@@ -7216,7 +7448,7 @@ def promote_pilot_traffic_day(
     from projects.seller_workspace.services.ebay.marketplace_calendar import pilot_can_become_validated
 
     initialize_performance_collection(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT status, reportStart, reportEnd, lastUpdated
@@ -7233,7 +7465,7 @@ def promote_pilot_traffic_day(
         before = conn.execute(
             """
             SELECT ebayId, metric, value, quality, source
-            FROM ebayListingMetricDays
+            FROM ebayListingDailyMetricsVertical
             WHERE shopId=? AND day=?
             ORDER BY ebayId, metric
             """,
@@ -7250,7 +7482,7 @@ def promote_pilot_traffic_day(
         after = conn.execute(
             """
             SELECT ebayId, metric, value, quality, source
-            FROM ebayListingMetricDays
+            FROM ebayListingDailyMetricsVertical
             WHERE shopId=? AND day=?
             ORDER BY ebayId, metric
             """,
@@ -7300,7 +7532,7 @@ def run_due_performance_retry(now: int | None = None, database: str | Path = DAT
             "nextRetryAt": pause["pausedUntil"],
         }
     initialize_performance_collection(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             UPDATE ebayListingPerformanceRetries
@@ -7450,13 +7682,13 @@ def enqueue_incomplete_performance_days(
         raise PerformanceCollectionError("performance day range ends before it starts")
     queued: list[str] = []
     cursor = first
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         while cursor <= last:
             day = cursor.isoformat()
             cursor += timedelta(days=1)
             covered = conn.execute(
                 """
-                SELECT COUNT(*) FROM ebayListingMetricDays
+                SELECT COUNT(*) FROM ebayListingDailyMetricsVertical
                 WHERE shopId=? AND day=? AND metric=?
                 """,
                 (int(shop_id), day, IMPRESSIONS),
@@ -7764,7 +7996,7 @@ def import_existing_ad_reports(
     updated = int(time.time()) if now is None else int(now)
     wanted = tuple(str(day) for day in days)
     placeholders = ", ".join("?" for _ in wanted)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             f"""
@@ -7861,7 +8093,7 @@ def import_existing_ad_reports(
 
 def _claim_due_ad_report(now: int, database: str | Path) -> dict | None:
     initialize_performance_collection(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             UPDATE ebayListingAdReportTasks
@@ -7967,7 +8199,7 @@ def _schedule_ad_failure(
 
 
 def _ad_task(shop_id: int, day: str, marketplace_id: str, batch_key: str, database: str | Path):
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.row_factory = sqlite3.Row
         return conn.execute(
             """
@@ -7997,7 +8229,7 @@ def _save_ad_task(
     period_start = f"{day}T00:00:00.000Z"
     following = date.fromisoformat(day) + timedelta(days=1)
     period_end = f"{following.isoformat()}T00:00:00.000Z"
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             INSERT INTO ebayListingAdReportTasks (
@@ -8094,18 +8326,8 @@ def _store_metric_rows(rows: list[tuple], database: str | Path) -> None:
     if not rows:
         return
     initialize_performance_collection(database)
-    with sqlite3.connect(database) as conn:
-        conn.executemany(
-            """
-            INSERT INTO ebayListingMetricDays
-                (shopId, ebayId, day, metric, value, quality, source, updated)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(shopId, ebayId, day, metric) DO UPDATE SET
-                value=excluded.value, quality=excluded.quality,
-                source=excluded.source, updated=excluded.updated
-            """,
-            rows,
-        )
+    with connect_database(database) as conn:
+        upsert_daily_metrics(conn, rows)
 
 
 def _rows_if_table(conn, query: str) -> list:
@@ -8128,14 +8350,6 @@ def _changed(conn, shop_id: int, ebay_id: str, field: str, value: str) -> bool:
 
 
 def _upsert_metric(conn, shop_id, ebay_id, day, metric, value, quality, source, updated) -> None:
-    conn.execute(
-        """
-        INSERT INTO ebayListingMetricDays
-            (shopId, ebayId, day, metric, value, quality, source, updated)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(shopId, ebayId, day, metric) DO UPDATE SET
-            value=excluded.value, quality=excluded.quality,
-            source=excluded.source, updated=excluded.updated
-        """,
-        (shop_id, ebay_id, day, metric, value, quality, source, updated),
+    upsert_daily_metric(
+        conn, shop_id, ebay_id, day, metric, value, quality, source, updated,
     )

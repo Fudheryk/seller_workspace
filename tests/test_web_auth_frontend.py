@@ -18,6 +18,7 @@ def test_workspace_ui_adds_loaders_from_login_through_navigation():
         "web_activity.html",
         "web_aspects.html",
         "web_shop_overview.html",
+        "web_health.html",
         "web_settings.html",
         "web_onboarding.html",
         "web_forbidden.html",
@@ -69,6 +70,66 @@ def test_workspace_ui_adds_loaders_from_login_through_navigation():
     assert "Forgot password" not in html
 
 
+def test_global_health_has_detail_page_and_overview_score():
+    templates = ROOT / "templates"
+    overview = (templates / "web_shop_overview.html").read_text(encoding="utf-8")
+    health = (templates / "web_health.html").read_text(encoding="utf-8")
+    overview_js = (ROOT / "static" / "web_shop_overview.js").read_text(encoding="utf-8")
+    health_js = (ROOT / "static" / "web_health.js").read_text(encoding="utf-8")
+
+    assert 'id="systemHealthMetricCard"' in overview
+    assert 'id="systemHealthMetric"' in overview
+    assert 'fetch("/api/shops/system/health"' in overview_js
+    assert "Santé du système" in health
+    assert "Vue globale commune à tous les shops internes" in health
+    assert 'id="systemHealthIssues"' in health
+    assert 'fetch("/api/shops/system/health"' in health_js
+    for path in templates.glob("web_*.html"):
+        content = path.read_text(encoding="utf-8")
+        if "alerts_page" in content and "activity_page" in content:
+            assert content.index("alerts_page") < content.index("health_page") < content.index("activity_page")
+
+
+def test_performance_essential_view_distinguishes_ebay_total_impressions():
+    javascript = (ROOT / "static" / "web_performance.js").read_text(encoding="utf-8")
+    assert "from=performance" in javascript
+    assert 'thumbnail.className = "listing-thumbnail"' in javascript
+    assert "row.imageUrl" in javascript
+    css = (ROOT / "static" / "web_auth.css").read_text(encoding="utf-8")
+
+    assert '"Impr. recherche + boutique"' in javascript
+    assert '"Impressions totales eBay"' in javascript
+    assert 'row.totalImpressions, "TOTAL_IMPRESSION_TOTAL : total général affiché par Seller Hub."' in javascript
+    assert 'meta.textContent = `${details}${history}`' in javascript
+    assert "const PERFORMANCE_PAGE_SIZE = 100" in javascript
+    assert "renderLoadedRows();" in javascript
+    assert "loadPerformance(true);" not in javascript[javascript.index("function makeSortable"):javascript.index("function ensureDailyRateColumns")]
+    assert '"Prix fournisseur"' in javascript
+    assert '"Prix eBay"' in javascript
+    assert '"Indisponible"' in javascript
+    assert "ebayPriceUnavailable" in javascript
+    assert "Math.abs(ebayValue - supplierValue)" in javascript
+    assert 'button.textContent = "Exporter la période"' in javascript
+    assert '"Contrôle des données principales"' in javascript
+    assert '"Données manquantes"' in javascript
+    assert "function metricIsPartial(metric)" in javascript
+    assert 'partial.push("Score global")' in javascript
+    assert '"Cellules à couverture partielle"' in javascript
+    assert '"Données manquantes", "Données partielles"' in javascript
+    assert "confirmPartialPerformanceExport" in javascript
+    assert "window.confirm" not in javascript[javascript.index("async function exportPerformancePeriod"):javascript.index("function ensureDayExport")]
+    performance_html = (ROOT / "templates" / "web_performance.html").read_text(encoding="utf-8")
+    assert 'id="performanceExportDialog"' in performance_html
+    assert 'id="performanceExportTitle"' in performance_html
+    assert "14/14 jours connus reste partiel" in performance_html
+    assert 'sortBy: sortBy || "ebayId"' in javascript
+    assert "for (let page = 0; page < 20" not in javascript
+    assert '"Exporter la journée"' not in javascript
+    assert "min-width: 2070px; table-layout: auto" in css
+    assert "white-space: normal" in css
+    assert "compact ? 13 : 19" in javascript
+
+
 def test_dashboard_frontend_exposes_logout_and_shop_overview_navigation():
     html = (ROOT / "templates" / "web_dashboard.html").read_text(encoding="utf-8")
     javascript = (ROOT / "static" / "web_dashboard.js").read_text(encoding="utf-8")
@@ -109,9 +170,20 @@ def test_listings_frontend_uses_the_authenticated_listings_contract():
     assert "/api/shops/listings" in javascript
     assert "/api/shops/listings/association-candidates" in javascript
     assert "/api/shops/listings/association" in javascript
+    assert 'id="linkedSourceUrl"' in html
+    assert 'id="saveSourceUrl"' in html
+    assert "/api/shops/listings/source-url" in javascript
+    assert "No eBay update will be sent" in javascript
     assert "/api/shops/listings/action" in javascript
     assert 'credentials: "same-origin"' in javascript
     assert "innerHTML = listing" not in javascript
+    assert "function appendPriceComparison" in javascript
+    assert "Math.abs(ebayValue - supplierValue)" in javascript
+    assert "`Δ ${difference} · ×${multiplier}`" in javascript
+    assert 'detail.title = listing.supplierAvailable === false' in javascript
+    assert "function hidesListingEconomics" not in javascript
+    css = (ROOT / "static" / "web_auth.css").read_text(encoding="utf-8")
+    assert ".price-comparison" in css
     assert 'id="listingDetail"' in html
     assert "No eBay update was sent" in javascript
     assert 'id="pauseListingButton"' in html
@@ -190,6 +262,7 @@ def test_listings_frontend_uses_the_authenticated_listings_contract():
     assert "bulk-end-group" in html
     assert ">End on eBay<" in html
     assert 'value="Ineffective">Ineffective product (many impressions, no views)' in html
+    assert 'value="LowVisibility">Ineffective product (few impressions, no views)' in html
     assert 'value="LowAvailability">Low availability (frequently unavailable)' in html
     assert 'value="CostTooHigh">Cost too high' in html
     assert 'value="RequireCompliance">Require compliance' in html

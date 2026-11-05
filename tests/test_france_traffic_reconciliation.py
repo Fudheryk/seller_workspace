@@ -18,6 +18,7 @@ from projects.seller_workspace.services.ebay.performance_collection import (
     list_shop_day_performance,
     listing_month_performance,
 )
+from projects.seller_workspace.tests.sqlite_test_support import store_daily_metric
 
 
 def _database(tmp_path):
@@ -60,11 +61,7 @@ def _seed(database):
     )
     initialize_performance_collection(database)
     with sqlite3.connect(database) as conn:
-        conn.executemany(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, ?, '2026-09-07', ?, ?, ?, 'ebay_analytics', ?)""",
-            [
+        for ebay_id, metric, value, quality, updated in [
                 ("111", "impressions", "4", "observed", 100),
                 ("111", "views", "0", "observed", 100),
                 ("111", "total_impressions", None, "missing", 200),
@@ -72,8 +69,11 @@ def _seed(database):
                 ("222", "views", "3", "observed", 100),
                 ("333", "impressions", "8", "observed", 100),
                 ("333", "views", "1", "observed", 100),
-            ],
-        )
+            ]:
+            store_daily_metric(
+                conn, ebay_id, "2026-09-07", metric, value, quality,
+                source="ebay_analytics", updated=updated,
+            )
         conn.executemany(
             """INSERT INTO ebayListingTrafficDays
                (shopId, marketplaceId, day, timeZone, periodStart, periodEnd,
@@ -103,7 +103,7 @@ def _snapshot(database):
     with sqlite3.connect(database) as conn:
         metrics = conn.execute(
             """SELECT ebayId, metric, value, quality, source, updated
-               FROM ebayListingMetricDays ORDER BY ebayId, metric"""
+               FROM ebayListingDailyMetricsVertical ORDER BY ebayId, metric"""
         ).fetchall()
         statuses = conn.execute(
             "SELECT marketplaceId, day, status FROM ebayListingTrafficDays ORDER BY marketplaceId"

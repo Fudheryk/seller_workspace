@@ -237,7 +237,9 @@ def _prepare_record(source: dict) -> dict:
     record["impressionsInternalForCtr"] = trials
     record["anomalies"] = anomalies
     available = set(record.get("availableComponents") or ())
-    if valid_days and trials > 0:
+    coverage = Decimal(valid_days) / Decimal(len(days)) if days else Decimal(0)
+    record["attractivenessCoverage"] = float(coverage)
+    if valid_days and trials > 0 and coverage >= MIN_METRIC_COVERAGE:
         available.add("attractiveness")
     else:
         available.discard("attractiveness")
@@ -407,6 +409,7 @@ def score_listings(records: list[dict]) -> dict[str, dict]:
             "historyPartial": int(record.get("windowDaysUsed") or 0) < SCORE_WINDOW_DAYS,
             "availabilityRate": record.get("availabilityRate"),
             "availabilityCoverage": record.get("availabilityCoverage"),
+            "attractivenessCoverage": record.get("attractivenessCoverage"),
             "externalViewsShare": record.get("externalViewsShare"),
             "reasons": list(dict.fromkeys(reasons)),
             "warnings": warnings,

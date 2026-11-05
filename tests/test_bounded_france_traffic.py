@@ -1,5 +1,7 @@
 import sqlite3
 
+from projects.seller_workspace.tests.sqlite_test_support import store_daily_metric
+
 from projects.seller_workspace.services.ebay.ebay_api_quota import RateWindow, TrafficQuota
 from projects.seller_workspace.services.ebay.marketplace_calendar import (
     LOCAL_TRAFFIC_RANGE_VALIDATED,
@@ -93,7 +95,7 @@ def test_other_days_or_another_budget_make_no_call(tmp_path, monkeypatch):
     assert refused["calls"] == 0
     assert client.calls == []
     assert TRAFFIC_BACKFILL_AUTHORIZED == frozenset()
-    assert TRAFFIC_DAILY_AUTHORIZED == frozenset({"EBAY_FR", "EBAY_DE"})
+    assert TRAFFIC_DAILY_AUTHORIZED == frozenset({"EBAY_FR", "EBAY_DE", "EBAY_GB"})
     assert LOCAL_TRAFFIC_RANGE_VALIDATED is False
 
 
@@ -101,12 +103,9 @@ def test_bounded_france_fills_gaps_and_keeps_observed_history(tmp_path, monkeypa
     database = tmp_path / "bounded.db"
     initialize_performance_collection(database)
     with sqlite3.connect(database) as conn:
-        conn.execute(
-            """
-            INSERT INTO ebayListingMetricDays
-                (shopId, ebayId, day, metric, value, quality, source, updated)
-            VALUES (1, '111', '2026-10-09', 'impressions', '5', 'observed', 'ebay_analytics', 111)
-            """
+        store_daily_metric(
+            conn, "111", "2026-10-09", "impressions", "5",
+            source="ebay_analytics", updated=111,
         )
         conn.execute(
             """
@@ -143,18 +142,18 @@ def test_bounded_france_fills_gaps_and_keeps_observed_history(tmp_path, monkeypa
     with sqlite3.connect(database) as conn:
         kept = conn.execute(
             """
-            SELECT value, quality, source, updated FROM ebayListingMetricDays
+            SELECT value, quality, source, updated FROM ebayListingDailyMetricsVertical
             WHERE ebayId='111' AND day='2026-10-09' AND metric='impressions'
             """
         ).fetchone()
         total = conn.execute(
             """
-            SELECT value, quality FROM ebayListingMetricDays
+            SELECT value, quality FROM ebayListingDailyMetricsVertical
             WHERE ebayId='111' AND day='2026-10-09' AND metric='total_impressions'
             """
         ).fetchone()
         missing = conn.execute(
-            "SELECT value FROM ebayListingMetricDays WHERE ebayId='222' AND day='2026-10-08'"
+            "SELECT value FROM ebayListingDailyMetricsVertical WHERE ebayId='222' AND day='2026-10-08'"
         ).fetchone()
         retry = conn.execute(
             "SELECT day, marketplaceId, status, nextRetryAt FROM ebayListingPerformanceRetries"
@@ -199,7 +198,7 @@ def test_short_quota_open_report_and_rate_limit_store_nothing(tmp_path, monkeypa
     assert opened["stopped"] == "report_open"
     with sqlite3.connect(database) as conn:
         assert conn.execute(
-            "SELECT COUNT(*) FROM ebayListingMetricDays WHERE metric='impressions'"
+            "SELECT COUNT(*) FROM ebayListingDailyMetricsVertical WHERE metric='impressions'"
         ).fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM ebayListingDailyTrafficRetries").fetchone()[0] == 0
 
@@ -274,17 +273,16 @@ def test_next_france_lot_keeps_history_and_stays_inside_france(tmp_path, monkeyp
     database = tmp_path / "next-run.db"
     initialize_performance_collection(database)
     with sqlite3.connect(database) as conn:
-        conn.executemany(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, ?, ?, 'impressions', ?, 'observed', ?, ?)""",
-            [
-                ("111", "2026-10-04", "5", "ebay_analytics", 111),
-                ("111", "2026-10-09", "8", "ebay_analytics", 109),
-                ("111", "2026-10-10", "2", "ebay_analytics", 110),
-                ("222", "2026-10-03", "100", "ebay_analytics", 50),
-            ],
-        )
+        for ebay_id, day, value, source, updated in [
+            ("111", "2026-10-04", "5", "ebay_analytics", 111),
+            ("111", "2026-10-09", "8", "ebay_analytics", 109),
+            ("111", "2026-10-10", "2", "ebay_analytics", 110),
+            ("222", "2026-10-03", "100", "ebay_analytics", 50),
+        ]:
+            store_daily_metric(
+                conn, ebay_id, day, "impressions", value,
+                source=source, updated=updated,
+            )
         conn.execute(
             """INSERT INTO ebayListingPerformanceRetries
                (shopId, day, marketplaceId, attemptIndex, nextRetryAt, status, lastError, updated)
@@ -317,20 +315,20 @@ def test_next_france_lot_keeps_history_and_stays_inside_france(tmp_path, monkeyp
     assert all("LISTING_IMPRESSION_TOTAL,LISTING_VIEWS_TOTAL,TOTAL_IMPRESSION_TOTAL" in str(call[2]) for call in client.calls)
     with sqlite3.connect(database) as conn:
         kept = conn.execute(
-            """SELECT value, quality, source, updated FROM ebayListingMetricDays
+            """SELECT value, quality, source, updated FROM ebayListingDailyMetricsVertical
                WHERE ebayId='111' AND day='2026-10-04' AND metric='impressions'"""
         ).fetchone()
         older = conn.execute(
-            """SELECT day, value, updated FROM ebayListingMetricDays
+            """SELECT day, value, updated FROM ebayListingDailyMetricsVertical
                WHERE ebayId='111' AND metric='impressions' AND day IN ('2026-10-09', '2026-10-10')
                ORDER BY day"""
         ).fetchall()
         absent = conn.execute(
-            """SELECT value, quality FROM ebayListingMetricDays
+            """SELECT value, quality FROM ebayListingDailyMetricsVertical
                WHERE ebayId='333' AND day='2026-10-01' AND metric='impressions'"""
         ).fetchone()
         germany = conn.execute(
-            "SELECT value, updated FROM ebayListingMetricDays WHERE ebayId='222'"
+            "SELECT value, updated FROM ebayListingDailyMetricsVertical WHERE ebayId='222'"
         ).fetchone()
         retry = conn.execute(
             "SELECT status, lastError FROM ebayListingPerformanceRetries"
@@ -413,7 +411,7 @@ def test_september_france_lot_is_prepared_and_not_started(tmp_path, monkeypatch)
     assert all("222" not in str(call[2]) for call in client.calls)
     with sqlite3.connect(database) as conn:
         absent = conn.execute(
-            """SELECT value, quality FROM ebayListingMetricDays
+            """SELECT value, quality FROM ebayListingDailyMetricsVertical
                WHERE ebayId='111' AND day='2026-09-27' AND metric='views'"""
         ).fetchone()
         retry = conn.execute(

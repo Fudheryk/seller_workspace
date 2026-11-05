@@ -10,6 +10,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from projects.seller_workspace.core.database import connect_database
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 if str(PROJECT_ROOT) not in sys.path:
@@ -43,6 +44,7 @@ from projects.seller_workspace.services.ebay.performance_collection import (  # 
     active_listing_ids,
     archive_germany_day_observations,
     collect_germany_prepared_ids,
+    initialize_performance_collection,
     select_germany_day_ids,
     select_germany_historical_ids,
 )
@@ -70,7 +72,7 @@ def _journaled(log_path: Path) -> int:
 
 def _digest(database: str, sql: str, params: tuple = ()) -> str:
     digest = hashlib.sha256()
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         for row in conn.execute(sql, params):
             digest.update(repr(tuple(row)).encode("utf-8"))
     return digest.hexdigest()
@@ -81,7 +83,7 @@ def _france_digest(database: str) -> str:
         database,
         """
         SELECT m.ebayId, m.day, m.metric, m.value, m.quality, m.source, m.updated
-        FROM ebayListingMetricDays m
+        FROM ebayListingDailyMetricsVertical m
         JOIN ebayDiscoveredListings d
           ON d.shopId=m.shopId AND d.ebayId=m.ebayId AND d.marketplaceId='EBAY_FR'
         WHERE m.shopId=1 AND m.metric IN ('impressions', 'views', 'total_impressions')
@@ -137,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--database", default=DATABASE)
     parser.add_argument("--execute", action="store_true")
     args = parser.parse_args(argv)
+    initialize_performance_collection(args.database)
     log_path = PROJECT_ROOT / "projects" / "seller_workspace" / "runtime" / "logs" / "germany-pilot-traffic-http.log"
     prepared = select_germany_historical_ids(args.shop_id, args.database)
     days = []
@@ -159,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"stopped": "refused", "reason": "population"}), flush=True)
         return 1
     active = set()
-    with sqlite3.connect(args.database) as conn:
+    with connect_database(args.database) as conn:
         active = {
             str(row[0])
             for row in conn.execute(

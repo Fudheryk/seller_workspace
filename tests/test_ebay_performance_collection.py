@@ -1,6 +1,8 @@
 import sqlite3
 import time
 
+import pytest
+
 from projects.seller_workspace.services.ebay.discovered_listings import (
     DiscoveredListingObservation,
     upsert_discovered_listing,
@@ -19,6 +21,8 @@ from projects.seller_workspace.services.ebay.performance_collection import (
     store_orders,
     store_traffic_report,
 )
+from projects.seller_workspace.services.ebay.listing_daily_metrics import upsert_daily_metric
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 def _database(tmp_path):
@@ -27,6 +31,23 @@ def _database(tmp_path):
         conn.execute("CREATE TABLE shops (id INTEGER PRIMARY KEY)")
         conn.execute("INSERT INTO shops VALUES (1)")
     return path
+
+
+def test_performance_period_matches_the_180_day_score_window():
+    from projects.seller_workspace.services.ebay.listing_daily_metrics import (
+        DAILY_METRICS_RETENTION_DAYS,
+    )
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        PerformanceCollectionError,
+        _period_bounds,
+    )
+    from projects.seller_workspace.services.ebay.performance_scoring import SCORE_WINDOW_DAYS
+
+    assert DAILY_METRICS_RETENTION_DAYS == SCORE_WINDOW_DAYS == 180
+    _first, _last, days = _period_bounds("2026-05-05", "2026-10-31")
+    assert len(days) == 180
+    with pytest.raises(PerformanceCollectionError, match="limited to 180 days"):
+        _period_bounds("2026-05-04", "2026-10-31")
 
 
 def _observation(**overrides):
@@ -47,6 +68,20 @@ def _observation(**overrides):
     return DiscoveredListingObservation(**values)
 
 
+def _metric(
+    conn, ebay_id, day, metric, value, quality="observed", *,
+    source="api", updated=1, shop_id=1,
+):
+    upsert_daily_metric(
+        conn, shop_id, ebay_id, day, metric, value, quality, source, updated,
+    )
+
+
+def _metrics(conn, rows):
+    for row in rows:
+        _metric(conn, *row)
+
+
 def test_listing_observation_keeps_changes_and_a_daily_price(tmp_path):
     database = _database(tmp_path)
     upsert_discovered_listing(_observation(), observed_at=1_700_000_000, database=database)
@@ -60,7 +95,7 @@ def test_listing_observation_keeps_changes_and_a_daily_price(tmp_path):
     with sqlite3.connect(database) as conn:
         changes = conn.execute("SELECT field, value FROM ebayListingFieldChanges ORDER BY observedAt, field").fetchall()
         prices = conn.execute(
-            "SELECT day, value, quality FROM ebayListingMetricDays WHERE metric='sale_price'"
+            "SELECT day, value, quality FROM ebayListingDailyMetricsVertical WHERE metric='sale_price'"
         ).fetchall()
     assert ("sale_price", "12.50") in changes
     assert ("title", "Lamp") in changes
@@ -72,17 +107,42 @@ def test_listing_observation_keeps_changes_and_a_daily_price(tmp_path):
     assert prices[-1][1:] == ("13.00", "observed")
 
 
+def test_score_window_price_reset_ignores_out_of_stock_sentinel(tmp_path):
+    from datetime import date, datetime, timezone
+
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        _latest_price_resets,
+    )
+
+    database = _database(tmp_path)
+    moments = {
+        "2026-10-01": "20.00",
+        "2026-10-02": "9.99",
+        "2026-10-03": "20.00",
+        "2026-10-04": "30.00",
+    }
+    for day, price in moments.items():
+        timestamp = int(datetime.fromisoformat(f"{day}T12:00:00+00:00").timestamp())
+        upsert_discovered_listing(
+            _observation(current_price=price), observed_at=timestamp, database=database
+        )
+
+    with sqlite3.connect(database) as conn:
+        resets = _latest_price_resets(conn, 1, date(2026, 10, 4))
+
+    assert resets == {"111": date(2026, 10, 4)}
+
+
 def test_performance_page_keeps_a_real_zero_and_a_missing_value_apart(tmp_path):
     database = _database(tmp_path)
-    upsert_discovered_listing(_observation(ebay_id="111", marketplace_id="EBAY_DE"), observed_at=1, database=database)
-    upsert_discovered_listing(_observation(ebay_id="222", marketplace_id="EBAY_FR", title="Table"), observed_at=1, database=database)
+    upsert_discovered_listing(_observation(ebay_id="111", marketplace_id="EBAY_DE", currency="EUR"), observed_at=1, database=database)
+    upsert_discovered_listing(_observation(ebay_id="222", marketplace_id="EBAY_FR", title="Table", currency="EUR"), observed_at=1, database=database)
     with sqlite3.connect(database) as conn:
-        conn.execute(
-            "INSERT INTO ebayListingMetricDays (shopId, ebayId, day, metric, value, quality, source, updated) VALUES (1, '111', '2026-10-09', 'impressions', '0', 'observed', 'test', 1)"
-        )
-        conn.execute(
-            "INSERT INTO ebayListingMetricDays (shopId, ebayId, day, metric, value, quality, source, updated) VALUES (1, '222', '2026-10-09', 'impressions', NULL, 'missing', 'test', 1)"
-        )
+        conn.execute("CREATE TABLE products (id INTEGER PRIMARY KEY, price TEXT, url TEXT)")
+        conn.execute("INSERT INTO products VALUES (7, '5.00', 'https://www.vevor.de/p_1')")
+        conn.execute("UPDATE ebayDiscoveredListings SET productId=7 WHERE ebayId='111'")
+        _metric(conn, "111", "2026-10-09", "impressions", "0")
+        _metric(conn, "222", "2026-10-09", "impressions", None, "missing")
     from projects.seller_workspace.services.ebay.performance_collection import list_shop_day_performance
 
     page = list_shop_day_performance(1, day="2026-10-09", database=database)
@@ -90,11 +150,64 @@ def test_performance_page_keeps_a_real_zero_and_a_missing_value_apart(tmp_path):
     assert by_id["111"]["impressions"]["state"] == "observed"
     assert by_id["111"]["impressions"]["label"] == "0"
     assert by_id["111"]["impressions"]["quality"] == "unconfirmed"
+    assert by_id["111"]["imageUrl"] == "https://example.invalid/a.jpg"
+    assert by_id["111"]["supplierPrice"] == {"value": "5.00", "currency": "EUR"}
+    assert by_id["111"]["ebayPrice"] == {"value": "12.50", "currency": "EUR"}
     assert by_id["222"]["impressions"]["label"] == "Manquant"
     assert by_id["222"]["views"]["label"] == "Manquant"
     assert page["day"] == "2026-10-09"
     assert page["aggregate"]["partial"] is True
     assert page["aggregate"]["impressions"] == "0"
+
+
+def test_performance_hides_999_sentinel_and_keeps_last_commercial_prices(tmp_path):
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        initialize_performance_collection,
+        list_shop_day_performance,
+    )
+
+    database = _database(tmp_path)
+    upsert_discovered_listing(
+        _observation(
+            ebay_id="999",
+            marketplace_id="EBAY_DE",
+            currency="EUR",
+            current_price="59.90",
+            product_id=7,
+        ),
+        observed_at=1,
+        database=database,
+    )
+    upsert_discovered_listing(
+        _observation(
+            ebay_id="999",
+            marketplace_id="EBAY_DE",
+            currency="EUR",
+            current_price="9.99",
+            product_id=7,
+        ),
+        observed_at=2,
+        database=database,
+    )
+    initialize_performance_collection(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute("CREATE TABLE products (id INTEGER PRIMARY KEY, price TEXT, url TEXT)")
+        conn.execute("INSERT INTO products VALUES (7, '0', 'https://www.vevor.de/p_1')")
+        conn.executemany(
+            """INSERT INTO supplierOfferChanges
+               (productId, field, value, observedAt, source) VALUES (7, 'supplier_price', ?, ?, 'test')""",
+            [("42.90", 10), ("0", 20)],
+        )
+        conn.execute(
+            "UPDATE ebayDiscoveredListings SET availableQuantity=0 WHERE shopId=1 AND ebayId='999'"
+        )
+        _metric(conn, "999", "2026-10-09", "impressions", "1")
+
+    page = list_shop_day_performance(1, day="2026-10-09", database=database)
+    row = next(item for item in page["rows"] if item["ebayId"] == "999")
+    assert row["ebayPrice"] == {"value": "59.90", "currency": "EUR"}
+    assert row["ebayPriceUnavailable"] is True
+    assert row["supplierPrice"] == {"value": "42.90", "currency": "EUR"}
 
 
 def test_civil_day_stays_in_the_marketplace_zone_and_the_total_stays_partial(tmp_path):
@@ -106,11 +219,7 @@ def test_civil_day_stays_in_the_marketplace_zone_and_the_total_stays_partial(tmp
     upsert_discovered_listing(_observation(ebay_id="20", marketplace_id="EBAY_FR", title="Table"), observed_at=1, database=database)
     upsert_discovered_listing(_observation(ebay_id="30", marketplace_id="EBAY_DE", title="Tisch"), observed_at=1, database=database)
     with sqlite3.connect(database) as conn:
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '20', '2026-10-09', 'impressions', '4', 'observed', 'test', 1)"""
-        )
+        _metric(conn, "20", "2026-10-09", "impressions", "4")
     from projects.seller_workspace.services.ebay.performance_collection import (
         initialize_performance_collection,
         list_shop_day_performance,
@@ -150,15 +259,6 @@ def test_civil_day_stays_in_the_marketplace_zone_and_the_total_stays_partial(tmp
     assert american["rows"][0]["impressions"]["label"] == "En attente"
     assert american["rows"][0]["unitsSold"]["label"] == "Manquant"
     assert american["rows"][0]["clickRate"]["label"] == "En attente"
-
-
-def _metric(conn, ebay_id, day, metric, value, quality="observed"):
-    conn.execute(
-        """INSERT INTO ebayListingMetricDays
-           (shopId, ebayId, day, metric, value, quality, source, updated)
-           VALUES (1, ?, ?, ?, ?, ?, 'test', 1)""",
-        (ebay_id, day, metric, value, quality),
-    )
 
 
 def test_listing_month_lists_every_day_and_sums_only_observed_values(tmp_path):
@@ -246,26 +346,21 @@ def test_days_before_creation_are_not_missing_and_a_real_reading_stays(tmp_path)
         conn.execute(
             "UPDATE ebayDiscoveredListings SET created=1791562846 WHERE ebayId='920024027108'"
         )
-        conn.executemany(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '920024027108', ?, ?, ?, ?, 'test', 1)""",
-            [
-                ("2026-10-08", "impressions", None, "missing"),
-                ("2026-10-08", "sales_amount", "0.00", "observed"),
-                ("2026-10-08", "units_sold", "0", "observed"),
-                ("2026-10-07", "impressions", "4", "observed"),
-                ("2026-10-09", "impressions", "33", "observed"),
-                ("2026-10-09", "sales_amount", "0.00", "observed"),
-            ],
-        )
+        _metrics(conn, [
+            ("920024027108", "2026-10-08", "impressions", None, "missing"),
+            ("920024027108", "2026-10-08", "sales_amount", "0.00"),
+            ("920024027108", "2026-10-08", "units_sold", "0"),
+            ("920024027108", "2026-10-07", "impressions", "4"),
+            ("920024027108", "2026-10-09", "impressions", "33"),
+            ("920024027108", "2026-10-09", "sales_amount", "0.00"),
+        ])
         conn.execute(
             """INSERT INTO ebayListingPerformanceRetries
                (shopId, day, marketplaceId, attemptIndex, status, lastError, updated)
                VALUES (1, '2026-10-08', 'EBAY_FR', 1, 'pending', 'traffic incomplete', 1)"""
         )
         before = conn.execute(
-            "SELECT day, metric, value, quality FROM ebayListingMetricDays ORDER BY day, metric"
+            "SELECT day, metric, value, quality FROM ebayListingDailyMetricsVertical ORDER BY day, metric"
         ).fetchall()
     page = listing_month_performance(1, "920024027108", "2026-10", today="2026-10-11", database=database)
     by_day = {row["day"]: row for row in page["rows"]}
@@ -281,7 +376,7 @@ def test_days_before_creation_are_not_missing_and_a_real_reading_stays(tmp_path)
     assert page["totals"]["sales_amount"] == "0"
     with sqlite3.connect(database) as conn:
         after = conn.execute(
-            "SELECT day, metric, value, quality FROM ebayListingMetricDays ORDER BY day, metric"
+            "SELECT day, metric, value, quality FROM ebayListingDailyMetricsVertical ORDER BY day, metric"
         ).fetchall()
     assert after == before
 
@@ -311,54 +406,13 @@ def test_listing_month_marks_a_real_repeat_and_leaves_a_gap_missing(tmp_path):
                VALUES (1, '111', 'title', 'Pompe hydraulique', ?, 'local_snapshot')""",
             (moment("2026-10-03"),),
         )
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-10-01', 'sale_price', '79.90', 'observed', 'local_snapshot', ?)""",
-            (moment("2026-10-01"),),
-        )
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-10-03', 'sale_price', '74.90', 'observed', 'local_snapshot', ?)""",
-            (moment("2026-10-03"),),
-        )
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-10-01', 'ad_rate', '2', 'observed', 'platform_fallback', ?)""",
-            (moment("2026-10-01"),),
-        )
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-10-01', 'views', '8', 'observed', 'test', ?)""",
-            (moment("2026-10-01"),),
-        )
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-10-01', 'units_sold', '2', 'observed', 'test', ?)""",
-            (moment("2026-10-01"),),
-        )
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-10-02', 'views', '0', 'observed', 'test', ?)""",
-            (moment("2026-10-02"),),
-        )
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-10-02', 'units_sold', '0', 'observed', 'test', ?)""",
-            (moment("2026-10-02"),),
-        )
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-10-01', 'selling_fee', '1.25', 'observed', 'ebay_finances', ?)""",
-            (moment("2026-10-01"),),
-        )
+        _metric(conn, "111", "2026-10-01", "sale_price", "79.90", source="local_snapshot", updated=moment("2026-10-01"))
+        _metric(conn, "111", "2026-10-03", "sale_price", "74.90", source="local_snapshot", updated=moment("2026-10-03"))
+        _metric(conn, "111", "2026-10-01", "ad_rate", "2", source="platform_fallback", updated=moment("2026-10-01"))
+        _metric(conn, "111", "2026-10-01", "views", "8", updated=moment("2026-10-01"))
+        _metric(conn, "111", "2026-10-01", "units_sold", "2", updated=moment("2026-10-01"))
+        _metric(conn, "111", "2026-10-02", "views", "0", updated=moment("2026-10-02"))
+        _metric(conn, "111", "2026-10-02", "units_sold", "0", updated=moment("2026-10-02"))
         conn.execute(
             """INSERT INTO supplierOfferChanges (productId, field, value, observedAt, source)
                VALUES (7, 'supplier_price', '40.00', ?, 'local_snapshot')""",
@@ -391,7 +445,7 @@ def test_listing_month_marks_a_real_repeat_and_leaves_a_gap_missing(tmp_path):
     assert by_day["2026-10-03"]["salePrice"]["change"] == "Modifié"
     assert by_day["2026-10-03"]["salePrice"]["direction"] == "down"
     assert by_day["2026-10-01"]["adRate"]["kind"] == "configured"
-    assert by_day["2026-10-01"]["adRate"]["label"] == "2"
+    assert by_day["2026-10-01"]["adRate"]["label"] == "2.0"
     assert by_day["2026-10-02"]["adRate"]["change"] == "Manquant"
     assert by_day["2026-10-01"]["adSpend"]["state"] == "not_collected"
     assert by_day["2026-10-02"]["adSpend"]["label"] == "Non collecté"
@@ -401,7 +455,7 @@ def test_listing_month_marks_a_real_repeat_and_leaves_a_gap_missing(tmp_path):
     assert by_day["2026-10-03"]["weekday"]["weekend"] is True
     assert page["listing"]["timeZone"] == "Europe/London"
     assert page["listing"]["dayConvention"] == "unconfirmed"
-    assert by_day["2026-10-01"]["sellingFee"]["label"] == "1.25"
+    assert by_day["2026-10-01"]["sellingFee"]["label"] == "Non collecté"
     assert by_day["2026-10-02"]["sellingFee"]["state"] == "not_collected"
     assert by_day["2026-10-03"]["sellingFee"]["state"] == "not_collected"
     assert by_day["2026-10-01"]["conversion"]["label"] == "Non comparable"
@@ -415,13 +469,13 @@ def test_listing_month_marks_a_real_repeat_and_leaves_a_gap_missing(tmp_path):
     assert page["coverageByMetric"]["title"]["observed"] == 2
     assert page["coverageByMetric"]["title"]["elapsed"] == 3
     assert page["coverageByMetric"]["ad_spend"]["observed"] == 0
-    assert page["coverageByMetric"]["selling_fee"]["observed"] == 1
+    assert page["coverageByMetric"]["selling_fee"]["observed"] == 0
     assert page["limits"]["netMargin"] == "indisponible"
     assert {item["day"] for item in page["changes"] if item["field"] == "title"} == {"2026-10-03"}
     assert "2026-10-02" not in {item["day"] for item in page["changes"]}
 
 
-def test_listing_month_keeps_supplier_checks_until_the_next_one(tmp_path):
+def test_listing_month_uses_offer_changes_for_price_and_trackings_for_availability(tmp_path):
     database = _database(tmp_path)
     from datetime import datetime
 
@@ -435,19 +489,20 @@ def test_listing_month_keeps_supplier_checks_until_the_next_one(tmp_path):
     )
     with sqlite3.connect(database) as conn:
         conn.execute(
-            """CREATE TABLE supplierMonitorObservations (
-               productId INTEGER, resultState TEXT, price TEXT, observedAt INTEGER)"""
-        )
-        conn.execute(
-            "INSERT INTO supplierMonitorObservations VALUES (7, 'CONFIRMED_AVAILABLE', '43.9', ?)",
+            """INSERT INTO supplierOfferChanges
+               (productId, field, value, observedAt, source)
+               VALUES (7, 'supplier_price', '43.9', ?, 'supplier_monitor')""",
             (moment("2026-10-01"),),
         )
         conn.execute(
-            "INSERT INTO supplierMonitorObservations VALUES (7, 'UNCONFIRMED', NULL, ?)",
-            (moment("2026-10-02"),),
+            "CREATE TABLE trackings (productId INTEGER, available INTEGER, created INTEGER)"
         )
         conn.execute(
-            "INSERT INTO supplierMonitorObservations VALUES (7, 'CONFIRMED_UNAVAILABLE', NULL, ?)",
+            "INSERT INTO trackings VALUES (7, 1, ?)",
+            (moment("2026-10-01"),),
+        )
+        conn.execute(
+            "INSERT INTO trackings VALUES (7, 0, ?)",
             (moment("2026-10-03"),),
         )
     from projects.seller_workspace.services.ebay.performance_collection import listing_month_performance
@@ -455,7 +510,9 @@ def test_listing_month_keeps_supplier_checks_until_the_next_one(tmp_path):
     page = listing_month_performance(1, "111", "2026-10", today="2026-10-04", database=database)
     by_day = {row["day"]: row for row in page["rows"]}
     assert by_day["2026-10-01"]["supplierPrice"]["label"] == "43.9"
+    assert by_day["2026-10-01"]["supplierPrice"]["source"] == "supplier_monitor"
     assert by_day["2026-10-01"]["availability"]["label"] == "Disponible"
+    assert by_day["2026-10-01"]["availability"]["source"] == "trackings"
     assert by_day["2026-10-02"]["supplierPrice"]["label"] == "43.9"
     assert by_day["2026-10-02"]["supplierPrice"]["carried"] is True
     assert by_day["2026-10-02"]["availability"]["label"] == "Disponible"
@@ -563,12 +620,47 @@ def test_missing_traffic_is_not_stored_as_zero(tmp_path):
     assert parse_traffic_report(payload)[0]["views"] == ("missing", None)
     store_traffic_report(1, "2026-10-09", payload, updated=10, database=database)
     with sqlite3.connect(database) as conn:
-        rows = conn.execute("SELECT metric, value, quality FROM ebayListingMetricDays ORDER BY metric").fetchall()
-    assert rows == [
-        ("impressions", "4", "observed"),
-        ("total_impressions", None, "missing"),
-        ("views", None, "missing"),
-    ]
+        rows = conn.execute("SELECT metric, value, quality FROM ebayListingDailyMetricsVertical ORDER BY metric").fetchall()
+    assert dict((metric, (value, quality)) for metric, value, quality in rows) == {
+        "impressions": ("4", "observed"),
+        "impressions_search": (None, "missing"),
+        "impressions_store": (None, "missing"),
+        "total_impressions": (None, "missing"),
+        "views": (None, "missing"),
+        "views_direct": (None, "missing"),
+        "views_off_ebay": (None, "missing"),
+        "views_other_ebay": (None, "missing"),
+        "views_search": (None, "missing"),
+        "views_store": (None, "missing"),
+    }
+
+
+def test_traffic_source_metrics_are_parsed_without_deriving_missing_values():
+    payload = {
+        "header": {"metrics": [
+            {"key": "LISTING_IMPRESSION_SEARCH_RESULTS_PAGE"},
+            {"key": "LISTING_IMPRESSION_STORE"},
+            {"key": "LISTING_VIEWS_SOURCE_SEARCH_RESULTS_PAGE"},
+            {"key": "LISTING_VIEWS_SOURCE_STORE"},
+            {"key": "LISTING_VIEWS_SOURCE_OFF_EBAY"},
+        ]},
+        "records": [{
+            "dimensionValues": [{"value": "111"}],
+            "metricValues": [
+                {"value": "20", "applicable": True},
+                {"value": "2", "applicable": True},
+                {"value": "4", "applicable": True},
+                {"value": "1", "applicable": True},
+                {"applicable": False},
+            ],
+        }],
+    }
+    row = parse_traffic_report(payload)[0]
+    assert row["impressions_search"] == ("observed", "20")
+    assert row["impressions_store"] == ("observed", "2")
+    assert row["views_search"] == ("observed", "4")
+    assert row["views_store"] == ("observed", "1")
+    assert row["views_off_ebay"] == ("missing", None)
 
 
 def test_daily_rates_use_only_observed_values_and_a_closed_zero_stays_zero(tmp_path):
@@ -578,16 +670,14 @@ def test_daily_rates_use_only_observed_values_and_a_closed_zero_stays_zero(tmp_p
     upsert_discovered_listing(_observation(ebay_id="111", marketplace_id="EBAY_DE"), observed_at=1, database=database)
     upsert_discovered_listing(_observation(ebay_id="222", marketplace_id="EBAY_DE", title="Autre"), observed_at=1, database=database)
     with sqlite3.connect(database) as conn:
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated) VALUES
-               (1, '111', '2026-10-10', 'impressions', '100', 'observed', 'ebay_analytics', 1),
-               (1, '111', '2026-10-10', 'views', '4', 'observed', 'ebay_analytics', 1),
-               (1, '111', '2026-10-10', 'units_sold', '1', 'observed', 'ebay_fulfillment', 1),
-               (1, '222', '2026-10-10', 'impressions', '10', 'observed', 'ebay_analytics', 1),
-               (1, '222', '2026-10-10', 'views', '0', 'observed', 'ebay_analytics', 1),
-               (1, '222', '2026-10-10', 'units_sold', '0', 'observed', 'ebay_fulfillment', 1)"""
-        )
+        _metrics(conn, [
+            ("111", "2026-10-10", "impressions", "100"),
+            ("111", "2026-10-10", "views", "4"),
+            ("111", "2026-10-10", "units_sold", "1"),
+            ("222", "2026-10-10", "impressions", "10"),
+            ("222", "2026-10-10", "views", "0"),
+            ("222", "2026-10-10", "units_sold", "0"),
+        ])
     from projects.seller_workspace.services.ebay.performance_collection import list_shop_day_performance
 
     page = list_shop_day_performance(
@@ -634,13 +724,13 @@ def test_cancelled_order_is_kept_and_does_not_count_as_a_sale(tmp_path):
             "SELECT creationDate, marketplaceId, cancelState, effectiveQuantity, syncedAt FROM ebayOrderLines"
         ).fetchone()
         units = conn.execute(
-            "SELECT value, quality FROM ebayListingMetricDays WHERE metric='units_sold'"
+            "SELECT value, quality FROM ebayListingDailyMetricsVertical WHERE metric='units_sold'"
         ).fetchone()
         net = conn.execute(
-            "SELECT value, quality FROM ebayListingMetricDays WHERE metric='units_net'"
+            "SELECT value, quality FROM ebayListingDailyMetricsVertical WHERE metric='units_net'"
         ).fetchone()
         fees = conn.execute(
-            "SELECT COUNT(*) FROM ebayListingMetricDays WHERE metric='selling_fee'"
+            "SELECT COUNT(*) FROM ebayListingDailyMetricsVertical WHERE metric='selling_fee'"
         ).fetchone()[0]
     assert line[:3] == ("2026-10-09T21:30:00.000Z", "EBAY_DE", "CANCELED")
     assert str(line[3]) == "0"
@@ -686,9 +776,9 @@ def test_late_refund_keeps_the_sale_on_its_original_day(tmp_path):
     store_orders(1, "2026-10-09", [sale], updated=29, database=database)
     with sqlite3.connect(database) as conn:
         metrics = dict(conn.execute(
-            "SELECT metric, value FROM ebayListingMetricDays WHERE day='2026-10-09'"
+            "SELECT metric, value FROM ebayListingDailyMetricsVertical WHERE day='2026-10-09'"
         ).fetchall())
-        later = conn.execute("SELECT COUNT(*) FROM ebayListingMetricDays WHERE day='2026-10-29'").fetchone()[0]
+        later = conn.execute("SELECT COUNT(*) FROM ebayListingDailyMetricsVertical WHERE day='2026-10-29'").fetchone()[0]
         lines = conn.execute("SELECT COUNT(*) FROM ebayOrderLines").fetchone()[0]
         refund = conn.execute("SELECT refundId, refundDate, amount FROM ebayOrderRefunds").fetchone()
     assert metrics["units_sold"] == "1"
@@ -717,7 +807,7 @@ def test_partial_then_complementary_refund_is_not_counted_twice(tmp_path):
         ).fetchone()
         events = conn.execute("SELECT refundId, amount FROM ebayOrderRefunds ORDER BY refundId").fetchall()
         count = conn.execute("SELECT COUNT(*) FROM ebayOrderLines").fetchone()[0]
-        metrics = dict(conn.execute("SELECT metric, value FROM ebayListingMetricDays").fetchall())
+        metrics = dict(conn.execute("SELECT metric, value FROM ebayListingDailyMetricsVertical").fetchall())
     assert count == 1
     assert (str(line[0]), line[1], str(line[2]), line[3], line[4]) == ("1", "87.58", "1", "57.58", "30.00")
     assert events == [("R1", "20.00"), ("R2", "10.00")]
@@ -746,7 +836,7 @@ def test_full_money_refund_does_not_invent_a_returned_quantity(tmp_path):
     with sqlite3.connect(database) as conn:
         rows = {
             ebay_id: dict(conn.execute(
-                "SELECT metric, value FROM ebayListingMetricDays WHERE ebayId=?",
+                "SELECT metric, value FROM ebayListingDailyMetricsVertical WHERE ebayId=?",
                 (ebay_id,),
             ).fetchall())
             for ebay_id in ("111", "222")
@@ -803,7 +893,7 @@ def test_fulfilled_order_older_than_thirteen_days_is_still_reread(tmp_path):
         lines = conn.execute("SELECT COUNT(*) FROM ebayOrderLines").fetchone()[0]
         refunds = conn.execute("SELECT COUNT(*) FROM ebayOrderRefunds").fetchone()[0]
         september = conn.execute(
-            "SELECT value FROM ebayListingMetricDays WHERE day='2026-09-01' AND metric='units_sold'"
+            "SELECT value FROM ebayListingDailyMetricsVertical WHERE day='2026-09-01' AND metric='units_sold'"
         ).fetchone()[0]
     assert (str(net[0]), net[1]) == ("1", "6.00")
     assert lines == 2
@@ -817,11 +907,7 @@ def test_old_utc_aggregate_without_source_lines_is_not_rewritten(tmp_path):
     database = _database(tmp_path)
     initialize_performance_collection(database)
     with sqlite3.connect(database) as conn:
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-09-01', 'units_sold', '4', 'observed', 'ebay_fulfillment', 1)"""
-        )
+        _metric(conn, "111", "2026-09-01", "units_sold", "4", source="ebay_fulfillment")
     store_orders(
         1,
         "2026-10-09",
@@ -831,7 +917,7 @@ def test_old_utc_aggregate_without_source_lines_is_not_rewritten(tmp_path):
     )
     with sqlite3.connect(database) as conn:
         kept = conn.execute(
-            "SELECT value, quality FROM ebayListingMetricDays WHERE day='2026-09-01' AND metric='units_sold'"
+            "SELECT value, quality FROM ebayListingDailyMetricsVertical WHERE day='2026-09-01' AND metric='units_sold'"
         ).fetchone()
         lines = conn.execute("SELECT COUNT(*) FROM ebayOrderLines WHERE utcDay='2026-09-01'").fetchone()[0]
     assert kept == ("4", "observed")
@@ -851,11 +937,7 @@ def test_synced_zero_sale_has_zero_cancellations_and_an_unread_day_stays_missing
         _observation(ebay_id="222", marketplace_id="EBAY_DE", title="Autre", currency="EUR"), observed_at=1, database=database
     )
     with sqlite3.connect(database) as conn:
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-10-09', 'units_sold', '0', 'observed', 'ebay_fulfillment', 1)"""
-        )
+        _metric(conn, "111", "2026-10-09", "units_sold", "0", source="ebay_fulfillment")
     page = list_shop_day_performance(
         1, day="2026-10-09", marketplace_id="EBAY_DE", database=database,
         now=datetime(2026, 10, 11, 8, 0, tzinfo=timezone.utc),
@@ -888,12 +970,10 @@ def test_proven_capabilities_name_an_absence_without_calling_ebay(tmp_path):
     assert by_id["competition"]["stateLabel"] == "Reportée"
     initialize_performance_collection(database)
     with sqlite3.connect(database) as conn:
-        conn.executemany(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-10-11', ?, ?, 'observed', 'test', 1)""",
-            (("impressions", "4"), ("ad_spend", "2.68")),
-        )
+        _metrics(conn, [
+            ("111", "2026-10-11", "impressions", "4"),
+            ("111", "2026-10-11", "ad_spend", "2.68"),
+        ])
     filled = {item["id"]: item for item in describe_proven_capabilities(1, database=database)["items"]}
     assert filled["traffic"]["state"] == "proven"
     assert "Manquant" in filled["traffic"]["explanation"]
@@ -973,25 +1053,56 @@ def test_day_denominator_counts_listings_eligible_on_the_displayed_day(tmp_path)
                 ("888", "Still active", "manual_ended", before_day),
             ),
         )
-        conn.executemany(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated) VALUES (1, ?, '2026-10-09', ?, ?, ?, 'test', 1)""",
-            (
-                ("111", "impressions", "3", "observed"),
-                ("222", "impressions", None, "missing"),
-                ("333", "impressions", "1", "observed"),
-                ("666", "impressions", "4", "observed"),
-            ),
-        )
+        for ebay_id, metric, value, quality in (
+            ("111", "impressions", "3", "observed"),
+            ("222", "impressions", None, "missing"),
+            ("333", "impressions", "1", "observed"),
+            ("666", "impressions", "4", "observed"),
+        ):
+            _metric(conn, ebay_id, "2026-10-09", metric, value, quality)
     page = list_shop_day_performance(
         1, day="2026-10-09", marketplace_id="EBAY_DE", database=database,
         now=datetime(2026, 10, 12, 8, 0, tzinfo=timezone.utc),
     )
     identifiers = {row["ebayId"] for row in page["rows"]}
-    assert identifiers == {"111", "333", "555", "666", "888"}
-    assert page["total"] == 5
-    assert page["summary"][0]["listings"] == 5
-    assert page["summary"][0]["impressionsObserved"] == 3
+    assert identifiers == {"111", "555"}
+    assert page["total"] == 2
+    assert page["summary"][0]["listings"] == 2
+    assert page["summary"][0]["impressionsObserved"] == 1
+
+
+def test_period_performance_excludes_ended_listing_and_invalidates_active_cache(tmp_path):
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        initialize_performance_collection,
+        list_shop_period_performance,
+    )
+
+    database = _database(tmp_path)
+    for ebay_id in ("111", "222"):
+        upsert_discovered_listing(
+            _observation(ebay_id=ebay_id, marketplace_id="EBAY_FR"),
+            observed_at=1,
+            database=database,
+        )
+    initialize_performance_collection(database)
+    with sqlite3.connect(database) as conn:
+        for ebay_id in ("111", "222"):
+            for metric, value in (("impressions", "1"), ("views", "0"), ("units_sold", "0")):
+                _metric(conn, ebay_id, "2026-10-09", metric, value)
+
+    before = list_shop_period_performance(
+        1, start_day="2026-10-09", end_day="2026-10-09", database=database
+    )
+    assert {row["ebayId"] for row in before["rows"]} == {"111", "222"}
+
+    with sqlite3.connect(database) as conn:
+        conn.execute("DELETE FROM ebayDiscoveredListings WHERE shopId=1 AND ebayId='222'")
+
+    after = list_shop_period_performance(
+        1, start_day="2026-10-09", end_day="2026-10-09", database=database
+    )
+    assert {row["ebayId"] for row in after["rows"]} == {"111"}
+    assert after["total"] == 1
 
 
 def test_refund_columns_stay_missing_and_cancellation_stays_separate(tmp_path):
@@ -1078,19 +1189,15 @@ def test_daily_list_and_month_sheet_share_the_same_metric_state(tmp_path):
     )
     moment = datetime(2026, 10, 12, 8, 0, tzinfo=timezone.utc)
     with sqlite3.connect(database) as conn:
-        conn.executemany(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            [
-                (1, "111", "2026-10-09", "impressions", "8", "observed", "ebay_analytics", 1),
-                (1, "111", "2026-10-09", "views", "4", "observed", "ebay_analytics", 1),
-                (1, "111", "2026-10-09", "units_sold", "1", "observed", "ebay_fulfillment", 1),
-                (1, "111", "2026-10-10", "impressions", "5", "observed", "ebay_analytics", 1),
-                (1, "111", "2026-10-10", "views", "0", "observed", "ebay_analytics", 1),
-                (1, "111", "2026-10-10", "units_sold", "0", "observed", "ebay_fulfillment", 1),
-                (1, "111", "2026-10-10", "sales_amount", "0.00", "observed", "ebay_fulfillment", 1),
-            ],
-        )
+        _metrics(conn, [
+            ("111", "2026-10-09", "impressions", "8"),
+            ("111", "2026-10-09", "views", "4"),
+            ("111", "2026-10-09", "units_sold", "1"),
+            ("111", "2026-10-10", "impressions", "5"),
+            ("111", "2026-10-10", "views", "0"),
+            ("111", "2026-10-10", "units_sold", "0"),
+            ("111", "2026-10-10", "sales_amount", "0.00"),
+        ])
         conn.execute(
             """INSERT INTO ebayListingPerformanceRetries
                (shopId, day, marketplaceId, attemptIndex, status, lastError, updated)
@@ -1141,11 +1248,7 @@ def test_observed_value_keeps_a_same_day_error_and_ignores_another_day(tmp_path)
         )
     moment = datetime(2026, 10, 12, 8, 0, tzinfo=timezone.utc)
     with sqlite3.connect(database) as conn:
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-10-09', 'impressions', '7', 'observed', 'ebay_analytics', 1)"""
-        )
+        _metric(conn, "111", "2026-10-09", "impressions", "7", source="ebay_analytics")
         conn.execute(
             """INSERT INTO ebayListingPerformanceRetries
                (shopId, day, marketplaceId, attemptIndex, status, lastError, updated)
@@ -1187,17 +1290,9 @@ def test_validated_france_value_keeps_a_germany_error_as_history(tmp_path):
     initialize_performance_collection(database)
     error = "traffic EBAY_DE: eBay REST GET /sell/analytics/v1/traffic_report failed with HTTP 429"
     with sqlite3.connect(database) as conn:
-        conn.executemany(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-10-10', ?, ?, 'observed', 'ebay_analytics', 20)""",
-            [("impressions", "2"), ("total_impressions", "4"), ("views", "0")],
-        )
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '222', '2026-10-10', 'impressions', '7', 'observed', 'ebay_analytics', 20)"""
-        )
+        for metric, value in (("impressions", "2"), ("total_impressions", "4"), ("views", "0")):
+            _metric(conn, "111", "2026-10-10", metric, value, source="ebay_analytics", updated=20)
+        _metric(conn, "222", "2026-10-10", "impressions", "7", source="ebay_analytics", updated=20)
         conn.execute(
             """INSERT INTO ebayListingTrafficDays
                (shopId, marketplaceId, day, timeZone, periodStart, periodEnd, status, updated)
@@ -1210,7 +1305,7 @@ def test_validated_france_value_keeps_a_germany_error_as_history(tmp_path):
             (error,),
         )
         before = conn.execute(
-            "SELECT ebayId, metric, value, quality, source FROM ebayListingMetricDays ORDER BY ebayId, metric"
+            "SELECT ebayId, metric, value, quality, source FROM ebayListingDailyMetricsVertical ORDER BY ebayId, metric"
         ).fetchall()
     french = listing_month_performance(1, "111", "2026-10", today="2026-10-12", database=database)
     german = listing_month_performance(1, "222", "2026-10", today="2026-10-12", database=database)
@@ -1228,7 +1323,7 @@ def test_validated_france_value_keeps_a_germany_error_as_history(tmp_path):
     assert de_day["impressions"].get("warningLabel", "") == ""
     with sqlite3.connect(database) as conn:
         after = conn.execute(
-            "SELECT ebayId, metric, value, quality, source FROM ebayListingMetricDays ORDER BY ebayId, metric"
+            "SELECT ebayId, metric, value, quality, source FROM ebayListingDailyMetricsVertical ORDER BY ebayId, metric"
         ).fetchall()
         retry = conn.execute(
             "SELECT status, lastError FROM ebayListingPerformanceRetries"
@@ -1260,11 +1355,7 @@ def test_uncollected_marketplace_is_not_painted_with_another_markets_error(tmp_p
     initialize_performance_collection(database)
     error = "traffic EBAY_DE: eBay REST GET /sell/analytics/v1/traffic_report failed with HTTP 429"
     with sqlite3.connect(database) as conn:
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-10-10', 'views', '0', 'observed', 'ebay_analytics', 20)"""
-        )
+        _metric(conn, "111", "2026-10-10", "views", "0", source="ebay_analytics", updated=20)
         conn.execute(
             """INSERT INTO ebayListingPerformanceRetries
                (shopId, day, marketplaceId, attemptIndex, status, lastError, updated)
@@ -1300,11 +1391,7 @@ def test_obsolete_retry_is_closed_without_touching_observations(tmp_path):
     error = "traffic EBAY_DE: eBay REST GET /sell/analytics/v1/traffic_report failed with HTTP 429"
     kept = "traffic EBAY_DE failed with HTTP 429"
     with sqlite3.connect(database) as conn:
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-10-10', 'impressions', '2', 'observed', 'ebay_analytics', 20)"""
-        )
+        _metric(conn, "111", "2026-10-10", "impressions", "2", source="ebay_analytics", updated=20)
         conn.execute(
             """INSERT INTO ebayListingTrafficDays (
                    shopId, marketplaceId, day, timeZone, periodStart, periodEnd, status, updated
@@ -1323,7 +1410,7 @@ def test_obsolete_retry_is_closed_without_touching_observations(tmp_path):
             (kept,),
         )
         before = conn.execute(
-            "SELECT ebayId, metric, value, quality FROM ebayListingMetricDays"
+            "SELECT ebayId, metric, value, quality FROM ebayListingDailyMetricsVertical"
         ).fetchall()
     from datetime import datetime, timezone
 
@@ -1341,7 +1428,7 @@ def test_obsolete_retry_is_closed_without_touching_observations(tmp_path):
             "SELECT status, lastError FROM ebayListingPerformanceRetries WHERE day='2026-09-10'"
         ).fetchone()
         after = conn.execute(
-            "SELECT ebayId, metric, value, quality FROM ebayListingMetricDays"
+            "SELECT ebayId, metric, value, quality FROM ebayListingDailyMetricsVertical"
         ).fetchall()
     assert october[0] == "reconciled"
     assert october[1] == error
@@ -1399,11 +1486,7 @@ def test_summary_counts_observed_listings_without_covering_the_errors(tmp_path):
     )
     initialize_performance_collection(database)
     with sqlite3.connect(database) as conn:
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-09-10', 'impressions', '7', 'observed', 'ebay_analytics', 1)"""
-        )
+        _metric(conn, "111", "2026-09-10", "impressions", "7", source="ebay_analytics")
         conn.execute(
             """INSERT INTO ebayListingTrafficDays (
                    shopId, marketplaceId, day, timeZone, periodStart, periodEnd, status, updated
@@ -1464,7 +1547,7 @@ def test_orders_sum_quantity_and_amount_per_listing(tmp_path):
     )
     assert stored == 1
     with sqlite3.connect(database) as conn:
-        rows = dict(conn.execute("SELECT metric, value FROM ebayListingMetricDays WHERE ebayId='111'").fetchall())
+        rows = dict(conn.execute("SELECT metric, value FROM ebayListingDailyMetricsVertical WHERE ebayId='111'").fetchall())
     assert rows["units_sold"] == "3"
     assert rows["sales_amount"] == "15.50"
 
@@ -1489,6 +1572,7 @@ def test_supplier_cost_and_comparable_price_keep_changes(tmp_path):
         comparables = conn.execute("SELECT price FROM ebayComparableOffers").fetchall()
     assert ("supplier_price", "4.20") in offers
     assert offers.count(("supplier_price", "4.20")) == 1
+    assert offers.count(("supplier_shipping", "1.00")) == 1
     assert ("supplier_price", "4.50") in offers
     assert comparables == [("19.99",)]
 
@@ -1547,23 +1631,40 @@ def test_local_snapshot_records_current_listing_and_supplier_cost_once(tmp_path)
                 categoryId TEXT, categoryName TEXT, imageUrl TEXT, remoteState TEXT
             );
             CREATE TABLE products (id INTEGER PRIMARY KEY, price TEXT);
-            CREATE TABLE supplierMonitorObservations (
-                productId INTEGER, shippingPrice TEXT, observedAt INTEGER
-            );
             INSERT INTO ebayDiscoveredListings VALUES
                 (1, '111', '12.50', 'Lamp', '15709', 'Trainers', 'https://example.invalid/a.jpg', 'active');
             INSERT INTO products VALUES (7, '4.20');
-            INSERT INTO supplierMonitorObservations VALUES (7, '1.00', 5);
             """)
+    assert record_supplier_offer(
+        7, price=None, shipping="0.75", observed_at=4,
+        source="supplier_monitor", database=database,
+    ) == ["supplier_shipping"]
+    assert record_supplier_offer(
+        7, price=None, shipping="1.00", observed_at=5,
+        source="supplier_monitor", database=database,
+    ) == ["supplier_shipping"]
     assert snapshot_known_state(observed_at=20, database=database) == {"listings": 1, "products": 1}
     assert snapshot_known_state(observed_at=30, database=database) == {"listings": 1, "products": 1}
     with sqlite3.connect(database) as conn:
         changes = conn.execute("SELECT COUNT(*) FROM ebayListingFieldChanges").fetchone()[0]
         offers = conn.execute("SELECT COUNT(*) FROM supplierOfferChanges").fetchone()[0]
-        prices = conn.execute("SELECT COUNT(*) FROM ebayListingMetricDays WHERE metric='sale_price'").fetchone()[0]
+        shipping = conn.execute(
+            """SELECT value FROM supplierOfferChanges
+               WHERE productId=7 AND field='supplier_shipping' ORDER BY observedAt"""
+        ).fetchall()
+        prices = conn.execute("SELECT COUNT(*) FROM ebayListingDailyMetricsVertical WHERE metric='sale_price'").fetchone()[0]
     assert changes == 4
-    assert offers == 2
+    assert offers == 3
+    assert shipping == [("0.75",), ("1.00",)]
     assert prices == 1
+
+
+def test_performance_collection_never_reads_supplier_monitor_observations():
+    from pathlib import Path
+    from projects.seller_workspace.services.ebay import performance_collection
+
+    source = Path(performance_collection.__file__).read_text(encoding="utf-8")
+    assert "supplierMonitorObservations" not in source
 
 
 def test_advertising_rate_uses_the_platform_setting_when_ebay_has_none(tmp_path):
@@ -1593,7 +1694,7 @@ def test_advertising_rate_uses_the_platform_setting_when_ebay_has_none(tmp_path)
             "SELECT ebayId, value, source FROM ebayListingFieldChanges WHERE field='ad_rate' ORDER BY ebayId"
         ).fetchall()
         metrics = conn.execute(
-            "SELECT ebayId, value, source FROM ebayListingMetricDays WHERE metric='ad_rate' ORDER BY ebayId"
+            "SELECT ebayId, value, source FROM ebayListingDailyMetricsVertical WHERE metric='ad_rate' ORDER BY ebayId"
         ).fetchall()
     assert changes == [("111", "13.2", "ebay_listing"), ("222", "2.0", "platform_fallback")]
     assert metrics == [("111", "13.2", "ebay_listing"), ("222", "2.0", "platform_fallback")]
@@ -1645,7 +1746,7 @@ def test_every_active_listing_is_covered_and_absence_stays_missing(tmp_path):
     assert result["errors"] == []
     with sqlite3.connect(database) as conn:
         rows = conn.execute(
-            "SELECT ebayId, metric, value, quality FROM ebayListingMetricDays ORDER BY ebayId, metric"
+            "SELECT ebayId, metric, value, quality FROM ebayListingDailyMetricsVertical ORDER BY ebayId, metric"
         ).fetchall()
     assert ("222", "impressions", None, "missing") in rows
     assert ("222", "views", None, "missing") in rows
@@ -1690,7 +1791,7 @@ def test_paris_morning_skips_the_open_american_day_and_keeps_a_closed_french_day
     assert seen == ["EBAY_FR"]
     assert french["trafficDays"][0]["status"] == "report_open"
     with sqlite3.connect(database) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM ebayListingMetricDays").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM ebayListingDailyMetricsVertical").fetchone()[0] == 0
         assert conn.execute("SELECT status FROM ebayListingTrafficDays").fetchone()[0] == "partial"
 
 
@@ -1766,6 +1867,7 @@ def test_traffic_is_requested_on_the_listing_marketplace(tmp_path):
 
 def test_traffic_follows_the_listings_of_each_shop(tmp_path):
     database = _database(tmp_path)
+    ensure_core_parent_tables(database, shop_ids=(1, 2))
     with sqlite3.connect(database) as conn:
         conn.execute("""
             CREATE TABLE ebayDiscoveredListings (
@@ -1885,11 +1987,7 @@ def test_daily_france_keeps_absence_history_and_a_second_run(tmp_path):
     upsert_discovered_listing(_observation(ebay_id="222", marketplace_id="EBAY_FR", currency="EUR", title="Autre"), observed_at=1, database=database)
     initialize_performance_collection(database)
     with sqlite3.connect(database) as conn:
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', '2026-10-09', 'impressions', '5', 'observed', 'ebay_analytics', 1)"""
-        )
+        _metric(conn, "111", "2026-10-09", "impressions", "5", source="ebay_analytics")
     moment = datetime(2026, 10, 11, 6, 20, tzinfo=timezone.utc)
     quota = TrafficQuota(state="KNOWN", windows=(RateWindow(limit=100, remaining=10, reset_at="", window=86400),))
     short = plan_daily_traffic(1, "EBAY_FR", moment, quota=quota, reserve=20, database=database)
@@ -1898,7 +1996,9 @@ def test_daily_france_keeps_absence_history_and_a_second_run(tmp_path):
     assert short["day"] == "2026-10-10"
     assert plan_daily_traffic(1, "EBAY_DE", moment, quota=quota, reserve=20, database=database)["calls"] == 0
     assert plan_daily_traffic(1, "EBAY_US", moment, quota=quota, reserve=20, database=database)["action"] == "skip"
-    assert plan_daily_traffic(1, "EBAY_GB", moment, quota=quota, reserve=20, database=database)["action"] == "skip"
+    uk = plan_daily_traffic(1, "EBAY_GB", moment, quota=quota, reserve=20, database=database)
+    assert uk["action"] == "skip"
+    assert uk["reason"] == "no active listings"
     calls = []
 
     class Client:
@@ -1928,7 +2028,7 @@ def test_daily_france_keeps_absence_history_and_a_second_run(tmp_path):
     assert len(calls) == 1
     with sqlite3.connect(database) as conn:
         rows = conn.execute(
-            "SELECT day, ebayId, metric, value, quality FROM ebayListingMetricDays ORDER BY day, ebayId, metric"
+            "SELECT day, ebayId, metric, value, quality FROM ebayListingDailyMetricsVertical ORDER BY day, ebayId, metric"
         ).fetchall()
     assert ("2026-10-09", "111", "impressions", "5", "observed") in rows
     assert ("2026-10-10", "111", "impressions", "2", "observed") in rows
@@ -1953,6 +2053,48 @@ def test_daily_france_keeps_absence_history_and_a_second_run(tmp_path):
     assert by_day["2026-10-09"]["totalImpressions"]["label"] != "5"
 
 
+def test_daily_uk_is_planned_for_the_latest_completed_london_day(tmp_path):
+    from datetime import datetime, timezone
+
+    from projects.seller_workspace.services.ebay.ebay_api_quota import RateWindow, TrafficQuota
+    from projects.seller_workspace.services.ebay.performance_collection import plan_daily_traffic
+
+    database = _database(tmp_path)
+    upsert_discovered_listing(
+        _observation(ebay_id="333", marketplace_id="EBAY_GB", currency="GBP"),
+        observed_at=1,
+        database=database,
+    )
+    moment = datetime(2026, 10, 11, 6, 20, tzinfo=timezone.utc)
+    quota = TrafficQuota(
+        state="KNOWN",
+        windows=(RateWindow(limit=100, remaining=100, reset_at="", window=86400),),
+    )
+
+    plan = plan_daily_traffic(
+        1, "EBAY_GB", moment, quota=quota, reserve=20, database=database,
+    )
+
+    assert plan["action"] == "allow"
+    assert plan["calls"] == 1
+    assert plan["day"] == "2026-10-10"
+    assert plan["dateRange"] == (
+        "[2026-10-10T00:00:00.000+01:00..2026-10-10T23:59:59.000+01:00]"
+    )
+    assert plan["metrics"] == [
+        "LISTING_IMPRESSION_TOTAL",
+        "LISTING_VIEWS_TOTAL",
+        "TOTAL_IMPRESSION_TOTAL",
+        "LISTING_IMPRESSION_SEARCH_RESULTS_PAGE",
+        "LISTING_IMPRESSION_STORE",
+        "LISTING_VIEWS_SOURCE_DIRECT",
+        "LISTING_VIEWS_SOURCE_OFF_EBAY",
+        "LISTING_VIEWS_SOURCE_OTHER_EBAY",
+        "LISTING_VIEWS_SOURCE_SEARCH_RESULTS_PAGE",
+        "LISTING_VIEWS_SOURCE_STORE",
+    ]
+
+
 def test_open_report_and_rate_limit_do_not_invent_a_complete_day(tmp_path, monkeypatch):
     from datetime import datetime, timezone
 
@@ -1975,7 +2117,7 @@ def test_open_report_and_rate_limit_do_not_invent_a_complete_day(tmp_path, monke
     assert opened["trafficDays"][0]["status"] == "report_open"
     with sqlite3.connect(database) as conn:
         assert conn.execute(
-            "SELECT COUNT(*) FROM ebayListingMetricDays WHERE metric IN ('impressions', 'views', 'total_impressions')"
+            "SELECT COUNT(*) FROM ebayListingDailyMetricsVertical WHERE metric IN ('impressions', 'views', 'total_impressions')"
         ).fetchone()[0] == 0
         assert conn.execute("SELECT status FROM ebayListingTrafficDays").fetchone()[0] == "partial"
     monkeypatch.setattr("projects.seller_workspace.services.ebay.performance_collection.TRAFFIC_BATCH", 1)
@@ -1999,7 +2141,7 @@ def test_open_report_and_rate_limit_do_not_invent_a_complete_day(tmp_path, monke
     assert stopped["rateLimited"] is True
     with sqlite3.connect(database) as conn:
         assert conn.execute(
-            """SELECT COUNT(*) FROM ebayListingMetricDays
+            """SELECT COUNT(*) FROM ebayListingDailyMetricsVertical
                WHERE metric IN ('impressions', 'views', 'total_impressions') AND quality='observed'"""
         ).fetchone()[0] == 0
         assert conn.execute("SELECT status FROM ebayListingTrafficDays").fetchone()[0] == "partial"
@@ -2047,7 +2189,7 @@ def test_unfinished_daily_france_is_retried_without_opening_backfill(tmp_path, m
     initialize_performance_collection(database)
     with sqlite3.connect(database) as conn:
         assert conn.execute(
-            "SELECT COUNT(*) FROM ebayListingMetricDays WHERE metric='impressions'"
+            "SELECT COUNT(*) FROM ebayListingDailyMetricsVertical WHERE metric='impressions'"
         ).fetchone()[0] == 0
         retry = conn.execute(
             "SELECT status, nextRetryAt FROM ebayListingDailyTrafficRetries WHERE marketplaceId='EBAY_FR'"
@@ -2128,7 +2270,7 @@ def test_unfinished_daily_france_is_retried_without_opening_backfill(tmp_path, m
             "SELECT status FROM ebayListingTrafficDays WHERE marketplaceId='EBAY_FR'"
         ).fetchone()[0] == "validated"
         assert conn.execute(
-            "SELECT value, quality FROM ebayListingMetricDays WHERE metric='impressions'"
+            "SELECT value, quality FROM ebayListingDailyMetricsVertical WHERE metric='impressions'"
         ).fetchone() == ("3", "observed")
         assert conn.execute(
             "SELECT status FROM ebayListingDailyTrafficRetries WHERE marketplaceId='EBAY_FR'"
@@ -2168,14 +2310,10 @@ def test_pilot_promotion_changes_status_only(tmp_path):
                        '2026-10-09T22:00:00.000Z', '2026-10-10T21:59:59.000Z',
                        '2026-10-11T07:30:50.152Z', 'pilot', 10)"""
         )
-        conn.execute(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated) VALUES
-               (1, '111', '2026-10-10', 'impressions', '2', 'observed', 'ebay_analytics', 10),
-               (1, '222', '2026-10-10', 'impressions', NULL, 'missing', 'ebay_analytics', 10)"""
-        )
+        _metric(conn, "111", "2026-10-10", "impressions", "2", source="ebay_analytics", updated=10)
+        _metric(conn, "222", "2026-10-10", "impressions", None, "missing", source="ebay_analytics", updated=10)
         before = conn.execute(
-            "SELECT ebayId, metric, value, quality FROM ebayListingMetricDays ORDER BY ebayId"
+            "SELECT ebayId, metric, value, quality FROM ebayListingDailyMetricsVertical ORDER BY ebayId"
         ).fetchall()
     promoted = promote_pilot_traffic_day(1, "EBAY_FR", "2026-10-10", now=20, database=database)
     assert promoted["promoted"] is True
@@ -2185,7 +2323,7 @@ def test_pilot_promotion_changes_status_only(tmp_path):
             "SELECT status, priorStatus, reportEnd FROM ebayListingTrafficDays"
         ).fetchone()
         after = conn.execute(
-            "SELECT ebayId, metric, value, quality FROM ebayListingMetricDays ORDER BY ebayId"
+            "SELECT ebayId, metric, value, quality FROM ebayListingDailyMetricsVertical ORDER BY ebayId"
         ).fetchall()
     assert status[0] == "validated"
     assert status[1] == "pilot"
@@ -2215,17 +2353,13 @@ def test_bounded_day_stays_out_of_the_validated_totals(tmp_path):
     )
     initialize_performance_collection(database)
     with sqlite3.connect(database) as conn:
-        conn.executemany(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, ?, '2026-10-09', ?, ?, 'observed', 'ebay_analytics', ?)""",
-            [
+        for ebay_id, metric, value, updated in [
                 ("111", "impressions", "8", 100),
                 ("111", "views", "2", 100),
                 ("222", "impressions", "3", 50),
                 ("222", "views", "1", 50),
-            ],
-        )
+            ]:
+            _metric(conn, ebay_id, "2026-10-09", metric, value, source="ebay_analytics", updated=updated)
         conn.executemany(
             """INSERT INTO ebayListingTrafficDays
                (shopId, marketplaceId, day, timeZone, periodStart, periodEnd, status, updated)
@@ -2236,7 +2370,7 @@ def test_bounded_day_stays_out_of_the_validated_totals(tmp_path):
             ],
         )
         before = conn.execute(
-            "SELECT ebayId, metric, value, quality, source, updated FROM ebayListingMetricDays ORDER BY ebayId, metric"
+            "SELECT ebayId, metric, value, quality, source, updated FROM ebayListingDailyMetricsVertical ORDER BY ebayId, metric"
         ).fetchall()
     moment = datetime(2026, 10, 12, 8, 0, tzinfo=timezone.utc)
     page = list_shop_day_performance(1, day="2026-10-09", database=database, now=moment)
@@ -2265,7 +2399,7 @@ def test_bounded_day_stays_out_of_the_validated_totals(tmp_path):
     assert month["coverageByMetric"]["impressions"]["observed"] == 0
     with sqlite3.connect(database) as conn:
         after = conn.execute(
-            "SELECT ebayId, metric, value, quality, source, updated FROM ebayListingMetricDays ORDER BY ebayId, metric"
+            "SELECT ebayId, metric, value, quality, source, updated FROM ebayListingDailyMetricsVertical ORDER BY ebayId, metric"
         ).fetchall()
         status = conn.execute(
             "SELECT status FROM ebayListingTrafficDays WHERE marketplaceId='EBAY_FR'"
@@ -2341,7 +2475,7 @@ def test_existing_ad_files_import_without_creating_a_report(tmp_path):
             )
         }
         fees = conn.execute(
-            "SELECT ebayId, day, value, quality FROM ebayListingMetricDays WHERE metric='ad_spend'"
+            "SELECT ebayId, day, value, quality FROM ebayListingDailyMetricsVertical WHERE metric='ad_spend'"
         ).fetchall()
     assert tasks[("2026-10-10", "EBAY_FR")] == ("succeeded", "")
     assert tasks[("2026-10-10", "EBAY_DE")] == ("succeeded", "")
@@ -2371,12 +2505,8 @@ def test_performance_opens_on_yesterdays_completed_french_day(tmp_path):
 
     initialize_performance_collection(database)
     with sqlite3.connect(database) as conn:
-        conn.executemany(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, '111', ?, 'title', 'Lamp', 'observed', 'test', 1)""",
-            [("2026-10-14",), ("2026-10-13",)],
-        )
+        _metric(conn, "111", "2026-10-14", "impressions", None, "missing")
+        _metric(conn, "111", "2026-10-13", "impressions", None, "missing")
     evening = datetime(2026, 10, 14, 16, 58, tzinfo=timezone.utc)
     morning = datetime(2026, 10, 14, 4, 20, tzinfo=timezone.utc)
     assert list_shop_day_performance(1, database=database, now=evening)["day"] == "2026-10-13"
@@ -2399,6 +2529,7 @@ def test_period_performance_aggregates_observed_days_and_scores_against_category
             _observation(
                 ebay_id=str(100 + index),
                 marketplace_id="EBAY_DE",
+                currency="EUR",
                 title=f"Product {index}",
                 category_id="same-category",
                 product_id=index + 1,
@@ -2408,6 +2539,11 @@ def test_period_performance_aggregates_observed_days_and_scores_against_category
         )
     initialize_performance_collection(database)
     with sqlite3.connect(database) as conn:
+        conn.execute("CREATE TABLE products (id INTEGER PRIMARY KEY, price TEXT, url TEXT)")
+        conn.executemany(
+            "INSERT INTO products VALUES (?, ?, 'https://www.vevor.de/p_1')",
+            [(index + 1, str(10 + index)) for index in range(5)],
+        )
         conn.execute(
             "CREATE TABLE trackings (productId INTEGER, available INTEGER, created INTEGER, updated INTEGER)"
         )
@@ -2433,12 +2569,7 @@ def test_period_performance_aggregates_observed_days_and_scores_against_category
                     ("units_sold", "1" if index >= 3 else "0"),
                     ("units_net", "1" if index >= 3 else "0"),
                 ):
-                    conn.execute(
-                        """INSERT INTO ebayListingMetricDays
-                           (shopId, ebayId, day, metric, value, quality, source, updated)
-                           VALUES (1, ?, ?, ?, ?, 'observed', 'test', 1)""",
-                        (str(100 + index), day, metric, value),
-                    )
+                    _metric(conn, str(100 + index), day, metric, value)
 
     context_loads = []
     original_context = performance_collection._listing_eligibility_context
@@ -2464,6 +2595,9 @@ def test_period_performance_aggregates_observed_days_and_scores_against_category
         "label": "2026-10-13–2026-10-14",
     }
     assert page["rows"][0]["impressions"]["label"] == "0"
+    assert page["rows"][0]["imageUrl"] == "https://example.invalid/a.jpg"
+    assert page["rows"][0]["supplierPrice"] == {"value": "10", "currency": "EUR"}
+    assert page["rows"][0]["ebayPrice"] == {"value": "12.50", "currency": "EUR"}
     assert page["rows"][0]["impressions"]["observedDays"] == 2
     assert page["rows"][0]["diagnosticScore"]["state"] == "partial"
     assert page["rows"][0]["diagnosticScore"]["partialLabel"] == "Visibilité (score partiel)"
@@ -2681,26 +2815,18 @@ def test_missing_traffic_stays_missing_even_when_the_listing_existed(tmp_path):
                (shopId, ebayId, marketplaceId, startTime, retrievedAt)
                VALUES (1, '333', 'EBAY_DE', '2026-10-01T10:00:00+02:00', 1)"""
         )
-        conn.executemany(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, ?, ?, ?, ?, 'observed', 'ebay_analytics', 1)""",
-            [
+        for ebay_id, metric_day, metric, value in [
                 ("111", "2026-10-12", "impressions", "0"),
                 ("111", "2026-10-12", "total_impressions", "3"),
                 ("111", "2026-10-12", "views", "0"),
-            ],
-        )
-        conn.executemany(
-            """INSERT INTO ebayListingMetricDays
-               (shopId, ebayId, day, metric, value, quality, source, updated)
-               VALUES (1, ?, '2026-10-13', ?, NULL, 'missing', 'ebay_analytics', 1)""",
-            [
+            ]:
+            _metric(conn, ebay_id, metric_day, metric, value, source="ebay_analytics")
+        for ebay_id, metric in [
                 (ebay_id, metric)
                 for ebay_id in ("111", "333")
                 for metric in ("impressions", "total_impressions", "views")
-            ],
-        )
+            ]:
+            _metric(conn, ebay_id, "2026-10-13", metric, None, "missing", source="ebay_analytics")
         conn.execute(
             """INSERT INTO ebayListingTrafficDays (
                    shopId, marketplaceId, day, timeZone, periodStart, periodEnd, status, updated
