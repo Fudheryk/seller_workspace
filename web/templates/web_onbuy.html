@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <title>OnBuy · Seller Workspace</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='web_auth.css') }}">
+    {% include "web_ui_boot.html" %}
+  </head>
+  <body class="dashboard-page onbuy-page" data-shop-id="{{ shop_id }}" data-shop-name="{{ shop_name }}">
+    <header class="app-header">
+      <a class="wordmark compact" href="{{ url_for('web_auth_api.dashboard_page') }}"><span class="shield" aria-hidden="true">◆</span><span>Seller Workspace</span></a>
+      <div class="account-actions"><span class="account-email">{{ user.email }}</span><button id="logoutButton" class="secondary-button" type="button">Log out</button></div>
+    </header>
+    <div class="workspace-shell">
+      <nav class="workspace-nav" aria-label="Main navigation">
+        <a href="{{ url_for('web_auth_api.shop_overview_page', shop_id=shop_id) }}">Overview</a>
+        <a href="{{ url_for('web_auth_api.listings_page', shop_id=shop_id) }}">Listings</a>
+        <a href="/shops/{{ shop_id }}/marketplaces/onbuy" aria-current="page">OnBuy</a>
+        <a href="{{ url_for('web_auth_api.review_page', shop_id=shop_id) }}">Review</a>
+        <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}">Aspects</a>
+        <a href="{{ url_for('web_auth_api.performance_page', shop_id=shop_id) }}">Performance</a>
+        <a href="{{ url_for('web_auth_api.alerts_page', shop_id=shop_id) }}">Alerte</a>
+        <a href="{{ url_for('web_auth_api.health_page', shop_id=shop_id) }}">Health</a>
+        <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}">Audit</a>
+        <a href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}">Settings</a>
+      </nav>
+      <main class="workspace-main onbuy-main">
+        <div class="page-heading">
+          <div><h1>OnBuy</h1><p>Shop #{{ shop_id }}{% if shop_name %} · {{ shop_name }}{% endif %} · United Kingdom</p></div>
+          <span class="channel-badge">OnBuy UK</span>
+        </div>
+
+        <section id="onbuyConnection" class="onbuy-connection-card" aria-live="polite">
+          <div><strong>Checking OnBuy connection…</strong><p>Local data remains available without API credentials.</p></div>
+        </section>
+
+        <div class="listing-tabs onbuy-tabs" role="tablist" aria-label="OnBuy views">
+          <button class="listing-tab active" type="button" role="tab" aria-selected="true" data-view="catalog">Catalogue et concurrence</button>
+          <button class="listing-tab" type="button" role="tab" aria-selected="false" data-view="offers">Mes offres</button>
+        </div>
+
+        <section class="onbuy-toolbar" aria-label="OnBuy filters">
+          <input id="onbuySearch" type="search" placeholder="Search product, SKU, OPC…" autocomplete="off">
+          <select id="onbuyStatus" aria-label="Status"><option value="all">All statuses</option></select>
+          <select id="onbuyPageSize" aria-label="Rows per page">
+            <option value="10">10 per page</option><option value="25" selected>25 per page</option>
+            <option value="50">50 per page</option><option value="100">100 per page</option>
+          </select>
+          <button id="onbuyPrimaryAction" class="secondary-button" type="button" data-local-action disabled>Discover selected</button>
+          <button id="onbuyCompetitionAction" class="secondary-button" type="button" data-local-action disabled>Refresh competition</button>
+        </section>
+
+        <p id="onbuyFeedback" class="form-feedback" role="status"></p>
+        <section class="table-card onbuy-table-card" aria-live="polite" aria-busy="false">
+          <div id="onbuyLoading" class="table-loading-state" hidden><span class="app-spinner" aria-hidden="true"></span><span>Loading OnBuy data…</span></div>
+          <div class="table-scroll"><table id="onbuyTable" class="onbuy-table"><thead></thead><tbody></tbody></table></div>
+          <div id="onbuyEmpty" class="empty-state" hidden>No data available for this view.</div>
+        </section>
+        <div class="listing-pagination onbuy-pagination">
+          <span id="onbuyRange">0–0 of 0</span>
+          <div><button id="onbuyPrevious" class="secondary-button" type="button" data-local-action aria-label="Previous page">←</button><select id="onbuyPage" aria-label="Page"></select><button id="onbuyNext" class="secondary-button" type="button" data-local-action aria-label="Next page">→</button></div>
+        </div>
+      </main>
+    </div>
+    {% include "web_ui_scripts.html" %}
+    <script src="{{ url_for('static', filename='web_onbuy.js') }}" defer></script>
+  </body>
+</html>

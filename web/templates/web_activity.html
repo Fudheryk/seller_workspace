@@ -15,10 +15,12 @@
       <nav class="workspace-nav" aria-label="Main navigation">
         <a href="{{ url_for('web_auth_api.shop_overview_page', shop_id=shop_id) }}">Overview</a>
         <a href="{{ url_for('web_auth_api.listings_page', shop_id=shop_id) }}">Listings</a>
+        <a href="/shops/{{ shop_id }}/marketplaces/onbuy">OnBuy</a>
         <a href="{{ url_for('web_auth_api.review_page', shop_id=shop_id) }}">Review</a>
         <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}">Aspects</a>
         <a href="{{ url_for('web_auth_api.performance_page', shop_id=shop_id) }}">Performance</a>
         <a href="{{ url_for('web_auth_api.alerts_page', shop_id=shop_id) }}">Alerte</a>
+        <a href="{{ url_for('web_auth_api.health_page', shop_id=shop_id) }}">Health</a>
         <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}" aria-current="page">Audit</a>
         <a href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}">Settings</a>
       </nav>
