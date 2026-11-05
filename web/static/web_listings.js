@@ -52,6 +52,7 @@ const markupUndoButton = document.querySelector("#markupUndoButton");
 const bulkRemovalDialog = document.querySelector("#bulkRemovalDialog");
 const bulkRemovalSummary = document.querySelector("#bulkRemovalSummary");
 const bulkRemovalConfirmation = document.querySelector("#bulkRemovalConfirmation");
+const bulkRemovalComment = document.querySelector("#bulkRemovalComment");
 const bulkRemovalFeedback = document.querySelector("#bulkRemovalFeedback");
 const confirmBulkRemoval = document.querySelector("#confirmBulkRemoval");
 const tabs = [...document.querySelectorAll(".listing-tab")];
@@ -72,6 +73,9 @@ const ignoredActions = document.querySelector("#ignoredActions");
 const restoreListingButton = document.querySelector("#restoreListingButton");
 const changeSourceButton = document.querySelector("#changeSourceButton");
 const cancelSourceChange = document.querySelector("#cancelSourceChange");
+const linkedSourceUrl = document.querySelector("#linkedSourceUrl");
+const saveSourceUrl = document.querySelector("#saveSourceUrl");
+const sourceUrlFeedback = document.querySelector("#sourceUrlFeedback");
 const pauseListingButton = document.querySelector("#pauseListingButton");
 const resumeListingButton = document.querySelector("#resumeListingButton");
 const warrantyDuration = document.querySelector("#warrantyDuration");
@@ -214,11 +218,7 @@ function applyStockDisplay(target, listing) {
 }
 
 function usesLastKnownSupplierCost(listing) {
-  return listing.supplierAvailable === false && listing.autoStockPredicted === true;
-}
-
-function hidesListingEconomics(listing) {
-  return listing.supplierAvailable === false && listing.autoStockPredicted !== true;
+  return listing.supplierAvailable === false;
 }
 
 function money(value) {
@@ -391,6 +391,25 @@ function fillMoneyDisplay(container, value, currency, equivalent) {
   appendEurEquivalent(container, equivalent);
 }
 
+function appendPriceComparison(container, listing, ebayPrice) {
+  const supplierValue = parseDecimal(listing.sourceCost?.value);
+  const ebayValue = parseDecimal(ebayPrice);
+  if (!Number.isFinite(supplierValue) || supplierValue <= 0 || !Number.isFinite(ebayValue)) return;
+  const detail = document.createElement("small");
+  detail.className = "price-comparison";
+  const difference = Math.abs(ebayValue - supplierValue).toLocaleString(
+    "fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+  );
+  const multiplier = (ebayValue / supplierValue).toLocaleString(
+    "fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+  );
+  detail.textContent = `Δ ${difference} · ×${multiplier}`;
+  detail.title = listing.supplierAvailable === false
+    ? "Calculé avec le dernier prix fournisseur connu"
+    : "Écart entre le prix eBay et le prix fournisseur";
+  container.append(detail);
+}
+
 function scaledEurEquivalent(value, originalValue, equivalent) {
   const amount = parseDecimal(value);
   const original = parseDecimal(originalValue);
@@ -533,12 +552,14 @@ function fillPriceCell(cell, listing) {
   const currency = listing.currency || listing.sourceCost?.currency || "";
   if (!listing.markup?.editable) {
     fillMoneyDisplay(cell, price, currency, listing.priceEurEquivalent);
+    appendPriceComparison(cell, listing, price);
     return;
   }
   const rest = document.createElement("button");
   rest.type = "button";
   rest.className = "price-rest";
   fillMoneyDisplay(rest, price, currency, listing.priceEurEquivalent);
+  appendPriceComparison(rest, listing, price);
   rest.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -572,6 +593,7 @@ function openInlineMarkupEditor(cell, listing) {
               listing.priceEurEquivalent
             )
           );
+          appendPriceComparison(rest, listing, preview);
         }
       }
     },
@@ -984,18 +1006,14 @@ function render(payload) {
     }
     fillMarketplace(row.querySelector(".marketplace"), listing.marketplaceId);
     const costCell = row.querySelector(".cost");
-    if (hidesListingEconomics(listing)) {
-      costCell.textContent = "—";
-    } else {
-      fillMoneyDisplay(
-        costCell,
-        listing.sourceCost?.value,
-        listing.sourceCost?.currency,
-        listing.sourceCost?.eurEquivalent
-      );
-      if (usesLastKnownSupplierCost(listing) && listing.sourceCost?.value) {
-        costCell.title = "Dernier prix fournisseur connu";
-      }
+    fillMoneyDisplay(
+      costCell,
+      listing.sourceCost?.value,
+      listing.sourceCost?.currency,
+      listing.sourceCost?.eurEquivalent
+    );
+    if (usesLastKnownSupplierCost(listing) && listing.sourceCost?.value) {
+      costCell.title = "Dernier prix fournisseur connu";
     }
     fillMarkupCell(row.querySelector(".markup"), listing);
     fillPriceCell(row.querySelector(".price"), listing);
@@ -1146,6 +1164,7 @@ function updateBulkSelection() {
 function showBulkRemovalConfirmation() {
   bulkRemovalSummary.textContent = `${selectedItems.size} listing(s) will be ended on eBay.`;
   bulkRemovalConfirmation.value = "";
+  bulkRemovalComment.value = "";
   bulkRemovalFeedback.textContent = "";
   bulkRemovalDialog.showModal();
   bulkRemovalConfirmation.focus();
@@ -1154,6 +1173,12 @@ function showBulkRemovalConfirmation() {
 async function removeSelectedListings() {
   if (bulkRemovalConfirmation.value !== "DELETE") {
     bulkRemovalFeedback.textContent = "Type DELETE exactly to confirm.";
+    return;
+  }
+  if (["RequireCompliance", "OtherListingError"].includes(bulkRemovalReason.value)
+      && !bulkRemovalComment.value.trim()) {
+    bulkRemovalFeedback.textContent = "Add an operator note for this reason.";
+    bulkRemovalComment.focus();
     return;
   }
   confirmBulkRemoval.disabled = true;
@@ -1167,6 +1192,7 @@ async function removeSelectedListings() {
         shopId,
         itemIds: [...selectedItems],
         reason: bulkRemovalReason.value,
+        operatorComment: bulkRemovalComment.value.trim(),
         confirmation: "DELETE",
       }),
     });
@@ -1208,7 +1234,7 @@ function openListingDetail(listing) {
     }
   }
   const detailCost = document.querySelector("#detailCost");
-  detailCost.textContent = !hidesListingEconomics(listing) && listing.sourceCost
+  detailCost.textContent = listing.sourceCost
     ? `${money(listing.sourceCost)}${listing.sourceCost.eurEquivalent?.value ? ` · ≈ ${listing.sourceCost.eurEquivalent.value} EUR` : ""}`
     : "—";
   detailCost.title = usesLastKnownSupplierCost(listing) && listing.sourceCost?.value
@@ -1309,6 +1335,11 @@ function openListingDetail(listing) {
     const sourceLink = document.querySelector("#linkedSourceLink");
     sourceLink.hidden = !listing.source.sourceUrl;
     if (listing.source.sourceUrl) sourceLink.href = listing.source.sourceUrl;
+    linkedSourceUrl.value = listing.source.sourceUrl || "";
+    linkedSourceUrl.disabled = Boolean(listing.updatesBlocked || historical);
+    saveSourceUrl.disabled = true;
+    sourceUrlFeedback.textContent = "";
+    sourceUrlFeedback.className = "form-feedback";
     const check = listing.sourceCheck;
     const statusEl = document.querySelector("#sourceCheckStatus");
     const operational = Boolean(check && ["pending", "running", "retrying", "failed"].includes(check.status));
@@ -1338,6 +1369,54 @@ function openListingDetail(listing) {
   document.body.classList.add("detail-open");
   if (canAssociate) loadCandidates();
   closeDetail.focus();
+}
+
+async function saveLinkedSourceUrl() {
+  if (!selectedListing?.source) return;
+  const sourceUrl = linkedSourceUrl.value.trim();
+  if (!sourceUrl) {
+    sourceUrlFeedback.textContent = "Enter the supplier product URL.";
+    sourceUrlFeedback.className = "form-feedback error";
+    return;
+  }
+  if (sourceUrl === selectedListing.source.sourceUrl) return;
+  const confirmed = window.confirm(
+    "Use this supplier URL? If it already belongs to a catalog product, only the listing association will be updated. No eBay update will be sent."
+  );
+  if (!confirmed) return;
+  saveSourceUrl.disabled = true;
+  sourceUrlFeedback.textContent = "Updating the URL and scheduling a supplier check…";
+  sourceUrlFeedback.className = "form-feedback";
+  try {
+    const response = await fetch("/api/shops/listings/source-url", {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        shopId,
+        ebayId: selectedListing.ebayId,
+        sourceUrl,
+        confirm: true,
+      }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Unable to update the supplier URL.");
+    selectedListing.source.sourceUrl = result.source.sourceUrl;
+    linkedSourceUrl.value = result.source.sourceUrl;
+    document.querySelector("#linkedSourceLink").href = result.source.sourceUrl;
+    sourceUrlFeedback.textContent = result.source.action === "association_updated"
+      ? `Association updated to existing product ${result.source.targetReference}. The product URL was not duplicated and eBay was not modified.`
+      : (result.source.changed
+        ? "Supplier URL updated. A fresh check is queued; eBay was not modified."
+        : "This supplier URL is already current. No action was necessary.");
+    sourceUrlFeedback.className = "form-feedback success";
+    await loadListings();
+  } catch (error) {
+    sourceUrlFeedback.textContent = error.message;
+    sourceUrlFeedback.className = "form-feedback error";
+  } finally {
+    saveSourceUrl.disabled = linkedSourceUrl.value.trim() === selectedListing?.source?.sourceUrl;
+  }
 }
 
 function formatTimestamp(value, emptyLabel) {
@@ -1756,7 +1835,8 @@ function clearListingBulkSelection() {
 
 async function refreshListingsFromEbay() {
   refreshListings.disabled = true;
-  refreshListingsStatus.textContent = "Synchronisation en cours…";
+  refreshListingsStatus.classList.remove("success");
+  refreshListingsStatus.textContent = "Actualisation eBay mise en file d’attente…";
   try {
     const response = await fetch("/api/shops/listings/refresh", {
       method: "POST",
@@ -1765,10 +1845,30 @@ async function refreshListingsFromEbay() {
       body: JSON.stringify({ shopId }),
     });
     if (response.status === 401) { window.location.replace("/login"); return; }
-    const result = await response.json().catch(() => ({}));
+    let result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || `Erreur eBay HTTP ${response.status}`);
+    while (["queued", "running"].includes(result.status)) {
+      refreshListingsStatus.textContent = result.status === "queued"
+        ? "Actualisation eBay mise en file d’attente…"
+        : "Actualisation eBay en cours en arrière-plan…";
+      await new Promise((resolve) => window.setTimeout(resolve, 2500));
+      const statusResponse = await fetch(
+        `/api/shops/listings/refresh?shopId=${encodeURIComponent(shopId)}&jobId=${encodeURIComponent(result.jobId)}`,
+        { credentials: "same-origin" },
+      );
+      if (statusResponse.status === 401) { window.location.replace("/login"); return; }
+      const statusResult = await statusResponse.json().catch(() => ({}));
+      if (!statusResponse.ok) {
+        throw new Error(statusResult.error || `Erreur eBay HTTP ${statusResponse.status}`);
+      }
+      result = statusResult;
+    }
+    if (result.status === "failed") {
+      throw new Error(result.error || "L’actualisation depuis eBay a échoué.");
+    }
     offset = 0;
     await loadListings();
+    refreshListingsStatus.classList.add("success");
     refreshListingsStatus.textContent =
       `${result.activeListings} annonce(s) active(s) · ${result.removedStaleListings} ancienne(s) entrée(s) retirée(s).`;
   } catch (error) {
@@ -1992,6 +2092,11 @@ restockAlertEnabled.addEventListener("change", saveRestockAlert);
 saveStockMode.addEventListener("click", saveDetailStockMode);
 changeSourceButton.addEventListener("click", startSourceChange);
 cancelSourceChange.addEventListener("click", stopSourceChange);
+linkedSourceUrl.addEventListener("input", () => {
+  saveSourceUrl.disabled = linkedSourceUrl.disabled || !linkedSourceUrl.value.trim()
+    || linkedSourceUrl.value.trim() === selectedListing?.source?.sourceUrl;
+});
+saveSourceUrl.addEventListener("click", saveLinkedSourceUrl);
 closeDetail.addEventListener("click", hideListingDetail);
 backdrop.addEventListener("click", hideListingDetail);
 document.addEventListener("keydown", (event) => {

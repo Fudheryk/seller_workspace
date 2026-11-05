@@ -1,7 +1,11 @@
 import sqlite3
 from types import SimpleNamespace
 
+import pytest
+
 import projects.seller_workspace.services.ebay.listing_removal as removal
+from projects.seller_workspace.services.ebay.listing.models import ListingContractError
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 def test_low_availability_keeps_the_business_reason_in_audit(tmp_path, monkeypatch):
@@ -17,10 +21,33 @@ def test_low_availability_keeps_the_business_reason_in_audit(tmp_path, monkeypat
         lambda *args, **kwargs: events.append(kwargs),
     )
 
-    removal._record_local_removals(1, ["123"], "LowAvailability", tmp_path / "removal.db")
+    database = tmp_path / "removal.db"
+    ensure_core_parent_tables(database, shop_ids=(1,))
+    removal._record_local_removals(1, ["123"], "LowAvailability", database)
 
     assert events[0]["after"]["endingReason"] == "LowAvailability"
     assert events[0]["details"]["ebayEndingReason"] == "NotAvailable"
+
+
+def test_low_visibility_keeps_the_business_reason_in_audit(tmp_path, monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        removal,
+        "purge_ended_listing_references",
+        lambda *args, **kwargs: {"removed": True},
+    )
+    monkeypatch.setattr(
+        removal,
+        "record_activity_event",
+        lambda *args, **kwargs: events.append(kwargs),
+    )
+
+    database = tmp_path / "removal.db"
+    ensure_core_parent_tables(database, shop_ids=(1,))
+    removal._record_local_removals(1, ["124"], "LowVisibility", database)
+
+    assert events[0]["after"]["endingReason"] == "LowVisibility"
+    assert events[0]["details"]["ebayEndingReason"] == "OtherListingError"
 
 
 def test_cost_too_high_keeps_the_business_reason_in_audit(tmp_path, monkeypatch):
@@ -36,7 +63,9 @@ def test_cost_too_high_keeps_the_business_reason_in_audit(tmp_path, monkeypatch)
         lambda *args, **kwargs: events.append(kwargs),
     )
 
-    removal._record_local_removals(1, ["456"], "CostTooHigh", tmp_path / "removal.db")
+    database = tmp_path / "removal.db"
+    ensure_core_parent_tables(database, shop_ids=(1,))
+    removal._record_local_removals(1, ["456"], "CostTooHigh", database)
 
     assert events[0]["after"]["endingReason"] == "CostTooHigh"
     assert events[0]["details"]["ebayEndingReason"] == "NotAvailable"
@@ -55,14 +84,33 @@ def test_require_compliance_keeps_the_business_reason_in_audit(tmp_path, monkeyp
         lambda *args, **kwargs: events.append(kwargs),
     )
 
-    removal._record_local_removals(1, ["789"], "RequireCompliance", tmp_path / "removal.db")
+    database = tmp_path / "removal.db"
+    ensure_core_parent_tables(database, shop_ids=(1,))
+    removal._record_local_removals(1, ["789"], "RequireCompliance", database)
 
     assert events[0]["after"]["endingReason"] == "RequireCompliance"
     assert events[0]["details"]["ebayEndingReason"] == "OtherListingError"
 
 
+def test_require_compliance_requires_an_operator_comment_before_any_lookup(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        removal,
+        "get_shop_connection",
+        lambda *args, **kwargs: pytest.fail("shop lookup must not run"),
+    )
+
+    with pytest.raises(ListingContractError, match="operator comment is required"):
+        removal.remove_shop_listings(
+            1,
+            ["123"],
+            "RequireCompliance",
+            database=tmp_path / "removal.db",
+        )
+
+
 def test_bulk_removal_routes_trading_and_inventory_and_updates_local_view(tmp_path, monkeypatch):
     database = tmp_path / "removal.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     with sqlite3.connect(database) as conn:
         conn.executescript(
             """
@@ -131,6 +179,7 @@ def test_bulk_removal_routes_trading_and_inventory_and_updates_local_view(tmp_pa
 
 def test_bulk_removal_rejects_inactive_or_unknown_items_without_api_calls(tmp_path, monkeypatch):
     database = tmp_path / "removal.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     with sqlite3.connect(database) as conn:
         conn.executescript(
             """
@@ -161,6 +210,7 @@ def test_bulk_removal_rejects_inactive_or_unknown_items_without_api_calls(tmp_pa
 
 def test_bulk_removal_recovers_legacy_australian_marketplace(tmp_path, monkeypatch):
     database = tmp_path / "removal.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     with sqlite3.connect(database) as conn:
         conn.executescript(
             """

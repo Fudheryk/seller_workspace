@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,7 @@ from projects.seller_workspace.services.ebay.service import get_ebay_marketplace
 ENDING_REASON_TO_EBAY = {
     "NotAvailable": "NotAvailable",
     "Ineffective": "OtherListingError",
+    "LowVisibility": "OtherListingError",
     "LowAvailability": "NotAvailable",
     "CostTooHigh": "NotAvailable",
     "RequireCompliance": "OtherListingError",
@@ -49,6 +51,7 @@ def remove_shop_listings(
     item_ids,
     reason: str,
     *,
+    operator_comment: str = "",
     database: str | Path = DATABASE,
 ) -> ListingRemovalResult:
     """End selected active listings through their authoritative API model."""
@@ -58,13 +61,16 @@ def remove_shop_listings(
         raise ListingContractError("select between 1 and 50 numeric eBay Item IDs")
     if reason not in ENDING_REASONS:
         raise ListingContractError("unsupported eBay listing ending reason")
+    comment = str(operator_comment or "").strip()
+    if reason in {"RequireCompliance", "OtherListingError"} and not comment:
+        raise ListingContractError("an operator comment is required for this ending reason")
     ebay_reason = ENDING_REASON_TO_EBAY[reason]
     connection = get_shop_connection(shop_id, database=str(database))
     if connection is None:
         raise ListingContractError("this shop has no connected eBay account")
 
     placeholders = ",".join("?" for _ in values)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             f"""
             SELECT ebayId, marketplaceId, apiModel, remoteState, currency
@@ -130,7 +136,7 @@ def remove_shop_listings(
         ended.append(item_id)
         calls += 1
 
-    _record_local_removals(shop_id, ended, reason, database)
+    _record_local_removals(shop_id, ended, reason, database, operator_comment=comment)
     return ListingRemovalResult(tuple(ended), errors, calls)
 
 
@@ -147,7 +153,9 @@ def _removal_marketplace(marketplace_id: str, currency: str) -> str:
     return marketplace_id
 
 
-def _record_local_removals(shop_id: int, item_ids: list[str], reason: str, database) -> None:
+def _record_local_removals(
+    shop_id: int, item_ids: list[str], reason: str, database, *, operator_comment: str = ""
+) -> None:
     for item_id in item_ids:
         archive_listing(
             shop_id,
@@ -157,6 +165,7 @@ def _record_local_removals(shop_id: int, item_ids: list[str], reason: str, datab
             reason_text={
                 "NotAvailable": "Items are no longer available",
                 "Ineffective": "Ineffective product (many impressions, no views)",
+                "LowVisibility": "Ineffective product (few impressions, no views)",
                 "LowAvailability": "Low availability (frequently unavailable)",
                 "CostTooHigh": "Cost too high",
                 "RequireCompliance": "Require compliance",
@@ -164,6 +173,7 @@ def _record_local_removals(shop_id: int, item_ids: list[str], reason: str, datab
                 "Incorrect": "Incorrect price or information",
                 "LostOrBroken": "Items are lost or broken",
             }.get(reason, reason),
+            details={"operatorComment": operator_comment} if operator_comment else {},
             database=database,
         )
         cleanup = purge_ended_listing_references(shop_id, item_id, database=database)
@@ -186,6 +196,7 @@ def _record_local_removals(shop_id: int, item_ids: list[str], reason: str, datab
                 "cleanup": cleanup,
                 "ebayEndingReason": ENDING_REASON_TO_EBAY[reason],
                 "history": history,
+                "operatorComment": operator_comment,
             },
             database=database,
         )

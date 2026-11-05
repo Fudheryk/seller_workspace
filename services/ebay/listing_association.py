@@ -3,20 +3,37 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import re
+import time
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 from projects.seller_workspace.services.ebay.activity import record_activity_event
 from projects.seller_workspace.services.ebay.discovered_listings import (
     get_discovered_listing,
     reconcile_discovered_listing_links,
 )
 from projects.seller_workspace.services.ebay.listing.models import ListingContractError
+from projects.seller_workspace.services.ebay.listing.amazon_source import (
+    canonicalize_amazon_product_url,
+)
+from projects.seller_workspace.services.ebay.listing.aliexpress_source import (
+    canonicalize_aliexpress_product_url,
+)
+from projects.seller_workspace.services.ebay.listing.source_adapters.registry import (
+    resolve_source_adapter,
+)
+from projects.seller_workspace.services.ebay.listing.vevor_source import (
+    canonicalize_vevor_product_url,
+)
 from projects.seller_workspace.services.ebay.listing.shop_pricing import get_shop_listing_pricing
 from projects.seller_workspace.services.ebay.listing_pricing import stamp_listing_with_shop_default
 from projects.seller_workspace.services.ebay.listing_protection import get_listing_protection
 from projects.seller_workspace.services.ebay.initial_scrape import (
     initialize_initial_scrape_schema,
     schedule_initial_scrape,
+)
+from projects.seller_workspace.services.supplier_monitor.repository import (
+    initialize_schema as initialize_supplier_monitor_schema,
+    target_country_for_url,
 )
 
 CONFIRMED_ASSOCIATION_SOURCES = ("seller_web", "extension", "publication")
@@ -39,7 +56,7 @@ _SHOP_PRODUCT_UNIQUE_PATTERN = re.compile(
 
 def initialize_confirmed_listing_associations(database: str | Path = DATABASE) -> None:
     _migrate_listing_links_for_multiple_marketplaces(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         names = {
             str(row[0])
             for row in conn.execute(
@@ -66,7 +83,7 @@ def _migrate_listing_links_for_multiple_marketplaces(database: str | Path) -> No
     database_path = Path(database)
     if not database_path.exists():
         return
-    with sqlite3.connect(database_path) as conn:
+    with connect_database(database_path) as conn:
         table_rows = conn.execute(
             "SELECT name, sql FROM sqlite_master WHERE type='table' "
             "AND name IN ('listings', 'ebayConfirmedListingAssociations')"
@@ -91,7 +108,7 @@ def _migrate_listing_links_for_multiple_marketplaces(database: str | Path) -> No
 
     if database_path.resolve() == Path(DATABASE).resolve():
         backup_sqlite_database(database_path, "projects/seller_workspace/runtime/backups/ebay-listing-schema")
-    with sqlite3.connect(database_path) as conn:
+    with connect_database(database_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         if needs_listings:
             dependent_views = conn.execute(
@@ -249,6 +266,35 @@ class ConfirmedListingAssociation:
         }
 
 
+@dataclass(frozen=True)
+class UpdatedProductSourceUrl:
+    shop_id: int
+    ebay_id: str
+    product_id: int
+    provider: str
+    previous_url: str
+    source_url: str
+    changed: bool
+    supplier_check_queued: bool
+    action: str = "url_updated"
+    target_reference: str | None = None
+
+    def to_dict(self) -> dict:
+        return {
+            "shopId": self.shop_id,
+            "ebayId": self.ebay_id,
+            "productId": self.product_id,
+            "provider": self.provider,
+            "previousUrl": self.previous_url,
+            "sourceUrl": self.source_url,
+            "changed": self.changed,
+            "supplierCheckQueued": self.supplier_check_queued,
+            "action": self.action,
+            "targetReference": self.target_reference,
+            "ebayWritePerformed": False,
+        }
+
+
 def list_existing_product_candidates(
     shop_id: int,
     ebay_id: str,
@@ -298,7 +344,7 @@ def list_existing_product_candidates(
         pattern = f"%{normalized_search}%"
         params.extend([pattern, pattern, pattern, pattern])
     params.append(limit)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             f"""
             SELECT DISTINCT product.id, product.reference, product.title, product.url,
@@ -366,7 +412,7 @@ def confirm_existing_product_association(
     if pricing is None:
         raise ListingContractError("shop default margin is missing")
     initialize_confirmed_listing_associations(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         product = conn.execute(
             """
@@ -486,7 +532,7 @@ def change_existing_listing_source(
         return _association_result(shop_id, normalized_ebay_id, product_id, False, database)
     initialize_confirmed_listing_associations(database)
     initialize_initial_scrape_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         product = conn.execute(
             """
@@ -560,11 +606,409 @@ def change_existing_listing_source(
     return result
 
 
+def update_listing_product_source_url(
+    shop_id: int,
+    ebay_id: str,
+    source_url: str,
+    *,
+    now: int | None = None,
+    database: str | Path = DATABASE,
+) -> UpdatedProductSourceUrl:
+    """Correct the URL of the product already linked to an eBay listing.
+
+    The operation is local: it never writes to eBay.  Stale Supplier Monitor
+    work is closed before a fresh browser check is queued, so an observation
+    captured from the previous URL cannot overwrite the corrected product.
+    """
+
+    normalized_ebay_id = str(ebay_id or "").strip()
+    if shop_id <= 0 or not normalized_ebay_id.isdigit():
+        raise ListingContractError("shopId and numeric ebayId are required")
+    provider, canonical_url = _canonical_product_source_url(source_url)
+    listing = get_discovered_listing(shop_id, normalized_ebay_id, database=database)
+    if listing is None or listing.product_id is None or listing.link_status != "linked":
+        raise ListingContractError("this eBay listing has no linked supplier product")
+    if listing.remote_state != "active":
+        raise ListingContractError("ended or missing eBay listings cannot change supplier URL")
+    if get_listing_protection(shop_id, normalized_ebay_id, database=database) is not None:
+        raise ListingContractError("this isolated eBay listing cannot change supplier URL")
+
+    initialize_confirmed_listing_associations(database)
+    initialize_supplier_monitor_schema(database)
+    timestamp = int(time.time()) if now is None else int(now)
+    queued = False
+    with connect_database(database) as conn:
+        current_product = conn.execute(
+            """
+            SELECT product.url
+            FROM products product
+            JOIN catalogProduct catalogProduct ON catalogProduct.productId=product.id
+            JOIN catalogs catalog ON catalog.id=catalogProduct.catalogId
+            WHERE catalog.shopId=? AND product.id=?
+            """,
+            (shop_id, listing.product_id),
+        ).fetchone()
+        duplicate_product = conn.execute(
+            """
+            SELECT product.id, product.reference
+            FROM products product
+            JOIN catalogProduct catalogProduct ON catalogProduct.productId=product.id
+            JOIN catalogs catalog ON catalog.id=catalogProduct.catalogId
+            WHERE catalog.shopId=? AND product.id<>? AND product.url=?
+            ORDER BY product.id LIMIT 1
+            """,
+            (shop_id, listing.product_id, canonical_url),
+        ).fetchone()
+    if current_product is None:
+        raise ListingContractError("linked product does not belong to this shop catalog")
+    previous_url = str(current_product[0] or "").strip()
+    if previous_url:
+        previous_provider, _ = _canonical_product_source_url(previous_url)
+        if previous_provider != provider:
+            raise ListingContractError(
+                "supplier cannot be changed by editing the URL; use Change source"
+            )
+    if duplicate_product is not None:
+        return _associate_listing_to_existing_url_product(
+            listing=listing,
+            shop_id=shop_id,
+            ebay_id=normalized_ebay_id,
+            current_product_id=listing.product_id,
+            target_product_id=int(duplicate_product[0]),
+            target_reference=str(duplicate_product[1]),
+            provider=provider,
+            previous_url=previous_url,
+            canonical_url=canonical_url,
+            timestamp=timestamp,
+            database=database,
+        )
+
+    with connect_database(database) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        product = conn.execute(
+            """
+            SELECT product.url
+            FROM products product
+            JOIN catalogProduct catalogProduct ON catalogProduct.productId=product.id
+            JOIN catalogs catalog ON catalog.id=catalogProduct.catalogId
+            WHERE catalog.shopId=? AND product.id=?
+            """,
+            (shop_id, listing.product_id),
+        ).fetchone()
+        if product is None:
+            raise ListingContractError("linked product does not belong to this shop catalog")
+        previous_url = str(product[0] or "").strip()
+        if previous_url:
+            previous_provider, _ = _canonical_product_source_url(previous_url)
+            if previous_provider != provider:
+                raise ListingContractError(
+                    "supplier cannot be changed by editing the URL; use Change source"
+                )
+        duplicate = conn.execute(
+            """
+            SELECT product.reference,
+                   (SELECT GROUP_CONCAT(CAST(listing.ebayId AS TEXT), ', ')
+                    FROM listings listing
+                    JOIN ebayDiscoveredListings discovered
+                      ON discovered.shopId=listing.shopId
+                     AND discovered.ebayId=CAST(listing.ebayId AS TEXT)
+                    WHERE listing.productId=product.id
+                      AND discovered.remoteState='active')
+            FROM products product
+            JOIN catalogProduct catalogProduct ON catalogProduct.productId=product.id
+            JOIN catalogs catalog ON catalog.id=catalogProduct.catalogId
+            WHERE catalog.shopId=? AND product.id<>? AND product.url=?
+            LIMIT 1
+            """,
+            (shop_id, listing.product_id, canonical_url),
+        ).fetchone()
+        if duplicate is not None:
+            active_items = f"; active eBay Item(s): {duplicate[1]}" if duplicate[1] else ""
+            raise ListingContractError(
+                f"this supplier URL is already used by product {duplicate[0]}{active_items}"
+            )
+        if previous_url == canonical_url:
+            return UpdatedProductSourceUrl(
+                shop_id,
+                normalized_ebay_id,
+                listing.product_id,
+                provider,
+                previous_url,
+                canonical_url,
+                False,
+                False,
+            )
+
+        active_job_ids = [
+            int(row[0])
+            for row in conn.execute(
+                """
+                SELECT id FROM supplierMonitorJobs
+                WHERE productId=? AND IFNULL(jobKind, 'catalog')='catalog'
+                  AND status IN ('queued', 'leased', 'received', 'needs_action')
+                """,
+                (listing.product_id,),
+            ).fetchall()
+        ]
+        if active_job_ids:
+            placeholders = ",".join("?" for _ in active_job_ids)
+            conn.execute(
+                f"""
+                UPDATE supplierMonitorObservations
+                SET applyStatus='failed', appliedAt=?,
+                    applyError='supplier URL replaced by operator'
+                WHERE applyStatus='pending' AND jobId IN ({placeholders})
+                """,
+                (timestamp, *active_job_ids),
+            )
+            conn.execute(
+                f"""
+                UPDATE supplierMonitorJobs
+                SET status='failed', completedAt=?, updated=?, workerId=NULL,
+                    correlationId=NULL, ticketHash=NULL, leaseExpiresAt=NULL,
+                    retryAt=NULL, lastErrorCode='SOURCE_URL_REPLACED',
+                    lastErrorMessage='Supplier URL replaced by operator'
+                WHERE id IN ({placeholders})
+                """,
+                (timestamp, timestamp, *active_job_ids),
+            )
+        updated = conn.execute(
+            "UPDATE products SET url=?, updated=? WHERE id=? AND url=?",
+            (canonical_url, timestamp, listing.product_id, previous_url),
+        )
+        if updated.rowcount != 1:
+            raise ListingContractError("supplier URL changed concurrently; reload and retry")
+
+        target_country = target_country_for_url(canonical_url)
+        if provider in {"vevor", "amazon"} and target_country:
+            conn.execute(
+                """
+                INSERT INTO supplierMonitorJobs (
+                    productId, shopId, provider, targetCountry, sourceUrl,
+                    sourceUpdatedAt, status, created, updated
+                ) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                """,
+                (
+                    listing.product_id,
+                    shop_id,
+                    provider,
+                    target_country,
+                    canonical_url,
+                    timestamp,
+                    timestamp,
+                    timestamp,
+                ),
+            )
+            queued = True
+
+    schedule_initial_scrape(
+        shop_id,
+        listing.product_id,
+        reason="supplier_url_changed",
+        now=timestamp,
+        database=database,
+    )
+    record_activity_event(
+        shop_id,
+        "association",
+        "supplier_url_changed",
+        "Supplier product URL changed",
+        subject_type="ebay_listing",
+        subject_id=normalized_ebay_id,
+        marketplace_id=listing.marketplace_id,
+        source="seller_web",
+        actor="user",
+        before={"productId": listing.product_id, "sourceUrl": previous_url},
+        after={"productId": listing.product_id, "sourceUrl": canonical_url},
+        details={
+            "provider": provider,
+            "supplierCheckQueued": queued,
+            "ebayWritePerformed": False,
+        },
+        source_key=(
+            f"supplier_url_changed:{shop_id}:{normalized_ebay_id}:"
+            f"{listing.product_id}:{timestamp}"
+        ),
+        database=database,
+    )
+    return UpdatedProductSourceUrl(
+        shop_id,
+        normalized_ebay_id,
+        listing.product_id,
+        provider,
+        previous_url,
+        canonical_url,
+        True,
+        queued,
+    )
+
+
+def _associate_listing_to_existing_url_product(
+    *,
+    listing,
+    shop_id: int,
+    ebay_id: str,
+    current_product_id: int,
+    target_product_id: int,
+    target_reference: str,
+    provider: str,
+    previous_url: str,
+    canonical_url: str,
+    timestamp: int,
+    database: str | Path,
+) -> UpdatedProductSourceUrl:
+    """Reuse the canonical product when an edited URL already belongs to it."""
+
+    initialize_initial_scrape_schema(database)
+    with connect_database(database) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        target = conn.execute(
+            """
+            SELECT product.reference
+            FROM products product
+            JOIN catalogProduct catalogProduct ON catalogProduct.productId=product.id
+            JOIN catalogs catalog ON catalog.id=catalogProduct.catalogId
+            WHERE catalog.shopId=? AND product.id=? AND product.url=?
+            """,
+            (shop_id, target_product_id, canonical_url),
+        ).fetchone()
+        if target is None:
+            raise ListingContractError("existing supplier product changed; reload and retry")
+        updated = conn.execute(
+            """
+            UPDATE listings SET productId=?, updated=?
+            WHERE shopId=? AND CAST(ebayId AS TEXT)=? AND productId=?
+            """,
+            (target_product_id, timestamp, shop_id, ebay_id, current_product_id),
+        )
+        if updated.rowcount != 1:
+            raise ListingContractError("listing association changed concurrently; reload and retry")
+        store_confirmed_listing_association(
+            conn, shop_id, ebay_id, target_product_id, "seller_web"
+        )
+
+        same_shop_source_remains = conn.execute(
+            "SELECT 1 FROM listings WHERE shopId=? AND productId=? LIMIT 1",
+            (shop_id, current_product_id),
+        ).fetchone()
+        if same_shop_source_remains is None:
+            conn.execute(
+                "DELETE FROM ebayInitialScrapeRequests WHERE shopId=? AND productId=?",
+                (shop_id, current_product_id),
+            )
+
+        active_source_remains = conn.execute(
+            """
+            SELECT 1
+            FROM listings linked
+            JOIN ebayDiscoveredListings discovered
+              ON discovered.shopId=linked.shopId
+             AND discovered.ebayId=CAST(linked.ebayId AS TEXT)
+            WHERE linked.productId=? AND discovered.remoteState='active'
+              AND discovered.linkStatus='linked'
+            LIMIT 1
+            """,
+            (current_product_id,),
+        ).fetchone()
+        if active_source_remains is None:
+            active_job_ids = [
+                int(row[0])
+                for row in conn.execute(
+                    """
+                    SELECT id FROM supplierMonitorJobs
+                    WHERE productId=? AND IFNULL(jobKind, 'catalog')='catalog'
+                      AND status IN ('queued', 'leased', 'received', 'needs_action')
+                    """,
+                    (current_product_id,),
+                ).fetchall()
+            ]
+            if active_job_ids:
+                placeholders = ",".join("?" for _ in active_job_ids)
+                conn.execute(
+                    f"""
+                    UPDATE supplierMonitorObservations
+                    SET applyStatus='failed', appliedAt=?,
+                        applyError='listing reassociated to existing supplier product'
+                    WHERE applyStatus='pending' AND jobId IN ({placeholders})
+                    """,
+                    (timestamp, *active_job_ids),
+                )
+                conn.execute(
+                    f"""
+                    UPDATE supplierMonitorJobs
+                    SET status='failed', completedAt=?, updated=?, workerId=NULL,
+                        correlationId=NULL, ticketHash=NULL, leaseExpiresAt=NULL,
+                        retryAt=NULL, lastErrorCode='SOURCE_NO_LONGER_MONITORED',
+                        lastErrorMessage='Listing reassociated to existing supplier product'
+                    WHERE id IN ({placeholders})
+                    """,
+                    (timestamp, timestamp, *active_job_ids),
+                )
+
+    reconcile_discovered_listing_links(shop_id, database=database)
+    record_activity_event(
+        shop_id,
+        "association",
+        "listing_associated_to_existing_supplier_product",
+        "Listing associated with existing supplier product",
+        subject_type="ebay_listing",
+        subject_id=ebay_id,
+        marketplace_id=listing.marketplace_id,
+        source="seller_web",
+        actor="user",
+        before={"productId": current_product_id, "sourceUrl": previous_url},
+        after={
+            "productId": target_product_id,
+            "reference": target_reference,
+            "sourceUrl": canonical_url,
+        },
+        details={
+            "provider": provider,
+            "action": "association_updated",
+            "supplierUrlUpdated": False,
+            "ebayWritePerformed": False,
+        },
+        source_key=(
+            f"listing_existing_source_association:{shop_id}:{ebay_id}:"
+            f"{target_product_id}:{timestamp}"
+        ),
+        database=database,
+    )
+    return UpdatedProductSourceUrl(
+        shop_id,
+        ebay_id,
+        target_product_id,
+        provider,
+        previous_url,
+        canonical_url,
+        True,
+        False,
+        action="association_updated",
+        target_reference=target_reference,
+    )
+
+
+def _canonical_product_source_url(source_url: object) -> tuple[str, str]:
+    value = str(source_url or "").strip()
+    if not value:
+        raise ListingContractError("supplier URL is required")
+    allowed, _adapter = resolve_source_adapter(value)
+    if allowed.provider_id == "vevor":
+        _source_id, canonical = canonicalize_vevor_product_url(value)
+    elif allowed.provider_id == "amazon":
+        _source_id, canonical = canonicalize_amazon_product_url(value)
+    elif allowed.provider_id == "aliexpress":
+        _source_id, canonical = canonicalize_aliexpress_product_url(value)
+    else:  # The allowlist cannot reach this branch without a matching adapter.
+        raise ListingContractError("supplier URL provider is not supported")
+    return allowed.provider_id, canonical
+
+
 def _infer_provider(title: str, database: str | Path) -> tuple[int, str] | None:
     normalized_title = str(title).casefold()
     if not normalized_title:
         return None
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         providers = conn.execute(
             "SELECT id, label FROM providers WHERE TRIM(label) <> '' ORDER BY LENGTH(label) DESC"
         ).fetchall()
@@ -587,7 +1031,7 @@ def _duplicate_product_message(row, requested_ebay_id: str) -> str:
 def _association_result(
     shop_id: int, ebay_id: str, product_id: int, created: bool, database: str | Path
 ) -> ConfirmedListingAssociation:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT product.reference, quantity.label

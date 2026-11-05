@@ -17,6 +17,7 @@ from projects.seller_workspace.services.ebay.listing_association import (
     initialize_confirmed_listing_associations,
     list_existing_product_candidates,
     store_confirmed_listing_association,
+    update_listing_product_source_url,
 )
 from projects.seller_workspace.services.ebay.listing_protection import OPERATOR_HOLD, protect_listing
 from projects.seller_workspace.services.ebay.shop_overview_api import init_app
@@ -225,6 +226,143 @@ def test_operator_can_change_source_and_schedule_a_fresh_check(tmp_path):
     assert get_initial_scrape_request(1, 102, database=database).status == "pending"
 
 
+def test_operator_can_correct_linked_product_url_and_stale_work_is_retired(tmp_path):
+    from projects.seller_workspace.services.ebay.initial_scrape import get_initial_scrape_request
+    from projects.seller_workspace.services.supplier_monitor.repository import initialize_schema
+
+    database = _database(tmp_path)
+    confirm_existing_product_association(1, "395000000001", 101, database=database)
+    old_url = "https://www.vevor.de/tools-c_1/old-product-p_010760363725"
+    new_url = "https://www.vevor.de/tools-c_1/new-product-p_010808987179?currency=EUR&lang=de"
+    initialize_schema(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute("UPDATE products SET url=? WHERE id=101", (old_url,))
+        conn.execute(
+            """
+            INSERT INTO supplierMonitorJobs (
+                productId, shopId, provider, targetCountry, sourceUrl,
+                sourceUpdatedAt, status, attemptCount, lastErrorCode,
+                created, updated
+            ) VALUES (101, 1, 'vevor', 'DE', ?, 1000, 'needs_action', 3,
+                      'UNCONFIRMED', 1000, 1000)
+            """,
+            (old_url,),
+        )
+        old_job_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+
+    result = update_listing_product_source_url(
+        1,
+        "395000000001",
+        new_url,
+        now=2000,
+        database=database,
+    )
+
+    assert result.changed is True
+    assert result.supplier_check_queued is True
+    assert result.source_url == "https://www.vevor.de/tools-c_1/new-product-p_010808987179"
+    assert get_initial_scrape_request(1, 101, database=database).reason == "supplier_url_changed"
+    with sqlite3.connect(database) as conn:
+        assert conn.execute("SELECT url, updated FROM products WHERE id=101").fetchone() == (
+            result.source_url,
+            2000,
+        )
+        assert conn.execute(
+            "SELECT status, lastErrorCode FROM supplierMonitorJobs WHERE id=?",
+            (old_job_id,),
+        ).fetchone() == ("failed", "SOURCE_URL_REPLACED")
+        assert conn.execute(
+            """
+            SELECT sourceUrl, status, attemptCount FROM supplierMonitorJobs
+            WHERE productId=101 ORDER BY id DESC LIMIT 1
+            """
+        ).fetchone() == (result.source_url, "queued", 0)
+        activity = conn.execute(
+            "SELECT action, beforeJson, afterJson FROM ebayActivityEvents "
+            "WHERE action='supplier_url_changed'"
+        ).fetchone()
+    assert activity[0] == "supplier_url_changed"
+    assert old_url in activity[1]
+    assert result.source_url in activity[2]
+
+
+def test_product_url_correction_rejects_cross_provider_change(tmp_path):
+    database = _database(tmp_path)
+    confirm_existing_product_association(1, "395000000001", 101, database=database)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "UPDATE products SET url='https://www.vevor.de/tools-c_1/product-p_010760363725' WHERE id=101"
+        )
+    with pytest.raises(ListingContractError, match="supplier cannot be changed"):
+        update_listing_product_source_url(
+            1,
+            "395000000001",
+            "https://www.amazon.de/dp/B012345678",
+            database=database,
+        )
+
+
+def test_existing_url_reuses_product_and_reports_association_only(tmp_path):
+    from projects.seller_workspace.services.supplier_monitor.repository import initialize_schema
+
+    database = _database(tmp_path)
+    old_url = "https://www.vevor.de/tools-c_1/old-p_010760363725"
+    existing_url = "https://www.vevor.de/tools-c_1/existing-p_010808987179"
+    with sqlite3.connect(database) as conn:
+        conn.execute("UPDATE products SET url=? WHERE id=101", (old_url,))
+        conn.execute("UPDATE products SET url=? WHERE id=102", (existing_url,))
+    confirm_existing_product_association(1, "395000000001", 101, database=database)
+    upsert_discovered_listing(
+        DiscoveredListingObservation(
+            1, "EBAY_DE", "395000000002", "api", "Existing target listing"
+        ),
+        database=database,
+    )
+    confirm_existing_product_association(1, "395000000002", 102, database=database)
+    initialize_schema(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            """
+            INSERT INTO supplierMonitorJobs (
+                productId, shopId, provider, targetCountry, sourceUrl,
+                sourceUpdatedAt, status, created, updated
+            ) VALUES (101, 1, 'vevor', 'DE', ?, 1000, 'needs_action', 1000, 1000)
+            """,
+            (old_url,),
+        )
+        old_job_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+
+    result = update_listing_product_source_url(
+        1,
+        "395000000001",
+        existing_url + "?currency=EUR",
+        now=3000,
+        database=database,
+    )
+
+    assert result.action == "association_updated"
+    assert result.product_id == 102
+    assert result.target_reference == "PVU000102"
+    assert result.supplier_check_queued is False
+    with sqlite3.connect(database) as conn:
+        assert conn.execute(
+            "SELECT productId FROM listings WHERE shopId=1 AND ebayId=395000000001"
+        ).fetchone() == (102,)
+        assert conn.execute("SELECT url FROM products WHERE id=101").fetchone() == (old_url,)
+        assert conn.execute("SELECT url FROM products WHERE id=102").fetchone() == (existing_url,)
+        assert conn.execute(
+            "SELECT status, lastErrorCode FROM supplierMonitorJobs WHERE id=?",
+            (old_job_id,),
+        ).fetchone() == ("failed", "SOURCE_NO_LONGER_MONITORED")
+        assert conn.execute(
+            "SELECT productId FROM ebayConfirmedListingAssociations "
+            "WHERE shopId=1 AND ebayId='395000000001'"
+        ).fetchone() == (102,)
+        assert conn.execute(
+            "SELECT action FROM ebayActivityEvents "
+            "WHERE action='listing_associated_to_existing_supplier_product'"
+        ).fetchone() == ("listing_associated_to_existing_supplier_product",)
+
 def test_authenticated_association_endpoint_requires_explicit_confirmation(tmp_path):
     database = _database(tmp_path)
     app = Flask(__name__)
@@ -264,6 +402,34 @@ def test_authenticated_association_endpoint_requires_explicit_confirmation(tmp_p
     assert source["reference"] == "PVU000101"
     assert source["providerLabel"] == "VEVOR"
     assert listings.get_json()["listings"][0]["sourceCheck"]["status"] == "pending"
+
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "UPDATE products SET url='https://www.vevor.de/tools-c_1/old-p_010760363725' WHERE id=101"
+        )
+    missing_confirmation = client.put(
+        "/api/shops/listings/source-url",
+        json={
+            "shopId": 1,
+            "ebayId": "395000000001",
+            "sourceUrl": "https://www.vevor.de/tools-c_1/new-p_010808987179",
+        },
+        headers=headers,
+    )
+    assert missing_confirmation.status_code == 400
+    changed_url = client.put(
+        "/api/shops/listings/source-url",
+        json={
+            "shopId": 1,
+            "ebayId": "395000000001",
+            "sourceUrl": "https://www.vevor.de/tools-c_1/new-p_010808987179?currency=EUR",
+            "confirm": True,
+        },
+        headers=headers,
+    )
+    assert changed_url.status_code == 200
+    assert changed_url.get_json()["source"]["sourceUrl"].endswith("p_010808987179")
+    assert changed_url.get_json()["source"]["ebayWritePerformed"] is False
 
     paused = client.put(
         "/api/shops/listings/action",
