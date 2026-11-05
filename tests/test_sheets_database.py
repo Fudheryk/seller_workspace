@@ -53,58 +53,6 @@ def test_confirmed_ui_association_wins_over_historical_gsheet_rows(monkeypatch):
     assert safe_inserts == [inserts[1]]
 
 
-def test_fetch_linked_products_returns_references(monkeypatch):
-    monkeypatch.setattr(SD, "console", lambda *args, **kwargs: None)
-    cursor = Mock()
-    cursor.fetchall.return_value = [("REF1",), ("REF2",)]
-
-    assert SD.fetch_linked_products(cursor, {"REF1", "REF2"}) == {"REF1", "REF2"}
-    cursor.execute.assert_called_once()
-
-
-def test_delete_orphaned_products_deletes_trackings_and_products(monkeypatch):
-    monkeypatch.setattr(SD, "console", lambda *args, **kwargs: None)
-    cursor = Mock()
-
-    SD.delete_orphaned_products(cursor, {"REF1"})
-
-    assert cursor.execute.call_count == 2
-    assert cursor.execute.call_args_list[0].args[1] == ["REF1"]
-    assert cursor.execute.call_args_list[1].args[1] == ["REF1"]
-
-
-def test_delete_orphaned_products_skips_empty_input(monkeypatch):
-    monkeypatch.setattr(SD, "console", lambda *args, **kwargs: None)
-    cursor = Mock()
-
-    SD.delete_orphaned_products(cursor, set())
-
-    cursor.execute.assert_not_called()
-
-
-def test_process_clean_up_orphaned_products_deletes_only_unlinked(monkeypatch):
-    monkeypatch.setattr(SD, "console", lambda *args, **kwargs: None)
-    monkeypatch.setattr(SD, "fetch_linked_products", Mock(return_value={"REF1"}))
-    monkeypatch.setattr(SD, "delete_orphaned_products", Mock())
-    cursor = Mock()
-
-    SD.process_clean_up_orphaned_products(cursor, {"REF1", "REF2"})
-
-    SD.fetch_linked_products.assert_called_once_with(cursor, {"REF1", "REF2"})
-    SD.delete_orphaned_products.assert_called_once_with(cursor, {"REF2"})
-
-
-def test_process_clean_up_orphaned_products_handles_empty_and_errors(monkeypatch):
-    monkeypatch.setattr(SD, "console", lambda *args, **kwargs: None)
-    monkeypatch.setattr(SD, "fetch_linked_products", Mock(side_effect=RuntimeError("boom")))
-    monkeypatch.setattr(SD, "delete_orphaned_products", Mock())
-
-    SD.process_clean_up_orphaned_products(Mock(), set())
-    SD.process_clean_up_orphaned_products(Mock(), {"REF1"})
-
-    SD.delete_orphaned_products.assert_not_called()
-
-
 class FakeConnection:
     def __init__(self, cursor=None):
         self.cursor_obj = cursor or Mock(rowcount=1)
@@ -140,7 +88,7 @@ def test_update_shop_parameters_database_updates_row(monkeypatch):
     monkeypatch.setattr(SD, "console", lambda *args, **kwargs: None)
     monkeypatch.setattr(SD, "log_activity", Mock())
     conn = FakeConnection()
-    monkeypatch.setattr(SD.sqlite3, "connect", Mock(return_value=conn))
+    monkeypatch.setattr(SD, "connect_database", Mock(return_value=conn))
     pricing = Mock()
     monkeypatch.setattr("projects.seller_workspace.services.ebay.listing.shop_pricing.upsert_shop_listing_pricing", pricing)
 

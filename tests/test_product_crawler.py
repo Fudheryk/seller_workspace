@@ -27,31 +27,6 @@ def test_crawler_helpers_and_existing_links(tmp_path):
     }
 
 
-def test_delete_tables_clears_crawler_tables(tmp_path, monkeypatch):
-    db_path = tmp_path / "database.db"
-    conn = sqlite3.connect(db_path)
-    conn.executescript("""
-        CREATE TABLE products (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT);
-        CREATE TABLE trackings (id INTEGER PRIMARY KEY AUTOINCREMENT);
-        CREATE TABLE catalogProduct (id INTEGER PRIMARY KEY AUTOINCREMENT);
-        INSERT INTO products (url) VALUES ('https://vevor.co.uk/item-p_1');
-        INSERT INTO trackings DEFAULT VALUES;
-        INSERT INTO catalogProduct DEFAULT VALUES;
-        """)
-    conn.commit()
-    conn.close()
-
-    monkeypatch.setattr(CR, "DATABASE", str(db_path))
-
-    CR.delete_tables()
-
-    conn = sqlite3.connect(db_path)
-    assert conn.execute("SELECT COUNT(*) FROM products").fetchone() == (0,)
-    assert conn.execute("SELECT COUNT(*) FROM trackings").fetchone() == (0,)
-    assert conn.execute("SELECT COUNT(*) FROM catalogProduct").fetchone() == (0,)
-    conn.close()
-
-
 def test_read_existing_links_returns_empty_on_sql_error(tmp_path, monkeypatch):
     db_path = tmp_path / "database.db"
     sqlite3.connect(db_path).close()

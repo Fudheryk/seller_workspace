@@ -1,3 +1,4 @@
+from projects.seller_workspace.core.database import connect_database
 import projects.seller_workspace.core.product_records as product_records
 from projects.seller_workspace.core.database import DATABASE, sqlite3
 from projects.seller_workspace.core.logging import LogLevel, console, log_activity
@@ -16,59 +17,6 @@ def _reject_legacy_spreadsheet_write() -> None:
         "Google Sheets is retired as a Seller Workspace data source; "
         "use eBay discovery, the web interface or the browser extension"
     )
-
-
-def fetch_linked_products(cursor, delete_catalog_products):
-    console(LogLevel.INFO, "Vérification des produits toujours liés", False)
-    placeholders = ",".join(["?" for _ in range(len(delete_catalog_products))])
-    check_products_query = f"""
-        SELECT p.reference
-        FROM products p
-        INNER JOIN catalogProduct cp ON cp.productId = p.id
-        WHERE p.reference IN ({placeholders})
-    """
-    console(LogLevel.INFO, check_products_query, False)
-    cursor.execute(check_products_query, list(delete_catalog_products))
-    return {row[0] for row in cursor.fetchall()}
-
-
-def delete_orphaned_products(cursor, products_to_delete):
-    console(LogLevel.INFO, "Suppression des produits orphelins", False)
-    if products_to_delete:
-        console(LogLevel.INFO, f"Produits à supprimer : {products_to_delete}")
-        placeholders = ",".join(["?" for _ in range(len(products_to_delete))])
-        delete_tracking_query = f"""
-            DELETE FROM trackings
-            WHERE productId IN (
-                SELECT id FROM products WHERE reference IN ({placeholders})
-            )
-        """
-        cursor.execute(delete_tracking_query, list(products_to_delete))
-
-        delete_products_query = f"""
-            DELETE FROM products
-            WHERE reference IN ({placeholders})
-        """
-        cursor.execute(delete_products_query, list(products_to_delete))
-    else:
-        console(LogLevel.INFO, "Aucun produit orphelin à supprimer", False)
-
-
-def process_clean_up_orphaned_products(cursor, delete_catalog_products):
-    console(LogLevel.INFO, "Nettoyage des produits orphelins", False)
-    if delete_catalog_products:
-        try:
-            products_still_linked = fetch_linked_products(cursor, delete_catalog_products)
-            if products_still_linked:
-                console(LogLevel.INFO, "Produits toujours liés :", products_still_linked)
-            else:
-                console(LogLevel.INFO, "Aucun catalogue rattaché à ces produits", False)
-            products_to_delete = delete_catalog_products - products_still_linked
-            delete_orphaned_products(cursor, products_to_delete)
-        except Exception as e:
-            console(LogLevel.ERROR, f"Erreur lors du nettoyage des produits orphelins : {e}")
-    else:
-        console(LogLevel.INFO, "Pas de produits à nettoyer", False)
 
 
 def update_listings(cursor, update_listings):
@@ -192,7 +140,7 @@ def update_shop_listing_database(shop_id, _update_listings, _insert_listings, _d
     conn = None
     try:
         initialize_confirmed_listing_associations(DATABASE)
-        conn = sqlite3.connect(DATABASE)
+        conn = connect_database(DATABASE)
         if isinstance(conn, sqlite3.Connection):
             from projects.seller_workspace.services.ebay.listing_pricing import ensure_listing_pricing_connection
             ensure_listing_pricing_connection(conn)
@@ -236,62 +184,6 @@ def update_shop_listing_database(shop_id, _update_listings, _insert_listings, _d
 
 def update_shop_products_database(shop_id, insert_catalog_products, new_products, delete_catalog_products):
     _reject_legacy_spreadsheet_write()
-    console(LogLevel.INFO, f"Mise à jour en base de données des produits du shop {shop_id}", False)
-    conn = None
-    try:
-        conn = sqlite3.connect(DATABASE)
-        cursor = conn.cursor()
-
-        if new_products:
-            console(LogLevel.INFO, "Products: Insertions de nouveaux produits", False)
-            console(LogLevel.INFO, new_products, False)
-            product_records.insert_products(new_products)
-        else:
-            console(LogLevel.INFO, "Products: Pas de nouveaux produits à insérer", False)
-
-        if insert_catalog_products:
-            console(LogLevel.INFO, "Catalogs: Insertions de nouveaux produits", False)
-            console(LogLevel.INFO, insert_catalog_products, False)
-            product_records.insert_catalog_products(insert_catalog_products, cursor)
-        else:
-            console(LogLevel.INFO, "Catalogs: Pas de nouveaux produits à insérer", False)
-
-        if delete_catalog_products:
-            console(LogLevel.INFO, "Products: Suppression des produits du catalogue personnel", False)
-            console(LogLevel.INFO, delete_catalog_products, False)
-            try:
-                placeholders = ",".join(["?" for _ in range(len(delete_catalog_products))])
-                delete_query = f"""
-                                DELETE FROM catalogProduct
-                                WHERE catalogId = (SELECT c.id FROM catalogs c WHERE c.shopId = ?)
-                                AND productId IN (
-                                    SELECT p.id 
-                                    FROM products p
-                                    INNER JOIN catalogProduct cp ON cp.productId = p.id AND cp.catalogId = (SELECT c.id FROM catalogs c WHERE c.shopId = ?)
-                                    LEFT JOIN listings l ON cp.productId = l.productId AND l.shopId = ?
-                                    WHERE p.reference IN ({placeholders}) AND l.id IS NULL
-                                )
-                                """
-                params = [shop_id, shop_id, shop_id] + list(delete_catalog_products)
-                cursor.execute(delete_query, params)
-                rows_deleted = cursor.rowcount
-                console(LogLevel.INFO, f"{rows_deleted} lignes supprimées dans catalogProduct", False)
-                process_clean_up_orphaned_products(cursor, delete_catalog_products)
-            except Exception as e:
-                console(LogLevel.ERROR, f"Erreur lors de la suppression des produits du catalogue personnel : {e}")
-        else:
-            console(LogLevel.INFO, "Products: Pas de suppression à effectuer", False)
-
-        conn.commit()
-    except Exception as e:
-        console(LogLevel.ERROR, f"Erreur lors de la mise à jour des produits : {e}")
-        if conn:
-            conn.rollback()
-            console(LogLevel.INFO, "Base de données: Roll back des produits effectué.")
-        raise
-    finally:
-        if conn:
-            conn.close()
 
 
 def update_shop_parameters_database(shop_id, sheet_listing_data, sheet_sales_data, sheet_sales_parameters):
@@ -308,7 +200,7 @@ def update_shop_parameters_database(shop_id, sheet_listing_data, sheet_sales_dat
             False,
         )
 
-        with sqlite3.connect(DATABASE) as conn:
+        with connect_database(DATABASE) as conn:
             cursor = conn.cursor()
             log_activity(f"[INFO] [update_shop_parameters_database] Mise à jour des paramètres du shop {shop_id}")
             cursor.execute(

@@ -1,3 +1,4 @@
+from projects.seller_workspace.core.database import connect_database
 import sqlite3
 import threading
 import time
@@ -58,27 +59,10 @@ def get_catalog_id_from_url(url):
         return None
 
 
-def delete_tables():
-    conn = sqlite3.connect(DATABASE)
-    cursor = conn.cursor()
-    try:
-        cursor.execute("DELETE FROM products;")
-        cursor.execute("DELETE FROM SQLITE_SEQUENCE WHERE name='products';")
-        cursor.execute("DELETE FROM trackings;")
-        cursor.execute("DELETE FROM SQLITE_SEQUENCE WHERE name='trackings';")
-        cursor.execute("DELETE FROM catalogProduct;")
-        cursor.execute("DELETE FROM SQLITE_SEQUENCE WHERE name='catalogProduct';")
-        conn.commit()
-    except sqlite3.Error as e:
-        console(LogLevel.ERROR, f"An error occurred while deleting tables: {e}")
-    finally:
-        conn.close()
-
-
 # Lit les liens existants depuis la base de données
 def read_existing_links(database_path):
     links = set()
-    conn = sqlite3.connect(database_path)
+    conn = connect_database(database_path)
     cursor = conn.cursor()
 
     try:

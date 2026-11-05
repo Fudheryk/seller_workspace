@@ -1,3 +1,4 @@
+from projects.seller_workspace.core.database import connect_database
 import os
 import re
 from datetime import UTC, date, datetime
@@ -56,7 +57,7 @@ FRENCH_MONTHS = {
 
 
 def _get_shop_opening_date(shop_id: int) -> date:
-    with sqlite3.connect(DATABASE) as conn:
+    with connect_database(DATABASE) as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT created FROM shops WHERE id = ?", (shop_id,))
         row = cursor.fetchone()
@@ -444,34 +445,10 @@ def update_shop_generate_links_sheet(spreadsheet_access, generated_urls):
 
 def refresh_products(shop_id, spreadsheet_access):
     raise RuntimeError("Google Sheets refresh is retired; Seller Workspace is the source of truth")
-    sheet_listing_data = fetch_shop_listing_sheet(spreadsheet_access)
-    sheet_sales_data = fetch_shop_sales_sheet(spreadsheet_access)
-    sheet_sales_parameters = fetch_shop_parameters_sheet(spreadsheet_access)
-
-    update_listings, insert_listings, delete_listings = process_shop_listing(shop_id, sheet_listing_data)
-    update_shop_listing_database(shop_id, update_listings, insert_listings, delete_listings)
-    update_shop_parameters_database(shop_id, sheet_listing_data, sheet_sales_data, sheet_sales_parameters)
-
-    sheet_products = fetch_shop_products_sheet(spreadsheet_access)
-    insert_catalog_products, new_products, delete_catalog_products = process_shop_products(shop_id, sheet_products)
-    update_shop_products_database(shop_id, insert_catalog_products, new_products, delete_catalog_products)
-
-    payment_rows, price_label = update_shop_payments_sheet(shop_id, spreadsheet_access)
-    due_label = amount_due_from_payment_rows(
-        payment_rows, fetch_shop_parameters_sheet(spreadsheet_access)["currency_code"]
-    )
-    update_shop_products_sheet(shop_id, spreadsheet_access)
-    update_shop_listing_sheet(shop_id, spreadsheet_access, amount_due_label=due_label, price_label=price_label)
-    if request_automatic_sync(shop_id):
-        console(LogLevel.INFO, f"Shop {shop_id}: eBay delta check requested", False)
-    return 0
 
 
 def refresh_catalogs(shop_id, spreadsheet_access):
     raise RuntimeError("Google Sheets refresh is retired; Seller Workspace is the source of truth")
-    update_shop_catalogs_sheet(shop_id, spreadsheet_access)
-    console(LogLevel.INFO, "Onglet Catalogues mis a jour", True)
-    return 0
 
 
 def publish_ebay_updates(shop_id):
