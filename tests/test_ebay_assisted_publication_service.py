@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+import inspect
 import sqlite3
 
 import pytest
@@ -245,6 +246,100 @@ def test_resumable_dry_run_reuses_only_identical_audited_payload(monkeypatch):
         assisted_service._resumable_dry_run(object(), context, pending)
 
 
+def test_resumable_dry_run_reuses_audited_seller_paid_return_fallback(monkeypatch):
+    seller = SellerMarketplaceConfig(
+        ebay_account_id=2,
+        marketplace_id="EBAY_GB",
+        payment_policy_id="payment",
+        fulfillment_policy_id="shipping",
+        return_policy_id="return-buyer",
+        inventory_location_key="location",
+        enabled=True,
+        fallback_return_policy_id="return-seller",
+    )
+    inventory_payload = {
+        "product": {"imageUrls": ["https://i.ebayimg.com/one.jpg"]}
+    }
+    offer_payload = {
+        "sku": "sku-1",
+        "listingPolicies": {
+            "paymentPolicyId": "payment",
+            "fulfillmentPolicyId": "shipping",
+            "returnPolicyId": "return-seller",
+        },
+    }
+    candidate = PublicationDryRun("sku-1", inventory_payload, offer_payload)
+    selected = []
+
+    def build(*args, **kwargs):
+        selected.append(args[2])
+        return candidate
+
+    monkeypatch.setattr(assisted_service, "build_publication_dry_run", build)
+    context = {
+        "draft": SimpleNamespace(proposal=SimpleNamespace(images=("one",))),
+        "seller": seller,
+        "preparation": SimpleNamespace(selling_price=10, selling_currency="GBP"),
+    }
+    pending = SimpleNamespace(
+        status="OFFER_CREATED",
+        sku="sku-1",
+        inventory_payload=inventory_payload,
+        offer_payload=offer_payload,
+    )
+
+    assert assisted_service._resumable_dry_run(object(), context, pending) == (
+        candidate,
+        False,
+    )
+    assert selected[0].return_policy_id == "return-seller"
+    assert seller.return_policy_id == "return-buyer"
+
+
+def test_resumable_dry_run_rejects_an_obsolete_return_fallback(monkeypatch):
+    seller = SellerMarketplaceConfig(
+        ebay_account_id=2,
+        marketplace_id="EBAY_GB",
+        payment_policy_id="payment",
+        fulfillment_policy_id="shipping",
+        return_policy_id="return-buyer",
+        inventory_location_key="location",
+        enabled=True,
+        fallback_return_policy_id="return-seller-current",
+    )
+    inventory_payload = {
+        "product": {"imageUrls": ["https://i.ebayimg.com/one.jpg"]}
+    }
+    current_offer_payload = {
+        "sku": "sku-1",
+        "listingPolicies": {"returnPolicyId": "return-buyer"},
+    }
+    monkeypatch.setattr(
+        assisted_service,
+        "build_publication_dry_run",
+        lambda *args, **kwargs: PublicationDryRun(
+            "sku-1", inventory_payload, current_offer_payload
+        ),
+    )
+    context = {
+        "draft": SimpleNamespace(proposal=SimpleNamespace(images=("one",))),
+        "seller": seller,
+        "preparation": SimpleNamespace(selling_price=10, selling_currency="GBP"),
+    }
+    pending = SimpleNamespace(
+        status="OFFER_CREATED",
+        sku="sku-1",
+        inventory_payload=inventory_payload,
+        offer_payload={
+            "sku": "sku-1",
+            "listingPolicies": {"returnPolicyId": "return-seller-obsolete"},
+        },
+    )
+
+    with pytest.raises(ListingContractError, match="changed after eBay preparation"):
+        assisted_service._resumable_dry_run(object(), context, pending)
+
+
 def test_resumable_dry_run_rebuilds_prepared_payload_before_ebay_write(monkeypatch):
     candidate = PublicationDryRun(
         "sku-1",
@@ -286,6 +381,46 @@ def test_resumable_dry_run_rejects_changed_media_count():
 
     with pytest.raises(ListingContractError, match="media changed"):
         assisted_service._resumable_dry_run(object(), context, pending)
+
+
+def test_resumable_dry_run_accepts_content_deduplicated_media_with_same_source_fingerprint(
+    monkeypatch,
+):
+    source_images = ("https://supplier/one.jpg", "https://supplier/duplicate.jpg")
+    candidate = PublicationDryRun(
+        "sku-1",
+        {"product": {"imageUrls": ["https://i.ebayimg.com/one.jpg"]}},
+        {"sku": "sku-1", "availableQuantity": 0},
+    )
+
+    class Repository:
+        def __init__(self, _database):
+            pass
+
+        def source_media_fingerprint(self, _draft_id):
+            return assisted_service._source_media_fingerprint(source_images)
+
+    monkeypatch.setattr(assisted_service, "PendingOfferRepository", Repository)
+    monkeypatch.setattr(
+        assisted_service, "build_publication_dry_run", lambda *args, **kwargs: candidate
+    )
+    context = {
+        "draft": SimpleNamespace(proposal=SimpleNamespace(images=source_images)),
+        "seller": object(),
+        "preparation": SimpleNamespace(selling_price=10, selling_currency="GBP"),
+    }
+    pending = SimpleNamespace(
+        listing_draft_id=1495,
+        status="PREPARED",
+        sku="sku-1",
+        inventory_payload=candidate.inventory_item_payload,
+        offer_payload=candidate.offer_payload,
+    )
+
+    assert assisted_service._resumable_dry_run(object(), context, pending) == (
+        candidate,
+        False,
+    )
 
 
 def test_resumable_dry_run_accepts_only_identifier_fallback_upgrade(monkeypatch):
@@ -403,13 +538,18 @@ def test_identifier_upgrade_accepts_adding_video_ids():
 
 
 def test_confirm_publication_wires_general_campaign_enrollment():
-    import inspect
-
     source = inspect.getsource(assisted_service.confirm_assisted_publication)
     assert callable(assisted_service.campaign_warning_after_publish)
     assert "enable_general_campaign" in assisted_service.confirm_assisted_publication.__code__.co_varnames
     assert "sku=pending.sku" in source
     assert "available_quantity=publication_quantity" in source
+
+
+def test_confirm_publication_rechecks_global_supplier_policy_before_ebay_write():
+    source = inspect.getsource(assisted_service.confirm_assisted_publication)
+    assert "evaluate_supplier_product" in source
+    assert "BLOCK_POLICY" in source
+    assert source.index("evaluate_supplier_product") < source.index("publish_unpublished_offer")
 
 
 def test_shop_default_quantity_is_read_from_database(tmp_path):

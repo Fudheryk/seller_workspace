@@ -1,3 +1,4 @@
+import sqlite3
 from projects.seller_workspace.services.ebay.listing.image_repository import EbayImageRepository
 from projects.seller_workspace.services.ebay.listing.schema import IMAGE_CACHE_SCHEMA, apply_listing_schema_change
 from projects.seller_workspace.services.ebay.media_client import EbayMediaImage
@@ -11,6 +12,10 @@ def repository(tmp_path):
         database=database,
         backup_dir=tmp_path / "backups",
     )
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO ebayAccounts(id) VALUES (1)"
+        )
     return EbayImageRepository(database)
 
 
@@ -40,3 +45,27 @@ def test_image_cache_upserts_refreshed_ebay_url(tmp_path):
 
     assert refreshed.image_id == "new"
     assert refreshed.source_url.endswith("new.jpg")
+
+
+def test_image_cache_resolves_pending_urls_to_ordered_source_hashes(tmp_path):
+    repo = repository(tmp_path)
+    repo.save(
+        1,
+        "a" * 64,
+        "https://images.example/a.jpg",
+        EbayMediaImage("a", "https://i.ebayimg.com/a.jpg", "2030-01-01T00:00:00Z"),
+    )
+    repo.save(
+        1,
+        "b" * 64,
+        "https://images.example/b.jpg",
+        EbayMediaImage("b", "https://i.ebayimg.com/b.jpg", "2030-01-01T00:00:00Z"),
+    )
+
+    assert repo.source_hashes_for_ebay_urls(
+        1,
+        ["https://i.ebayimg.com/b.jpg", "https://i.ebayimg.com/a.jpg"],
+    ) == ("b" * 64, "a" * 64)
+    assert repo.source_hashes_for_ebay_urls(
+        1, ["https://i.ebayimg.com/missing.jpg"]
+    ) is None

@@ -100,6 +100,7 @@ def build_item_draft_preparation(
             marketplace_id=draft.marketplace_id,
             video_urls=video_urls_from_canonical_payload(source.canonical_payload),
             supplier_layout=supplier_layout_from_payload(source.canonical_payload),
+            category_id=draft.category.selected_category_id,
         ),
         "imageUrls": image_urls,
         "aspects": [

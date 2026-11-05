@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import hashlib
 import json
@@ -33,13 +34,14 @@ class PendingOfferRepository:
         self.database = database
 
     def prepare(self, listing_draft_id: int, ebay_account_id: int, marketplace_id: str,
-                dry_run: PublicationDryRun) -> StoredPendingOffer:
+                dry_run: PublicationDryRun, *, source_media_fingerprint: str | None = None
+                ) -> StoredPendingOffer:
         inventory_json = _encode(dry_run.inventory_item_payload)
         offer_json = _encode(dry_run.offer_payload)
         expected = (ebay_account_id, marketplace_id, dry_run.sku,
                     _hash(inventory_json), _hash(offer_json))
         try:
-            with sqlite3.connect(self.database) as conn:
+            with connect_database(self.database) as conn:
                 conn.execute(
                     """
                     INSERT INTO ebayPendingReviewOffers (
@@ -58,7 +60,13 @@ class PendingOfferRepository:
                     (listing_draft_id,),
                 ).fetchone()
                 if row is not None and tuple(row) == expected:
-                    self._event(conn, listing_draft_id, "PREPARED", None, "PREPARED", {}, once=True)
+                    details = (
+                        {"sourceMediaFingerprint": source_media_fingerprint}
+                        if source_media_fingerprint else {}
+                    )
+                    self._event(
+                        conn, listing_draft_id, "PREPARED", None, "PREPARED", details, once=True
+                    )
         except sqlite3.OperationalError as exc:
             if "no such table" in str(exc).lower():
                 raise ListingContractError(
@@ -88,7 +96,7 @@ class PendingOfferRepository:
                 f"{', '.join(sorted(expected_statuses))}"
             )
         timestamp_sql = f", {timestamp_field} = strftime('%s', 'now')" if timestamp_field else ""
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             cursor = conn.execute(
                 f"""UPDATE ebayPendingReviewOffers
                     SET status = ?, offerId = COALESCE(?, offerId),
@@ -106,7 +114,7 @@ class PendingOfferRepository:
         return self._required_by_draft(offer.listing_draft_id)
 
     def record_error(self, listing_draft_id: int, message: str) -> None:
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             row = conn.execute(
                 "SELECT status FROM ebayPendingReviewOffers WHERE listingDraftId = ?",
                 (listing_draft_id,),
@@ -124,7 +132,7 @@ class PendingOfferRepository:
     def record_event(self, listing_draft_id: int, event_type: str, details: dict) -> None:
         """Append a diagnostic event without changing the workflow state."""
 
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             row = conn.execute(
                 "SELECT status FROM ebayPendingReviewOffers WHERE listingDraftId = ?",
                 (listing_draft_id,),
@@ -141,7 +149,7 @@ class PendingOfferRepository:
         """Persist an audited deterministic payload normalization without changing state."""
 
         encoded = _encode(inventory_payload)
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             cursor = conn.execute(
                 """UPDATE ebayPendingReviewOffers
                    SET inventoryPayloadJson = ?, inventoryPayloadHash = ?,
@@ -181,7 +189,7 @@ class PendingOfferRepository:
                 "offer payload can only change before the remote Offer is created"
             )
         encoded = _encode(offer_payload)
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             cursor = conn.execute(
                 """UPDATE ebayPendingReviewOffers
                    SET offerPayloadJson = ?, offerPayloadHash = ?, lastError = NULL,
@@ -215,7 +223,7 @@ class PendingOfferRepository:
             )
         inventory_json = _encode(inventory_payload)
         offer_json = _encode(offer_payload)
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             cursor = conn.execute(
                 """UPDATE ebayPendingReviewOffers
                    SET inventoryPayloadJson = ?, inventoryPayloadHash = ?,
@@ -246,7 +254,7 @@ class PendingOfferRepository:
         return self._required_by_draft(offer.listing_draft_id)
 
     def events(self, listing_draft_id: int) -> list[dict[str, Any]]:
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             rows = conn.execute(
                 """SELECT eventType, fromStatus, toStatus, detailsJson, created
                    FROM ebayPendingOfferEvents WHERE listingDraftId = ? ORDER BY id""",
@@ -255,6 +263,42 @@ class PendingOfferRepository:
         return [{"event_type": row[0], "from_status": row[1], "to_status": row[2],
                  "details": json.loads(row[3]), "created": int(row[4])} for row in rows]
 
+    def source_media_fingerprint(self, listing_draft_id: int) -> str | None:
+        for event in reversed(self.events(listing_draft_id)):
+            value = str(event["details"].get("sourceMediaFingerprint") or "").strip()
+            if value:
+                return value
+        return None
+
+    def record_source_media_fingerprint(
+        self, listing_draft_id: int, fingerprint: str, *, event_type: str
+    ) -> None:
+        existing = self.source_media_fingerprint(listing_draft_id)
+        if existing:
+            if existing != fingerprint:
+                raise ListingContractError("pending offer source media fingerprint changed")
+            return
+        self.record_event(
+            listing_draft_id,
+            event_type,
+            {"sourceMediaFingerprint": fingerprint},
+        )
+
+    def draft_unchanged_since_preparation(self, listing_draft_id: int) -> bool:
+        """Prove legacy source media predates the durable pending offer."""
+
+        with connect_database(self.database) as conn:
+            row = conn.execute(
+                """SELECT draft.updated, pending.created
+                   FROM ebayListingDrafts draft
+                   JOIN ebayPendingReviewOffers pending
+                     ON pending.listingDraftId=draft.id
+                   WHERE draft.id=?""",
+                (int(listing_draft_id),),
+            ).fetchone()
+        # Second-resolution timestamps cannot establish ordering when equal.
+        return bool(row and int(row[0]) < int(row[1]))
+
     def _required_by_draft(self, listing_draft_id: int) -> StoredPendingOffer:
         stored = self.get_by_draft(listing_draft_id)
         if stored is None:
@@ -262,7 +306,7 @@ class PendingOfferRepository:
         return stored
 
     def _get(self, field: str, value: object) -> StoredPendingOffer | None:
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             row = conn.execute(
                 f"""SELECT listingDraftId, ebayAccountId, marketplaceId, sku,
                            offerId, listingId, status, inventoryPayloadJson,

@@ -1,6 +1,9 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import copy
+import hashlib
+import json
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -76,11 +79,19 @@ from projects.seller_workspace.services.ebay.listing.repository import (
     get_product_source,
 )
 from projects.seller_workspace.services.ebay.listing.seller_resolution import resolve_shop_seller_marketplace_config
+from projects.seller_workspace.services.ebay.supplier_product_guard import (
+    BLOCK_POLICY,
+    evaluate_supplier_product,
+)
 from projects.seller_workspace.services.ebay.listing.shop_pricing import get_shop_listing_pricing
 from projects.seller_workspace.services.ebay.listing.shop_settings import get_shop_integration_settings
 from projects.seller_workspace.services.ebay.listing.trading_verifier import (
     TradingListingVerifier,
     build_verify_fixed_price_xml,
+)
+from projects.seller_workspace.services.ebay.listing.workflow_payload_compaction import (
+    compact_workflow_payloads,
+    workflow_payload_compaction_enabled,
 )
 from projects.seller_workspace.services.ebay.service import get_ebay_marketplace_site_id
 from projects.seller_workspace.services.ebay.taxonomy.client import EbayTaxonomyClient
@@ -180,11 +191,13 @@ def prepare_assisted_publication(
     try:
         context = _context(stored, database)
         pending_client = EbayPendingOfferClient(context["token_provider"])
+        publication_seller = _seller_config_for_pending_offer(
+            context["seller"], existing_pending
+        )
         resumable = _resumable_dry_run(stored, context, existing_pending, publication_quantity=publication_quantity)
         dry_run = resumable[0] if resumable else None
         validation_warnings: tuple[str, ...] = ()
         return_policy_fallback_used = False
-        publication_seller = context["seller"]
         video_ids: tuple[str, ...] = ()
         video_warning = ""
         if dry_run is None:
@@ -243,7 +256,7 @@ def prepare_assisted_publication(
                     dry_run = build_publication_dry_run(
                         stored,
                         context["draft"],
-                        context["seller"],
+                        publication_seller,
                         tuple(dry_run.inventory_item_payload["product"]["imageUrls"]),
                         quantity=publication_quantity,
                         condition="NEW",
@@ -289,6 +302,9 @@ def prepare_assisted_publication(
             dry_run,
             pending_client,
             pending_repository,
+            source_media_fingerprint=_source_media_fingerprint(
+                context["draft"].proposal.images
+            ),
         ).offer
         if return_policy_fallback_used:
             pending_repository.record_event(
@@ -342,6 +358,55 @@ def prepare_assisted_publication(
         raise
 
 
+def _completed_publication_response(stored, workflow, pending, *, database: str | Path) -> dict:
+    """Return a durable COMPLETED result without rebuilding or calling eBay."""
+
+    if (
+        pending is None
+        or pending.status != "PUBLISHED_LIVE"
+        or not pending.listing_id
+        or not pending.offer_id
+        or str(pending.listing_id) != str(workflow.listing_id or "")
+        or str(pending.offer_id) != str(workflow.offer_id or "")
+    ):
+        raise ListingContractError("completed publication state is inconsistent")
+    fee_estimate = workflow.fee_estimate or {}
+    mode = normalize_publication_mode(
+        fee_estimate.get("publicationMode", PUBLICATION_REVIEW)
+    )
+    quantity = pending.live_quantity
+    if quantity is None and fee_estimate.get("publicationQuantity") is not None:
+        quantity = int(fee_estimate["publicationQuantity"])
+    stock_status = None
+    try:
+        with connect_database(database) as conn:
+            row = conn.execute(
+                """
+                SELECT quantity.label
+                FROM listings AS listing
+                LEFT JOIN quantities AS quantity ON quantity.id=listing.quantityId
+                WHERE listing.shopId=? AND CAST(listing.ebayId AS TEXT)=?
+                """,
+                (stored.shop_id, str(pending.listing_id)),
+            ).fetchone()
+        stock_status = str(row[0]) if row and row[0] is not None else None
+    except sqlite3.OperationalError:
+        stock_status = None
+    return {
+        **workflow_to_dict(workflow),
+        "stage": "COMPLETED",
+        "published": True,
+        "publicationMode": mode,
+        "availableQuantity": quantity,
+        "stockStatus": stock_status,
+        "sellerHubUrl": seller_hub_url(stored.marketplace_id),
+        "reviseItemUrl": revise_listing_url(stored.marketplace_id, pending.listing_id),
+        "publicListingUrl": public_listing_url(stored.marketplace_id, pending.listing_id),
+        "sheetWarning": None,
+        "campaignWarning": workflow.last_error,
+    }
+
+
 def confirm_assisted_publication(
     stored: StoredListingDraft,
     *,
@@ -362,9 +427,27 @@ def confirm_assisted_publication(
     workflow = workflow_repository.get(stored.draft_id)
     pending_repository = PendingOfferRepository(database)
     pending = pending_repository.get_by_draft(stored.draft_id)
+    if workflow is not None and workflow.status == "COMPLETED":
+        return _completed_publication_response(stored, workflow, pending, database=database)
     already_published = bool(pending and pending.status in {"PENDING_REVIEW", "PUBLISHED_LIVE"} and pending.listing_id)
     resume_started_publish = _pending_can_resume_publish(pending)
     if not already_published and not resume_started_publish:
+        product_source = get_product_source(
+            get_listing_draft_product_id(stored.draft_id, database=database), database=database
+        )
+        if product_source is None:
+            raise ListingContractError("canonical product source is missing")
+        guard = evaluate_supplier_product(
+            source_type=product_source.source_type,
+            source_id=product_source.source_id,
+            source_url=product_source.source_url,
+            database=database,
+        )
+        if guard.decision == BLOCK_POLICY:
+            error = ListingContractError("supplier product is blocked after an eBay policy violation")
+            error.code = "supplier_product_policy_blocked"
+            error.guard = guard.to_dict()
+            raise error
         if workflow is None or workflow.fee_estimate is None:
             status = workflow.status if workflow else "missing"
             raise ListingContractError(
@@ -509,6 +592,20 @@ def confirm_assisted_publication(
             product_id=linked.product_id,
             last_error=combined_warning,
         )
+        if workflow_payload_compaction_enabled():
+            try:
+                compact_workflow_payloads(
+                    database=database,
+                    listing_draft_ids=(stored.draft_id,),
+                )
+            except Exception as exc:
+                # Storage optimization must never turn a successful publication
+                # into an operator-visible failure. Keep an auditable diagnostic.
+                pending_repository.record_event(
+                    stored.draft_id,
+                    "WORKFLOW_PAYLOAD_COMPACTION_FAILED",
+                    {"message": str(exc)[:2000]},
+                )
         return {
             **workflow_to_dict(completed),
             "stage": "COMPLETED",
@@ -1076,6 +1173,7 @@ def _context(
     preparation = build_item_draft_preparation(stored, draft, preparation_source, pricing, database=database)
 
     return {
+        "database": database,
         "draft": draft,
         "source": source,
         "pricing": pricing,
@@ -1111,11 +1209,33 @@ def _resumable_dry_run(stored, context: dict, pending, *, publication_quantity: 
     if not isinstance(image_urls, list) or not image_urls:
         raise ListingContractError("stored pending offer has no reusable eBay images")
     if len(image_urls) != len(context["draft"].proposal.images):
-        raise ListingContractError("validated draft media changed after eBay preparation; create a new internal draft")
+        if not getattr(pending, "listing_draft_id", None):
+            raise ListingContractError(
+                "validated draft media changed after eBay preparation; create a new internal draft"
+            )
+        current_fingerprint = _source_media_fingerprint(context["draft"].proposal.images)
+        repository = PendingOfferRepository(context.get("database", DATABASE))
+        stored_fingerprint = repository.source_media_fingerprint(pending.listing_draft_id)
+        if stored_fingerprint:
+            media_unchanged = stored_fingerprint == current_fingerprint
+        else:
+            media_unchanged = _legacy_pending_media_matches(
+                context, pending, image_urls, repository
+            )
+            if media_unchanged:
+                repository.record_source_media_fingerprint(
+                    pending.listing_draft_id,
+                    current_fingerprint,
+                    event_type="SOURCE_MEDIA_FINGERPRINT_BACKFILLED",
+                )
+        if not media_unchanged:
+            raise ListingContractError(
+                "validated draft media changed after eBay preparation; create a new internal draft"
+            )
     candidate = build_publication_dry_run(
         stored,
         context["draft"],
-        context["seller"],
+        _seller_config_for_pending_offer(context["seller"], pending),
         tuple(str(url) for url in image_urls),
         quantity=publication_quantity,
         condition="NEW",
@@ -1147,6 +1267,60 @@ def _resumable_dry_run(stored, context: dict, pending, *, publication_quantity: 
             "validated draft product changed after eBay preparation; " "create and validate a new internal draft"
         )
     return candidate, identifier_upgrade
+
+
+def _source_media_fingerprint(images) -> str:
+    encoded = json.dumps(
+        [str(value) for value in images],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _legacy_pending_media_matches(context, pending, image_urls, repository) -> bool:
+    """Validate an older pending offer created before source fingerprints existed."""
+
+    if repository.draft_unchanged_since_preparation(pending.listing_draft_id):
+        return True
+    prepared = prepare_approved_images(list(context["draft"].proposal.images))
+    current_hashes = tuple(image.sha256 for image in prepared.images)
+    pending_hashes = EbayImageRepository(repository.database).source_hashes_for_ebay_urls(
+        pending.ebay_account_id,
+        tuple(str(url) for url in image_urls),
+    )
+    return pending_hashes is not None and current_hashes == pending_hashes
+
+
+def _seller_config_for_pending_offer(seller_config, pending):
+    """Reuse the configured return fallback already audited on an eBay Offer.
+
+    Trading error 21920443 can replace the default buyer-paid return policy
+    with the configured seller-paid fallback before the pending Offer is
+    created.  A later resume must rebuild that exact payload.  Only the
+    currently configured fallback is accepted; an unknown or obsolete policy
+    remains a real payload change and is rejected by the normal comparison.
+    """
+
+    if pending is None:
+        return seller_config
+    policies = pending.offer_payload.get("listingPolicies", {})
+    if not isinstance(policies, dict):
+        return seller_config
+    pending_return_policy = str(policies.get("returnPolicyId") or "").strip()
+    default_return_policy = str(
+        getattr(seller_config, "return_policy_id", "") or ""
+    ).strip()
+    fallback_return_policy = str(
+        getattr(seller_config, "fallback_return_policy_id", "") or ""
+    ).strip()
+    if (
+        fallback_return_policy
+        and fallback_return_policy != default_return_policy
+        and pending_return_policy == fallback_return_policy
+    ):
+        return replace(seller_config, return_policy_id=fallback_return_policy)
+    return seller_config
 
 
 def _is_identifier_fallback_upgrade(previous: dict, current: dict) -> bool:
@@ -1257,7 +1431,7 @@ def normalize_publication_mode(value: object) -> str:
 
 
 def get_shop_default_quantity(shop_id: int, *, database: str | Path = DATABASE) -> int:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute("SELECT defaultQuantity FROM shopParameters WHERE shopId = ?", (shop_id,)).fetchone()
     if row is None or isinstance(row[0], bool):
         raise ListingContractError(f"shop {shop_id} default quantity is missing")

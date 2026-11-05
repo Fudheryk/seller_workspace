@@ -159,6 +159,7 @@ def build_offer_payload(
             video_urls=coerce_description_video_urls(video_urls),
             marketplace_id=draft.marketplace_id,
             supplier_layout=supplier_layout,
+            category_id=draft.category.selected_category_id,
         ),
         "listingPolicies": {
             "paymentPolicyId": seller_config.payment_policy_id,

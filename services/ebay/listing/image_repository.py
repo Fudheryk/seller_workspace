@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -27,7 +28,7 @@ class EbayImageRepository:
         self.database = database
 
     def get_reusable(self, account_id: int, source_sha256: str, *, now: int) -> CachedEbayImage | None:
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             row = conn.execute(
                 """
                 SELECT ebayAccountId, sourceSha256, sourceUrl, imageId,
@@ -51,7 +52,7 @@ class EbayImageRepository:
         if len(source_sha256) != 64:
             raise ListingContractError("source image SHA-256 must contain 64 characters")
         expires_at = _parse_expiration_date(media_image.expiration_date)
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             conn.execute(
                 """
                 INSERT INTO ebayListingImageCache (
@@ -80,6 +81,26 @@ class EbayImageRepository:
         if cached is None:
             raise ListingContractError("unable to reload cached eBay image")
         return cached
+
+    def source_hashes_for_ebay_urls(
+        self, account_id: int, ebay_urls: tuple[str, ...] | list[str]
+    ) -> tuple[str, ...] | None:
+        """Resolve the immutable source hashes behind an audited pending payload."""
+
+        urls = tuple(str(value) for value in ebay_urls)
+        if not urls:
+            return ()
+        placeholders = ",".join("?" for _ in urls)
+        with connect_database(self.database) as conn:
+            rows = conn.execute(
+                f"""SELECT ebayUrl, sourceSha256 FROM ebayListingImageCache
+                    WHERE ebayAccountId=? AND ebayUrl IN ({placeholders})""",
+                (int(account_id), *urls),
+            ).fetchall()
+        hashes = {str(row[0]): str(row[1]) for row in rows}
+        if any(url not in hashes for url in urls):
+            return None
+        return tuple(hashes[url] for url in urls)
 
 
 def _parse_expiration_date(value: str) -> int:

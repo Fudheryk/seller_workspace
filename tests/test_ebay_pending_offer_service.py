@@ -57,9 +57,12 @@ def repo(tmp_path):
         conn.executescript(
             """
             CREATE TABLE ebayAccounts (id INTEGER PRIMARY KEY);
-            CREATE TABLE ebayListingDrafts (id INTEGER PRIMARY KEY);
+            CREATE TABLE ebayListingDrafts (
+                id INTEGER PRIMARY KEY,
+                updated INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+            );
             INSERT INTO ebayAccounts VALUES (5);
-            INSERT INTO ebayListingDrafts VALUES (2);
+            INSERT INTO ebayListingDrafts(id,updated) VALUES (2,1);
             """ + EBAY_PENDING_OFFER_SCHEMA
         )
     return PendingOfferRepository(database)
@@ -103,6 +106,30 @@ def test_zero_stock_offer_lifecycle_and_complete_update_payload(tmp_path):
         "PREPARED", "INVENTORY_ITEM_CREATED", "OFFER_CREATED", "PUBLISH_STARTED",
         "PUBLISHED_OUT_OF_STOCK", "ACTIVATION_STARTED", "ACTIVATED",
     ]
+
+
+def test_pending_offer_records_source_media_fingerprint_for_safe_resume(tmp_path):
+    repository, client = repo(tmp_path), Client()
+
+    create_pending_offer(
+        2,
+        5,
+        "EBAY_FR",
+        dry_run(),
+        client,
+        repository,
+        source_media_fingerprint="f" * 64,
+    )
+
+    assert repository.source_media_fingerprint(2) == "f" * 64
+    assert repository.events(2)[0]["details"] == {
+        "sourceMediaFingerprint": "f" * 64
+    }
+    assert repository.draft_unchanged_since_preparation(2) is True
+
+    with sqlite3.connect(repository.database) as conn:
+        conn.execute("UPDATE ebayListingDrafts SET updated=2147483647 WHERE id=2")
+    assert repository.draft_unchanged_since_preparation(2) is False
 
 
 def test_reject_deletes_unpublished_and_withdraws_published(tmp_path):

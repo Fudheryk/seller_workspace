@@ -107,9 +107,9 @@ def download_and_hash_image(
     image_format, _, width, height = _inspect_image(content)
     if image_format not in ALLOWED_IMAGE_FORMATS:
         raise ListingContractError(f"unsupported image format: {image_format}")
-    if width + height > MAX_IMAGE_DIMENSION_SUM:
-        raise ListingContractError(f"image width + height exceeds {MAX_IMAGE_DIMENSION_SUM} pixels")
     content, mime_type, width, height = _strip_image_metadata(content)
+    if width + height > MAX_IMAGE_DIMENSION_SUM:
+        raise ListingContractError(f"cleaned image width + height exceeds {MAX_IMAGE_DIMENSION_SUM} pixels")
     if len(content) > MAX_IMAGE_BYTES:
         raise ListingContractError(f"cleaned image exceeds {MAX_IMAGE_BYTES} bytes")
     return SourceImage(
@@ -262,13 +262,16 @@ def _inspect_image(content: bytes) -> tuple[str, str, int, int]:
 
 
 def _strip_image_metadata(content: bytes) -> tuple[bytes, str, int, int]:
-    """Decode and re-encode one still image without EXIF, comments or profiles."""
+    """Decode, bound dimensions and re-encode without private metadata."""
 
     try:
         with Image.open(io.BytesIO(content)) as source:
             source_format = str(source.format or "").upper()
             source.load()
             cleaned = ImageOps.exif_transpose(source)
+            target_size = _bounded_image_size(*cleaned.size)
+            if target_size != cleaned.size:
+                cleaned = cleaned.resize(target_size, Image.Resampling.LANCZOS)
             width, height = cleaned.size
             has_alpha = cleaned.mode in {"RGBA", "LA"} or "transparency" in source.info
             output = io.BytesIO()
@@ -288,3 +291,31 @@ def _strip_image_metadata(content: bytes) -> tuple[bytes, str, int, int]:
     except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
         raise ListingContractError("unable to remove image metadata") from exc
     return output.getvalue(), mime_type, int(width), int(height)
+
+
+def _bounded_image_size(
+    width: int,
+    height: int,
+    *,
+    maximum_sum: int | None = None,
+) -> tuple[int, int]:
+    """Return a proportional downscale satisfying eBay's dimension-sum limit."""
+
+    width = int(width)
+    height = int(height)
+    limit = MAX_IMAGE_DIMENSION_SUM if maximum_sum is None else int(maximum_sum)
+    if width <= 0 or height <= 0 or limit < 2:
+        raise ListingContractError("image dimensions and limit must be greater than zero")
+    if width + height <= limit:
+        return width, height
+    scale = limit / float(width + height)
+    target_width = max(1, int(width * scale))
+    target_height = max(1, int(height * scale))
+    while target_width + target_height > limit:
+        if target_width >= target_height and target_width > 1:
+            target_width -= 1
+        elif target_height > 1:
+            target_height -= 1
+        else:
+            break
+    return target_width, target_height

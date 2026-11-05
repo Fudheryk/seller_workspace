@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import json
 from dataclasses import dataclass, replace
@@ -22,6 +23,9 @@ from projects.seller_workspace.services.ebay.listing.url_identity import (
 )
 from projects.seller_workspace.services.ebay.llm.base import ListingLlmCallMetadata
 from projects.seller_workspace.services.ebay.listing.capture_quality import refresh_capture_would_degrade
+from projects.seller_workspace.services.ebay.listing.workflow_payload_compaction import (
+    is_compacted_payload,
+)
 
 
 @dataclass(frozen=True)
@@ -121,7 +125,7 @@ def create_product_source(
     reuse_id = None
     product_draft_id = None
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             conn.execute("BEGIN IMMEDIATE")
             if shop_id is not None:
                 existing_id = _existing_shop_product_draft_id(
@@ -320,7 +324,7 @@ def find_shop_product_draft_id(
     source_url = strip_url_query_and_fragment(product.source_url) or None
     if source_url != product.source_url:
         product = replace(product, source_url=source_url)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         return _existing_shop_product_draft_id(
             conn, shop_id, product, marketplace_id=marketplace_id
         )
@@ -335,7 +339,7 @@ def list_shop_known_source_occupancy(
 
     if shop_id <= 0:
         raise ListingContractError("shop_id must be greater than zero")
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         occupancy = _occupied_source_occupancy(conn, shop_id)
     return {marketplace: tuple(keys) for marketplace, keys in occupancy.items()}
 
@@ -490,7 +494,7 @@ def get_product_source(
 ) -> StoredProductSource | None:
     """Return one canonical product draft together with its immutable evidence."""
 
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT c.id, p.id, c.sourceType, c.sourceId, c.sourceUrl,
@@ -529,7 +533,7 @@ def assign_product_draft_owner(
     if product_draft_id <= 0 or shop_id <= 0:
         raise ListingContractError("product_draft_id and shop_id must be greater than zero")
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             conn.execute(
                 "INSERT INTO ebayProductDraftOwners (productDraftId, shopId) VALUES (?, ?)",
                 (product_draft_id, shop_id),
@@ -553,7 +557,7 @@ def product_draft_belongs_to_shop(
     """Return whether the authenticated shop owns this browser capture."""
 
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             row = conn.execute(
                 "SELECT 1 FROM ebayProductDraftOwners WHERE productDraftId = ? AND shopId = ?",
                 (product_draft_id, shop_id),
@@ -615,7 +619,7 @@ def link_listing_draft_source(
     """Create the mandatory lineage between a listing draft and its product."""
 
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             if replace_product:
                 conn.execute(
                     "DELETE FROM ebayListingDraftSources WHERE productDraftId = ?",
@@ -648,7 +652,7 @@ def record_llm_run(
     if status not in {"VALIDATED", "REJECTED"}:
         raise ListingContractError("LLM run status must be VALIDATED or REJECTED")
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             cursor = conn.execute(
                 """
                 INSERT INTO ebayLlmRuns (
@@ -714,7 +718,7 @@ def get_latest_validated_llm_run(
 ) -> StoredLlmRun | None:
     """Reuse a validated result only when its complete input hash is identical."""
 
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT id, productDraftId, listingDraftId, step, provider, model,
@@ -727,7 +731,7 @@ def get_latest_validated_llm_run(
             """,
             (product_draft_id, step, request_hash),
         ).fetchone()
-    if not row:
+    if not row or is_compacted_payload(row[8]):
         return None
     return StoredLlmRun(
         run_id=int(row[0]),
@@ -763,7 +767,7 @@ def create_listing_draft(
     snapshot_json = _encode_json(draft.to_dict())
     normalized_target = str(target_ebay_id or "").strip() or None
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(ebayListingDrafts)").fetchall()}
             if "targetEbayId" in columns:
                 cursor = conn.execute(
@@ -820,7 +824,7 @@ def get_listing_draft(
 ) -> StoredListingDraft | None:
     """Return a stored draft snapshot and its current review state."""
 
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(ebayListingDrafts)").fetchall()}
         if "targetEbayId" in columns:
             row = conn.execute(
@@ -853,7 +857,7 @@ def reopen_validated_listing_draft(
 ) -> StoredListingDraft:
     """Reopen a validated draft so the operator can supply Brand/MPN."""
 
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         updated = conn.execute(
             """
             UPDATE ebayListingDrafts
@@ -877,7 +881,7 @@ def get_listing_draft_product_id(
 ) -> int:
     """Return the canonical product linked to one mandatory internal draft."""
 
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             "SELECT productDraftId FROM ebayListingDraftSources WHERE listingDraftId = ?",
             (draft_id,),
@@ -896,7 +900,7 @@ def save_listing_draft_current_snapshot(
     """Persist operator edits on a draft that is still awaiting publication."""
 
     encoded = _encode_json(snapshot)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         updated = conn.execute(
             """
             UPDATE ebayListingDrafts
@@ -921,7 +925,7 @@ def record_draft_review(
 ) -> StoredDraftReviewEvent:
     """Atomically append one review event and update the draft review state."""
 
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             """
@@ -997,7 +1001,7 @@ def list_draft_review_events(
 ) -> tuple[StoredDraftReviewEvent, ...]:
     """Return the immutable review history in sequence order."""
 
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             """
             SELECT id, listingDraftId, sequence, reviewer, decision,
@@ -1015,13 +1019,20 @@ def _draft_from_row(row) -> StoredListingDraft:
     target = None
     if len(row) > 10 and row[10] is not None and str(row[10]).strip():
         target = str(row[10]).strip()
+    current_snapshot = _decode_object(row[5], "currentSnapshotJson")
+    proposed_snapshot = _decode_object(row[4], "proposedSnapshotJson")
+    if is_compacted_payload(proposed_snapshot):
+        # The immutable original is represented by its SHA-256 after the
+        # publication workflow is fully linked. Runtime consumers operate on
+        # the canonical current snapshot, which is never compacted.
+        proposed_snapshot = current_snapshot
     return StoredListingDraft(
         draft_id=int(row[0]),
         shop_id=int(row[1]),
         marketplace_id=str(row[2]),
         source_id=str(row[3]),
-        proposed_snapshot=_decode_object(row[4], "proposedSnapshotJson"),
-        current_snapshot=_decode_object(row[5], "currentSnapshotJson"),
+        proposed_snapshot=proposed_snapshot,
+        current_snapshot=current_snapshot,
         status=str(row[6]),
         review_count=int(row[7]),
         created=int(row[8]),
@@ -1037,7 +1048,7 @@ def get_listing_draft_for_product(
     database: str | Path = DATABASE,
 ) -> StoredListingDraft | None:
     """Return the one internal listing draft already linked to this capture."""
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT d.id, d.shopId, d.marketplaceId, d.sourceId, d.proposedSnapshotJson,

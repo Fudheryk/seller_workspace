@@ -10,6 +10,7 @@ from projects.seller_workspace.services.ebay.listing.item_draft_submission impor
 from projects.seller_workspace.services.ebay.listing.models import ListingContractError
 from projects.seller_workspace.services.ebay.listing.schema import EBAY_ITEM_DRAFT_SCHEMA
 from projects.seller_workspace.core.database import sqlite3
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 def preparation():
@@ -37,7 +38,22 @@ class Client:
 
 def repository(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     with sqlite3.connect(database) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE ebayAccounts (
+                id INTEGER PRIMARY KEY
+            );
+
+            CREATE TABLE ebayListingDrafts (
+                id INTEGER PRIMARY KEY
+            );
+
+            INSERT INTO ebayAccounts(id) VALUES (1);
+            INSERT INTO ebayListingDrafts(id) VALUES (2);
+            """
+        )
         conn.executescript(EBAY_ITEM_DRAFT_SCHEMA)
     return ItemDraftSubmissionRepository(database)
 

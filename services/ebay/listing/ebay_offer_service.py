@@ -24,6 +24,8 @@ def create_pending_offer(
     dry_run: PublicationDryRun,
     client,
     repository: PendingOfferRepository,
+    *,
+    source_media_fingerprint: str | None = None,
 ) -> PendingOfferResult:
     """Create the Inventory Item and unpublished Offer, both with quantity zero.
 
@@ -33,7 +35,8 @@ def create_pending_offer(
 
     _require_zero_quantity(dry_run)
     return create_unpublished_offer(
-        listing_draft_id, ebay_account_id, marketplace_id, dry_run, client, repository
+        listing_draft_id, ebay_account_id, marketplace_id, dry_run, client, repository,
+        source_media_fingerprint=source_media_fingerprint,
     )
 
 
@@ -44,11 +47,19 @@ def create_unpublished_offer(
     dry_run: PublicationDryRun,
     client,
     repository: PendingOfferRepository,
+    *,
+    source_media_fingerprint: str | None = None,
 ) -> PendingOfferResult:
     """Create a resumable unpublished Offer with its audited non-negative quantity."""
 
     _publication_quantity(dry_run)
-    offer = repository.prepare(listing_draft_id, ebay_account_id, marketplace_id, dry_run)
+    offer = repository.prepare(
+        listing_draft_id,
+        ebay_account_id,
+        marketplace_id,
+        dry_run,
+        source_media_fingerprint=source_media_fingerprint,
+    )
     if offer.status == "OFFER_CREATED":
         return PendingOfferResult(offer, remote_offer_reused=True)
     if offer.status in {"PUBLISHING", "PENDING_REVIEW", "PUBLISHED_LIVE"}:

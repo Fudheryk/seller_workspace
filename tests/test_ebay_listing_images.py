@@ -3,9 +3,11 @@ import io
 import pytest
 from PIL import Image
 
+from projects.seller_workspace.services.ebay.listing import images as images_module
 from projects.seller_workspace.services.ebay.listing.images import (
     MAX_IMAGE_BYTES,
     PreparedImageSet,
+    _bounded_image_size,
     download_and_hash_image,
     get_or_upload_ebay_image,
     get_or_upload_ebay_images,
@@ -86,6 +88,32 @@ def test_download_reencodes_jpeg_without_source_metadata():
     assert result.content != source.getvalue()
     with Image.open(io.BytesIO(result.content)) as cleaned:
         assert not cleaned.getexif()
+
+
+def test_oversized_image_is_proportionally_downscaled_before_upload(monkeypatch):
+    monkeypatch.setattr(images_module, "MAX_IMAGE_DIMENSION_SUM", 100)
+    content = image_bytes(size=(80, 40), image_format="JPEG")
+
+    result = download_and_hash_image(
+        "https://images.example/oversized.jpg",
+        Session([Response(content, headers={"Content-Type": "image/jpeg"})]),
+    )
+
+    assert result.width + result.height <= 100
+    assert result.width < 80
+    assert result.height < 40
+    assert result.width / result.height == pytest.approx(2.0, rel=0.03)
+    with Image.open(io.BytesIO(result.content)) as cleaned:
+        assert cleaned.size == (result.width, result.height)
+
+
+def test_real_vevor_oversize_dimensions_fit_ebay_limit_deterministically():
+    first = _bounded_image_size(10_816, 7_744)
+    second = _bounded_image_size(10_816, 7_744)
+
+    assert first == second
+    assert sum(first) <= 15_000
+    assert first[0] / first[1] == pytest.approx(10_816 / 7_744, rel=0.001)
 
 
 @pytest.mark.parametrize(
