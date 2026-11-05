@@ -5,6 +5,14 @@ from dataclasses import replace
 from html import escape
 from urllib.parse import urlsplit, urlunsplit
 
+from bs4 import BeautifulSoup
+
+from projects.seller_workspace.services.ebay.listing.heater_listing_policy import (
+    HEATER_EBAY_CATEGORY_ID,
+    remove_vehicle_sentences,
+    sanitize_heater_supplier_layout,
+    vehicle_reference,
+)
 from projects.seller_workspace.services.ebay.listing.models import ListingContractError, ListingProposal
 from projects.seller_workspace.services.ebay.listing.source_videos import is_listing_description_video_url
 from projects.seller_workspace.services.ebay.listing.amazon_homely_layout import render_amazon_homely_html
@@ -124,6 +132,7 @@ def render_ebay_description(
     video_urls: tuple[str, ...] | list[str] | None = None,
     marketplace_id: str | None = None,
     supplier_layout: dict | None = None,
+    category_id: str | None = None,
 ) -> str:
     """Render deterministic eBay HTML from validated listing copy.
 
@@ -153,16 +162,29 @@ def render_ebay_description(
             fallback_image = source_gallery[0]
         elif proposal.primary_image:
             fallback_image = proposal.primary_image
-        return render_vevor_supplier_html(
+        heater_policy = str(category_id or "").strip() == HEATER_EBAY_CATEGORY_ID
+        rendered = render_vevor_supplier_html(
             title=proposal.title,
             aspects=proposal.aspects,
             marketplace_id=marketplace_id,
             video_urls=videos,
             fallback_image=fallback_image,
             fallback_images=source_gallery,
-            layout=supplier_layout,
-            fallback_description=proposal.description,
+            layout=(sanitize_heater_supplier_layout(supplier_layout) if heater_policy else supplier_layout),
+            fallback_description=(
+                remove_vehicle_sentences(proposal.description)
+                if heater_policy
+                else proposal.description
+            ),
         )
+        if heater_policy:
+            rendered_text = BeautifulSoup(rendered, "html.parser").get_text(" ", strip=True)
+            reference = vehicle_reference(rendered_text)
+            if reference is not None:
+                raise ListingContractError(
+                    f"rendered heater description contains a vehicle reference ({reference})"
+                )
+        return rendered
     if name == AMAZON_HOMELY_DESCRIPTION_TEMPLATE:
         fallback_image = ""
         if images:

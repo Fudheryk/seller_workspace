@@ -93,6 +93,16 @@ def classify_bulk_error(*, code: str | None = None, message: str | None = None) 
             ErrorScope.ITEM,
             ErrorAction.NEEDS_ACTION,
         )
+    if (
+        "supplier_product_readd_confirmation_required" in combined
+        or "supplier product was previously removed" in combined
+        or "confirmation requise" in combined and "retir" in combined
+    ):
+        return ErrorDecision(
+            "supplier_product_readd_confirmation_required",
+            ErrorScope.ITEM,
+            ErrorAction.NEEDS_ACTION,
+        )
     if any(token in combined for token in ("validation", "aspect_missing", "evidence_not_found")):
         return ErrorDecision("listing_validation_failed", ErrorScope.ITEM, ErrorAction.NEEDS_ACTION)
     if any(token in combined for token in ("http 404", "not found", "page indisponible")):

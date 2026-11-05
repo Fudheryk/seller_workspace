@@ -194,6 +194,22 @@ def test_supplier_redirect_requires_operator_confirmation_without_retry():
     assert decision.delay_for_attempt(1) is None
 
 
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        ("supplier_product_readd_confirmation_required", "explicit confirmation is required"),
+        (None, "supplier product was previously removed; explicit confirmation is required"),
+    ],
+)
+def test_previous_supplier_removal_requires_action_without_retry(code, message):
+    decision = classify_bulk_error(code=code, message=message)
+
+    assert decision.code == "supplier_product_readd_confirmation_required"
+    assert decision.scope is ErrorScope.ITEM
+    assert decision.action is ErrorAction.NEEDS_ACTION
+    assert decision.delay_for_attempt(1) is None
+
+
 def test_ebay_availability_25604_is_retried_as_a_transient_item_error():
     decision = classify_bulk_error(
         message="eBay Inventory PUT failed with HTTP 400: 25604: Availability not found"

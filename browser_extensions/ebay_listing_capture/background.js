@@ -1495,15 +1495,56 @@ async function overlaySyncState({ refreshShop = false } = {}) {
   const items = Array.isArray(stored.captureQueue?.items) ? stored.captureQueue.items : [];
   return {
     ok: true,
+    shopId: Number(stored.shopId) || null,
+    marketplaceId: String(stored.marketplaceId || ""),
     queuedUrls: items.map((item) => item?.url).filter(Boolean),
     shopKnownSourceKeys: shopKeys,
     shopKnownSourceElsewhere: elsewhere,
   };
 }
 
+async function overlayPreflight(urls = []) {
+  const uniqueUrls = [...new Set(
+    (Array.isArray(urls) ? urls : []).map((value) => String(value || "").trim()).filter(Boolean),
+  )].slice(0, 250);
+  const stored = await chrome.storage.local.get([
+    "serverUrl", "shopId", "shopToken", "marketplaceId",
+  ]);
+  const serverUrl = String(stored.serverUrl || DEFAULT_SERVER_URL).replace(/\/+$/, "");
+  const shopId = Number(stored.shopId);
+  const shopToken = String(stored.shopToken || "").trim();
+  const marketplaceId = String(stored.marketplaceId || "").trim();
+  if (!serverUrl.startsWith("https:") || !Number.isInteger(shopId) || shopId <= 0 || !shopToken) {
+    return { ok: false, error: "shop_not_configured", items: [] };
+  }
+  const response = await fetch(`${serverUrl}/api/ebay/listing-sources/preflight`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${shopToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ shopId, marketplaceId, urls: uniqueUrls }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || !Array.isArray(payload.items)) {
+    return { ok: false, error: payload.error || `HTTP ${response.status}`, items: [] };
+  }
+  return {
+    ok: true,
+    shopId,
+    marketplaceId: payload.marketplaceId || marketplaceId,
+    items: payload.items,
+  };
+}
+
 async function overlayAddToQueue(product = {}) {
   const url = String(product.url || "").trim();
   if (!url) return { added: false, reason: "invalid" };
+  const preflight = await overlayPreflight([url]);
+  const guard = preflight?.items?.[0] || null;
+  if (guard?.decision === "BLOCK_POLICY") {
+    return { added: false, reason: "policy", guard };
+  }
   // The product grid may remain open while another tab publishes an item.
   // Refresh the selected marketplace before every Add so a stale cache cannot
   // enqueue a source which is already present there.
@@ -1514,13 +1555,13 @@ async function overlayAddToQueue(product = {}) {
   );
   const incoming = new Set(overlayIdentityKeys(url));
   if ([...incoming].some((key) => shopKeys.has(key))) {
-    return { added: false, reason: "shop", keys: [...incoming] };
+    return { added: false, reason: "shop", keys: [...incoming], guard };
   }
   const queue = stored.captureQueue && Array.isArray(stored.captureQueue.items)
     ? stored.captureQueue
     : overlayEmptyQueue();
   if (queue.items.some((item) => overlayIdentityKeys(item.url).some((key) => incoming.has(key)))) {
-    return { added: false, reason: "duplicate", keys: [...incoming] };
+    return { added: false, reason: "duplicate", keys: [...incoming], guard };
   }
   queue.items.push({
     url,
@@ -1533,7 +1574,7 @@ async function overlayAddToQueue(product = {}) {
   });
   await chrome.storage.local.set({ captureQueue: queue });
   notifyOverlayTabs();
-  return { added: true, url, keys: [...incoming] };
+  return { added: true, url, keys: [...incoming], guard };
 }
 
 function parseEbayListingUrl(rawUrl) {
@@ -1672,6 +1713,16 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     overlaySyncState({ refreshShop: message.refreshShop === true })
       .then((result) => safeSendResponse(sendResponse, result))
       .catch(() => safeSendResponse(sendResponse, { ok: false }));
+    return true;
+  }
+  if (message?.type === "OVERLAY_PREFLIGHT") {
+    overlayPreflight(message.urls)
+      .then((result) => safeSendResponse(sendResponse, result))
+      .catch((error) => safeSendResponse(sendResponse, {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+        items: [],
+      }));
     return true;
   }
   if (message?.type === "OVERLAY_ADD_TO_QUEUE") {

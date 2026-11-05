@@ -10,6 +10,11 @@ from typing import Any
 from projects.seller_workspace.services.ebay.listing.description_engine import description_template_prompt_addendum
 from projects.seller_workspace.services.ebay.listing.dimension_facts import infer_dimension_facts
 from projects.seller_workspace.services.ebay.listing.models import CategoryResolutionRequest, ListingPreparationRequest
+from projects.seller_workspace.services.ebay.listing.heater_listing_policy import (
+    HEATER_EBAY_CATEGORY_ID,
+    heater_content_policy,
+    is_heater_product,
+)
 from projects.seller_workspace.services.ebay.listing.product_identifiers import normalize_aspect_name
 
 MODULE_DIR = Path(__file__).resolve().parent
@@ -31,12 +36,34 @@ class ListingPromptContract:
 def category_prompt_contract(request: CategoryResolutionRequest) -> ListingPromptContract:
     """Build the complete category-selection contract from cleaned product data."""
 
-    return _contract(
+    contract = _contract(
         step="CATEGORY",
         schema_name="ebay_listing_category",
         instructions_name="category_v1.txt",
         schema_name_on_disk="category_response.schema.json",
         input_payload=request.to_dict(),
+    )
+    if not is_heater_product(request.source):
+        return contract
+    instructions = (
+        f"{contract.instructions.rstrip()}\n\n"
+        "MANDATORY SERVER CATEGORY POLICY\n"
+        f"This product is already identified as a heater. Select category {HEATER_EBAY_CATEGORY_ID}. "
+        "This category is final: refined_query must be null. Do not request a narrower category "
+        "and do not reassess the category wording against vehicle-oriented supplier copy."
+    )
+    payload = dict(contract.input_payload)
+    payload["category_policy"] = {
+        "policy": "heater_category_v1",
+        "required_category_id": HEATER_EBAY_CATEGORY_ID,
+        "refined_query": None,
+    }
+    return ListingPromptContract(
+        contract.step,
+        contract.schema_name,
+        instructions,
+        payload,
+        contract.response_schema,
     )
 
 
@@ -318,6 +345,13 @@ def _contract(
         extra = description_template_prompt_addendum(template, marketplace_id, image_count)
         if input_payload.get("purpose") == "regenerate" or input_payload.get("existing_listing"):
             extra = _regeneration_prompt_addendum(template) + (("\n\n" + extra) if extra else "")
+        content_policy = input_payload.get("content_policy")
+        if isinstance(content_policy, dict) and str(content_policy.get("instruction") or "").strip():
+            policy_instruction = (
+                "MANDATORY PRODUCT CONTENT POLICY\n"
+                + str(content_policy["instruction"]).strip()
+            )
+            extra = policy_instruction + (("\n\n" + extra) if extra else "")
         if extra:
             instructions = f"{instructions.rstrip()}\n\n{extra}"
     schema = json.loads((PROJECT_ROOT / "contracts" / "ebay_listing" / schema_name_on_disk).read_text(encoding="utf-8"))
@@ -328,6 +362,8 @@ def _compact_listing_input(request: ListingPreparationRequest) -> dict[str, Any]
     """Keep large Taxonomy enumerations server-side and expose source matches."""
 
     payload = request.to_dict()
+    if is_heater_product(request.source):
+        payload["content_policy"] = heater_content_policy()
     source = payload["source"]
     existing = payload.get("existing_listing")
     if isinstance(existing, dict) and existing:

@@ -30,6 +30,9 @@ const skipBulkCaptureButton = document.querySelector("#skipBulkCapture");
 const clearBulkCaptureButton = document.querySelector("#clearBulkCapture");
 const bulkCaptureProgress = document.querySelector("#bulkCaptureProgress");
 const bulkCaptureList = document.querySelector("#bulkCaptureList");
+const supplierGuardWarning = document.querySelector("#supplierGuardWarning");
+const supplierGuardReason = document.querySelector("#supplierGuardReason");
+const confirmSupplierReadd = document.querySelector("#confirmSupplierReadd");
 const regenerateListingUrl = document.querySelector("#regenerateListingUrl");
 const regenerateListingButton = document.querySelector("#regenerateListing");
 const regenerateListingProgress = document.querySelector("#regenerateListingProgress");
@@ -588,9 +591,22 @@ function publicEbayListingUrl(marketplaceId, listingId) {
   return `https://${domain}/itm/${id}`;
 }
 
-async function openBulkEbayListing(url) {
-  if (!captureQueue.running || !url) return;
-  await chrome.tabs.create({ url, active: false });
+function canonicalPublishedListingUrl(marketplaceId, listingId, candidateUrl = "") {
+  const canonical = publicEbayListingUrl(marketplaceId, listingId);
+  if (canonical) return canonical;
+  return parseEbayListingUrl(candidateUrl)?.url || "";
+}
+
+async function openPublishedEbayListing(
+  marketplaceId,
+  listingId,
+  candidateUrl,
+  { active = true, bulkOnly = false } = {},
+) {
+  if (bulkOnly && !captureQueue.running) return null;
+  const url = canonicalPublishedListingUrl(marketplaceId, listingId, candidateUrl);
+  if (!url) return null;
+  return chrome.tabs.create({ url, active });
 }
 
 function parseCaptureQueueInput(text) {
@@ -1352,6 +1368,63 @@ async function refreshKnownShopSourceKeys({ force = false } = {}) {
   knownSourcesLoadedAt = Date.now();
 }
 
+async function preflightSupplierUrls(urls) {
+  const credentials = marketplaceCredentials();
+  if (!credentials) throw new Error("Configurez d'abord le shop et son jeton.");
+  const response = await fetch(`${credentials.serverUrl}/api/ebay/listing-sources/preflight`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${credentials.shopToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      shopId: credentials.shopId,
+      marketplaceId: marketplaceId?.value || "",
+      urls,
+    }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || !Array.isArray(payload.items)) {
+    throw new Error(payload.error || `Précontrôle serveur impossible (HTTP ${response.status}).`);
+  }
+  return payload.items;
+}
+
+function guardReasonText(item) {
+  const block = item?.activePolicyBlock || {};
+  const removal = item?.previousRemovals?.[0] || {};
+  return block.policyText || block.policyId || removal.reasonText || removal.reasonCode
+    || "Un retrait antérieur existe pour cette référence fournisseur.";
+}
+
+function supplierReaddOperatorMessage(guard) {
+  return "Ce produit a déjà été retiré. "
+    + `Motif : ${guardReasonText(guard)} `
+    + "Pour autoriser son nouvel ajout, cochez « J’ai vérifié le motif et je confirme ce nouvel ajout », "
+    + "puis cliquez sur « Réessayer la collecte ». Aucune relance automatique ne sera effectuée.";
+}
+
+async function assertQueueSupplierGuard(item) {
+  const [guard] = await preflightSupplierUrls([item.url]);
+  if (guard?.decision === "BLOCK_POLICY") {
+    const error = new Error(`Produit bloqué par une policy eBay : ${guardReasonText(guard)}`);
+    error.code = "supplier_product_policy_blocked";
+    throw error;
+  }
+  if (guard?.decision === "WARN_READD" && confirmSupplierReadd?.checked) {
+    item.readdConfirmed = true;
+  }
+  if (guard?.decision === "WARN_READD" && !item.readdConfirmed) {
+    const reason = supplierReaddOperatorMessage(guard);
+    if (supplierGuardWarning) supplierGuardWarning.hidden = false;
+    if (supplierGuardReason) supplierGuardReason.textContent = reason;
+    const error = new Error(reason);
+    error.code = "supplier_product_readd_confirmation_required";
+    throw error;
+  }
+  return guard;
+}
+
 function urlMatchesKnownShopKeys(url, keys) {
   const wanted = shopSourceKeysFromUrl(url);
   if (!wanted.length || !keys || typeof keys.has !== "function") return false;
@@ -1763,11 +1836,33 @@ async function startCaptureQueue() {
   if (!merged.length) {
     throw new Error("Aucune URL Amazon/VEVOR HTTPS valide dans la liste.");
   }
+  const guards = await preflightSupplierUrls(merged);
+  const blocked = guards.filter((item) => item.decision === "BLOCK_POLICY");
+  if (blocked.length) {
+    throw new Error(`${blocked.length} produit(s) bloqué(s) par une policy eBay : ${guardReasonText(blocked[0])}`);
+  }
+  const warned = new Map(guards.filter((item) => item.decision === "WARN_READD").map((item) => [item.url, item]));
+  if (warned.size && !confirmSupplierReadd?.checked) {
+    if (supplierGuardWarning) supplierGuardWarning.hidden = false;
+    if (supplierGuardReason) {
+      supplierGuardReason.textContent = warned.size === 1
+        ? supplierReaddOperatorMessage(warned.values().next().value)
+        : `${warned.size} produits ont déjà été retirés. ${supplierReaddOperatorMessage(warned.values().next().value)}`;
+    }
+    throw new Error(
+      "Action opérateur requise : vérifiez le motif, cochez la confirmation de nouvel ajout, puis relancez. Aucune relance automatique n’a été lancée.",
+    );
+  }
   captureQueue = emptyCaptureQueueState({
-    items: merged.map((url) => ({ url, status: "pending", detail: "" })),
+    items: merged.map((url) => ({ url, status: "pending", detail: "",
+      readdConfirmed: warned.has(url) && Boolean(confirmSupplierReadd?.checked) })),
     running: true,
     tabId: captureQueue.tabId || null,
   });
+  // The operator acknowledgement applies only to the queue being created. It
+  // must never silently authorize a later, unrelated supplier product.
+  if (confirmSupplierReadd) confirmSupplierReadd.checked = false;
+  if (supplierGuardWarning) supplierGuardWarning.hidden = true;
   await createDurableBulkJob();
   await persistCaptureQueue();
   renderCaptureQueue();
@@ -1976,6 +2071,7 @@ async function runCurrentCaptureQueueItemOnce() {
   showStatus(`File ${captureQueue.index + 1}/${captureQueue.items.length} : chargement de la fiche…`);
   try {
     if (!item.ebayId) {
+      await assertQueueSupplierGuard(item);
       await rejectIfAlreadyInShop(item.url);
     }
     let lastError = null;
@@ -2009,7 +2105,7 @@ async function runCurrentCaptureQueueItemOnce() {
           `attempt=${attemptNumber}/${STEP_AUTO_RETRY_LIMIT + 1}; tab_id=${tabId}; observed_url=${String(readyTab?.url || readyTab?.pendingUrl || "").replace(/[?#].*$/, "")}`,
           Date.now() - attemptStartedAt,
         );
-        await captureFromTab(
+        const captureTelemetry = await captureFromTab(
           tabId,
           item.ebayId
             ? { regenerateEbayId: String(item.ebayId), expectedSourceUrl: item.url }
@@ -2019,7 +2115,7 @@ async function runCurrentCaptureQueueItemOnce() {
           item,
           "capture_attempt_succeeded",
           "capture_complete",
-          `attempt=${attemptNumber}/${STEP_AUTO_RETRY_LIMIT + 1}; tab_id=${tabId}`,
+          `attempt=${attemptNumber}/${STEP_AUTO_RETRY_LIMIT + 1}; tab_id=${tabId}; telemetry=${JSON.stringify(captureTelemetry)}`,
           Date.now() - attemptStartedAt,
         );
         return;
@@ -2049,6 +2145,39 @@ async function runCurrentCaptureQueueItemOnce() {
     if (lastError) throw lastError;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (error?.code === "supplier_product_policy_blocked") {
+      await advanceCaptureQueue("skipped", message);
+      return;
+    }
+    if (error?.code === "supplier_product_readd_confirmation_required") {
+      if (captureQueue.jobId) {
+        let reported;
+        try {
+          reported = await reportDurableFailure(item, error, "supplier_guard");
+        } catch (reportError) {
+          await pauseCaptureQueue(
+            `Erreur globale de persistance de la file : ${reportError instanceof Error ? reportError.message : String(reportError)}`,
+          );
+          return;
+        }
+        item.status = reported?.job?.itemDisposition || "needs_action";
+        item.detail = `${message} — cochez la confirmation puis relancez ce produit.`;
+        captureQueue.running = true;
+        captureQueue.paused = false;
+        captureQueue.pauseReason = "";
+        captureQueue.index += 1;
+        await persistCaptureQueue();
+        renderCaptureQueue();
+        showStatus(
+          "Produit mis en attente de confirmation ; la file poursuit avec le produit suivant.",
+          "info",
+        );
+        await runCurrentCaptureQueueItem();
+        return;
+      }
+      await pauseCaptureQueue(message);
+      return;
+    }
     if (/déjà été capturée/.test(message) && !item.ebayId) {
       await rememberShopSourceKeysFromUrl(item.url);
       await advanceCaptureQueue("skipped", message);
@@ -2979,6 +3108,7 @@ async function assistantRequest(step, extraPayload = {}) {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     const error = new Error(payload.error || `Erreur serveur HTTP ${response.status}`);
+    error.code = payload.code || "assistant_http_error";
     error.payload = payload;
     error.status = response.status;
     throw error;
@@ -3508,6 +3638,7 @@ async function readPageFromTab(tabId) {
   if (!tabId) {
     throw new Error("Aucun onglet actif accessible.");
   }
+  const pageReadStartedAt = performance.now();
   const tab = await chrome.tabs.get(tabId);
   if (!/^https:\/\//i.test(tab.url || "")) {
     throw new Error("Ouvrez d'abord une fiche Amazon, VEVOR ou AliExpress HTTPS, puis relancez la capture.");
@@ -3523,6 +3654,7 @@ async function readPageFromTab(tabId) {
     // Le fil d'Ariane Amazon ou VEVOR est optionnel.
   }
   let injected;
+  const domCaptureStartedAt = performance.now();
   try {
     const [injection] = await chrome.scripting.executeScript({
       target: { tabId },
@@ -3538,7 +3670,15 @@ async function readPageFromTab(tabId) {
   if (!injected || !injected.url || !injected.html) {
     throw new Error("La page ouverte n'a pas pu etre capturee.");
   }
-  return { ...injected, productType };
+  const domCaptureMs = Math.max(0, Math.round(performance.now() - domCaptureStartedAt));
+  return {
+    ...injected,
+    productType,
+    captureTelemetry: {
+      domCaptureMs,
+      pageReadMs: Math.max(0, Math.round(performance.now() - pageReadStartedAt)),
+    },
+  };
 }
 
 async function readCurrentPage() {
@@ -3555,6 +3695,9 @@ async function captureFromTab(tabId, { regenerateEbayId = "", expectedSourceUrl 
   try {
     const tab = await chrome.tabs.get(tabId);
     if (!regenerateEbayId) {
+      if (captureQueue.running) {
+        await assertQueueSupplierGuard(captureQueue.items[captureQueue.index]);
+      }
       await rejectIfAlreadyInShop(tab?.url);
     }
     const page = await readPageFromTab(tabId);
@@ -3586,30 +3729,74 @@ async function captureFromTab(tabId, { regenerateEbayId = "", expectedSourceUrl 
     const settings = captureQueue.running && !regenerateEbayId
       ? { ...configuredSettings, publicationMode: "immediate" }
       : configuredSettings;
+    const requestPayload = {
+      shopId: settings.shopId,
+      workerId: await ensureBulkWorkerId(),
+      url: submittedSourceUrl,
+      html: page.html,
+      videoUrls: page.videoUrls,
+      readdConfirmed: Boolean(
+        confirmSupplierReadd?.checked
+        || captureQueue.items[captureQueue.index]?.readdConfirmed
+      ),
+      ...(regenerateEbayId
+        ? { purpose: "regenerate", ebayId: regenerateEbayId }
+        : { marketplaceId: settings.marketplaceId }),
+    };
+    const requestBody = JSON.stringify(requestPayload);
+    const requestBytes = new TextEncoder().encode(requestBody).byteLength;
+    const htmlBytes = new TextEncoder().encode(page.html).byteLength;
     showStatus(regenerateEbayId ? "Recapture fournisseur pour régénération…" : "Capture et envoi en cours...");
+    const uploadStartedAt = performance.now();
     const response = await fetch(`${settings.serverUrl}/api/ebay/listing-sources`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${settings.shopToken}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        shopId: settings.shopId,
-        url: submittedSourceUrl,
-        html: page.html,
-        videoUrls: page.videoUrls,
-        ...(regenerateEbayId
-          ? { purpose: "regenerate", ebayId: regenerateEbayId }
-          : { marketplaceId: settings.marketplaceId }),
-      }),
+      body: requestBody,
     });
     const payload = await response.json().catch(() => ({}));
+    const uploadAndResponseMs = Math.max(0, Math.round(performance.now() - uploadStartedAt));
+    const serverTimingMatch = String(response.headers.get("Server-Timing") || "")
+      .match(/(?:^|,)\s*app;dur=([0-9.]+)/i);
+    const serverProcessingMs = serverTimingMatch
+      ? Math.max(0, Math.round(Number(serverTimingMatch[1]) || 0))
+      : null;
+    const captureTelemetry = {
+      version: 1,
+      domCaptureMs: Number(page.captureTelemetry?.domCaptureMs || 0),
+      pageReadMs: Number(page.captureTelemetry?.pageReadMs || 0),
+      uploadAndResponseMs,
+      serverProcessingMs,
+      htmlBytes,
+      requestBytes,
+      measuredAt: new Date().toISOString(),
+      sourceUrl: submittedSourceUrl.slice(0, 300),
+    };
+    await chrome.storage.local.set({ lastListingCaptureTelemetry: captureTelemetry });
     if (response.ok && !payload.reused) {
       await rememberShopSourceKeysFromUrl(page.url);
     }
     if (!response.ok) {
-      throw new Error(payload.error || `Erreur serveur HTTP ${response.status}`);
+      if (payload.code === "supplier_product_readd_confirmation_required") {
+        if (supplierGuardWarning) supplierGuardWarning.hidden = false;
+        if (supplierGuardReason) supplierGuardReason.textContent = supplierReaddOperatorMessage(payload.guard);
+      }
+      const error = new Error(
+        payload.code === "supplier_product_readd_confirmation_required"
+          ? supplierReaddOperatorMessage(payload.guard)
+          : payload.error || `Erreur serveur HTTP ${response.status}`,
+      );
+      error.code = payload.code || "capture_http_error";
+      error.payload = payload;
+      error.status = response.status;
+      throw error;
     }
+    // A single-capture acknowledgement is consumed by this successful
+    // request, just like the per-item acknowledgement copied into a queue.
+    if (confirmSupplierReadd) confirmSupplierReadd.checked = false;
+    if (supplierGuardWarning) supplierGuardWarning.hidden = true;
     await replaceWorkflowForCapturedProduct({
       status: "CAPTURED",
       shopId: settings.shopId,
@@ -3635,6 +3822,7 @@ async function captureFromTab(tabId, { regenerateEbayId = "", expectedSourceUrl 
       "success",
     );
     await advanceAssistedWorkflow();
+    return captureTelemetry;
   } finally {
     captureButton.disabled = false;
     renderCaptureQueue();
@@ -3994,8 +4182,11 @@ async function resumePublicationIfNeeded() {
   }
   if (status === "COMPLETED") {
     const listingId = workflow.listingId || "";
-    await openBulkEbayListing(
-      workflow.publicListingUrl || publicEbayListingUrl(workflow.marketplaceId, listingId),
+    await openPublishedEbayListing(
+      workflow.marketplaceId,
+      listingId,
+      workflow.publicListingUrl,
+      { active: false, bulkOnly: true },
     );
     const summary = listingId
       ? `Annonce ${listingId} déjà publiée ou publication reprise avec succès.`
@@ -4170,8 +4361,10 @@ function isOperatorOnlyError(error) {
     || error?.code === "composer_submit_unavailable"
     || error?.code === "prompt_not_accepted"
     || error?.code === "source_redirect_requires_confirmation"
+    || error?.code === "supplier_product_policy_blocked"
+    || error?.code === "supplier_product_readd_confirmation_required"
   ) return true;
-  return /21920443|Connectez-vous à ChatGPT|Aucun onglet actif|déjà été capturée|draft lineage|lineage already exists|shop eBay integration is not validated/i.test(message);
+  return /21920443|Connectez-vous à ChatGPT|Aucun onglet actif|déjà été capturée|draft lineage|lineage already exists|shop eBay integration is not validated|supplier product was previously removed|produit fournisseur.*déjà.*retiré|confirmation requise.*retir/i.test(message);
 }
 
 function isCategoryRefinement(error) {
@@ -4580,8 +4773,11 @@ async function preparePublication(draftId, { absorbMissingAspects = true } = {})
   });
   if (prepared.status === "COMPLETED" || prepared.stage === "COMPLETED" || prepared.published === true) {
     const listingId = prepared.listingId || workflow.listingId || "";
-    await openBulkEbayListing(
-      prepared.publicListingUrl || publicEbayListingUrl(workflow.marketplaceId, listingId),
+    await openPublishedEbayListing(
+      workflow.marketplaceId,
+      listingId,
+      prepared.publicListingUrl,
+      { active: false, bulkOnly: true },
     );
     const summary = listingId
       ? `Annonce ${listingId} déjà publiée ou publication reprise avec succès.`
@@ -4624,6 +4820,9 @@ async function maybeAutoConfirmZeroFees() {
 
 async function confirmPublication() {
   if (!workflow?.draftId) return;
+  const confirmedDraftId = workflow.draftId;
+  const confirmedMarketplaceId = workflow.marketplaceId;
+  const requestedPublicationMode = workflowPublicationMode();
   const regenerationCategoryId = isListingRegeneration()
     ? String(currentCategoryJson()?.selected_category_id || "").trim()
     : "";
@@ -4645,19 +4844,20 @@ async function confirmPublication() {
   try {
     await saveWorkflow({ ...workflow, publicationStatus: "PUBLISHING" });
     const published = await pollPublicationProgress(
-      workflow.draftId,
+      confirmedDraftId,
       assistantRequest("confirm-publication", {
-        draftId: workflow.draftId,
-        publicationMode: workflowPublicationMode(),
-        confirmation: workflowPublicationMode() === "immediate"
-          ? `PUBLISH-LIVE-${workflow.draftId}`
-          : `PUBLISH-OUT-OF-STOCK-${workflow.draftId}`,
+        draftId: confirmedDraftId,
+        publicationMode: requestedPublicationMode,
+        confirmation: requestedPublicationMode === "immediate"
+          ? `PUBLISH-LIVE-${confirmedDraftId}`
+          : `PUBLISH-OUT-OF-STOCK-${confirmedDraftId}`,
         confirmEstimatedFees: true,
         enableGeneralCampaign: enableGeneralCampaign.checked,
       }),
     );
     const listingId = published.listingId;
-    const immediate = workflowPublicationMode() === "immediate";
+    const effectivePublicationMode = published.publicationMode || requestedPublicationMode;
+    const immediate = effectivePublicationMode === "immediate";
     const regenerating = isListingRegeneration();
     if (regenerating) {
       const appliedCategoryId = String(published.categoryId || "").trim();
@@ -4668,9 +4868,13 @@ async function confirmPublication() {
         );
       }
     }
-    const targetUrl = regenerating
-      ? (published.publicListingUrl || published.reviseItemUrl)
-      : (immediate ? published.publicListingUrl : published.reviseItemUrl);
+    const targetUrl = regenerating || immediate
+      ? canonicalPublishedListingUrl(
+        confirmedMarketplaceId,
+        listingId,
+        published.publicListingUrl,
+      )
+      : published.reviseItemUrl;
     const bulkPublishing = captureQueue.running;
     const openAfter = bulkPublishing || (
       openAfterPublication.checked && !captureQueue.running
@@ -4680,7 +4884,16 @@ async function confirmPublication() {
     );
     const warnings = [published.campaignWarning, published.sheetWarning].filter(Boolean);
     if (openAfter && targetUrl) {
-      await chrome.tabs.create({ url: targetUrl, active: !bulkPublishing });
+      if (regenerating || immediate) {
+        await openPublishedEbayListing(
+          confirmedMarketplaceId,
+          listingId,
+          targetUrl,
+          { active: !bulkPublishing },
+        );
+      } else {
+        await chrome.tabs.create({ url: targetUrl, active: !bulkPublishing });
+      }
     }
     const categorySummary = regenerating ? ` Catégorie ${published.categoryId} vérifiée.` : "";
     const summary = (immediate

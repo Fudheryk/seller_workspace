@@ -73,6 +73,25 @@ details summary {
   font-size: 13px;
 }
 
+.notice {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid #d3d9e4;
+  border-radius: 8px;
+  background: #fbfcfe;
+}
+
+.notice.warning {
+  border-color: #d8a629;
+  background: #fff8df;
+  color: #563d00;
+}
+
+.notice.warning .intro {
+  margin: 5px 0 8px;
+  color: #6a5011;
+}
+
 label {
   display: block;
   margin: 11px 0 4px;

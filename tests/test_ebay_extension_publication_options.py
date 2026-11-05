@@ -73,7 +73,13 @@ def test_extension_opens_revise_or_public_url_after_publication():
     assert "published.publicListingUrl" in javascript
     assert "openAfterPublication.checked && !captureQueue.running" in javascript
     assert 'captureQueue.kind === "regenerate"' in javascript
-    assert "published.publicListingUrl || published.reviseItemUrl" in javascript
+    assert "published.publicListingUrl," in javascript
+    assert "canonicalPublishedListingUrl" in javascript
+    assert "publicEbayListingUrl(marketplaceId, listingId)" in javascript
+    assert "parseEbayListingUrl(candidateUrl)?.url" in javascript
+    assert "openPublishedEbayListing(" in javascript
+    assert "const requestedPublicationMode = workflowPublicationMode()" in javascript
+    assert "published.publicationMode || requestedPublicationMode" in javascript
     assert "PUBLISH-LIVE-" in javascript
     assert "PUBLISH-OUT-OF-STOCK-" in javascript
     assert "campaignFailed" in javascript
@@ -109,6 +115,9 @@ def test_extension_confirms_publication_with_a_button_not_a_browser_dialog():
         "async function retryPublication",
         1,
     )[0]
+    assert confirm_fn.count("workflowPublicationMode()") == 1
+    assert "const effectivePublicationMode = published.publicationMode || requestedPublicationMode" in confirm_fn
+    assert "const immediate = effectivePublicationMode === \"immediate\"" in confirm_fn
 
     assert 'id="confirmPublication"' in html
     assert "startPublicationStatusPolling" in javascript

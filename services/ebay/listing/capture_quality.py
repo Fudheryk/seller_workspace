@@ -27,7 +27,11 @@ def refresh_capture_would_degrade(
         _mapping_size(incoming_canonical.get("facts")) <= 1
     ):
         regressions += 1
-    if _supplier_content_size(existing_raw) >= 2 and _supplier_content_size(incoming_raw) == 0:
+    existing_supplier_content = max(
+        _supplier_content_size(existing_raw),
+        _supplier_content_size(existing_canonical),
+    )
+    if existing_supplier_content >= 2 and _supplier_content_size(incoming_raw) == 0:
         regressions += 1
     return regressions >= 2
 

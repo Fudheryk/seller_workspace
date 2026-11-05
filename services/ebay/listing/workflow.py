@@ -16,6 +16,11 @@ from projects.seller_workspace.services.ebay.listing.description_engine import (
     supplier_description_template_for_source,
 )
 from projects.seller_workspace.services.ebay.listing.compliance import apply_vevor_warranty
+from projects.seller_workspace.services.ebay.listing.heater_listing_policy import (
+    HEATER_EBAY_CATEGORY_ID,
+    enforce_heater_category_resolution,
+    is_heater_product,
+)
 from projects.seller_workspace.services.ebay.listing.models import (
     CategoryResolutionRequest,
     DevelopmentListingInput,
@@ -79,7 +84,10 @@ def prepare_development_draft(
         source=source.source,
         candidates=source.category_candidates,
     )
-    category = provider.resolve_category(category_request)
+    category = enforce_heater_category_resolution(
+        category_request.source,
+        provider.resolve_category(category_request),
+    )
     validate_category_resolution(category_request, category)
 
     selected_candidate = next(
@@ -120,6 +128,13 @@ def build_persisted_category_request(
     if stored is None:
         raise ListingContractError(f"product draft does not exist: {product_draft_id}")
     product = canonical_product_from_stored(stored)
+    if is_heater_product(product):
+        forced = taxonomy.confirm_category_leaf(marketplace_id, HEATER_EBAY_CATEGORY_ID)
+        if forced.category_id != HEATER_EBAY_CATEGORY_ID:
+            raise ListingContractError(
+                f"eBay Taxonomy did not confirm required heater category {HEATER_EBAY_CATEGORY_ID}"
+            )
+        return CategoryResolutionRequest(marketplace_id, product, (forced,))
     query = (taxonomy_query or product.title).strip()
     if not query:
         raise ListingContractError("taxonomy query must not be empty")
@@ -247,10 +262,16 @@ def prepare_persisted_listing_draft(
         database=database,
     )
     if previous_category_run is not None and reuse_validated_category:
-        category = parse_category_resolution(previous_category_run.response)
+        category = enforce_heater_category_resolution(
+            category_request.source,
+            parse_category_resolution(previous_category_run.response),
+        )
         validate_category_resolution(category_request, category)
     else:
-        category = provider.resolve_category(category_request)
+        category = enforce_heater_category_resolution(
+            category_request.source,
+            provider.resolve_category(category_request),
+        )
         validate_category_resolution(category_request, category)
         category_metadata = _latest_call_metadata(provider, "CATEGORY")
         record_llm_run(
@@ -322,7 +343,10 @@ def prepare_regenerated_listing_draft(
         raise ListingContractError(
             "regeneration category request marketplace does not match the live listing"
         )
-    category = provider.resolve_category(category_request)
+    category = enforce_heater_category_resolution(
+        category_request.source,
+        provider.resolve_category(category_request),
+    )
     validate_category_resolution(category_request, category)
     listing_request = build_regeneration_listing_request(
         product_draft_id,

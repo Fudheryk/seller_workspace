@@ -211,8 +211,12 @@ def test_api_audit_is_persisted_in_unified_repository(monkeypatch, tmp_path):
     assert get_listing_protection(1, "444", database=database).reason == POLICY_VIOLATION
     with sqlite3.connect(database) as conn:
         assert conn.execute(
-            "SELECT 1 FROM ebayActivityEvents WHERE subjectId IN ('333','444')"
-        ).fetchall() == [(1,), (1,)]
+            "SELECT action FROM ebayActivityEvents WHERE subjectId IN ('333','444') ORDER BY id"
+        ).fetchall() == [
+            ("ended_listing_references_purged",),
+            ("policy_product_identity_unresolved",),
+            ("listing_policy_violation_detected",),
+        ]
 
 
 def test_enrollment_audit_keeps_ended_candidates_for_operator_review(monkeypatch, tmp_path):

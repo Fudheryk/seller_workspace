@@ -4,8 +4,12 @@
   const queuedUrls = new Set();
   const shopKeys = new Set();
   const elsewhereByKey = new Map();
+  const guardByKey = new Map();
   let observer = null;
   let scanTimer = 0;
+  let guardTimer = 0;
+  let guardSignature = "";
+  let selectedMarketplaceId = "";
   const MARKETPLACE_FLAGS = {
     EBAY_DE: "eBay DE",
     EBAY_FR: "eBay FR",
@@ -101,6 +105,29 @@
       .map((marketplace) => MARKETPLACE_FLAGS[marketplace] || marketplace.replace(/^EBAY_/, "eBay "));
   }
 
+  function guardFor(url) {
+    for (const key of identityKeys(url)) {
+      if (guardByKey.has(key)) return guardByKey.get(key);
+    }
+    return null;
+  }
+
+  function applyGuardItems(items) {
+    guardByKey.clear();
+    for (const item of Array.isArray(items) ? items : []) {
+      for (const key of identityKeys(item?.url)) guardByKey.set(key, item);
+      const sourceKey = String(item?.sourceKey || "").trim();
+      if (sourceKey) guardByKey.set(sourceKey, item);
+    }
+  }
+
+  function rememberGuardItem(item) {
+    if (!item) return;
+    for (const key of identityKeys(item.url)) guardByKey.set(key, item);
+    const sourceKey = String(item.sourceKey || "").trim();
+    if (sourceKey) guardByKey.set(sourceKey, item);
+  }
+
   function extensionContextAlive() {
     try {
       return Boolean(chrome?.runtime?.id);
@@ -125,7 +152,32 @@
     for (const url of state.queuedUrls || []) rememberQueued(url);
     applyShopKeys(state.shopKnownSourceKeys);
     applyElsewhere(state.shopKnownSourceElsewhere);
+    const marketplace = String(state.marketplaceId || "");
+    if (marketplace !== selectedMarketplaceId) {
+      selectedMarketplaceId = marketplace;
+      guardSignature = "";
+      guardByKey.clear();
+    }
     return true;
+  }
+
+  async function refreshGuardStates(urls) {
+    const normalized = [...new Set(urls.map(normalizeProductUrl).filter(Boolean))].sort();
+    const signature = `${selectedMarketplaceId}|${normalized.join("\n")}`;
+    if (!normalized.length || signature === guardSignature) return;
+    const result = await runtimeAsk("OVERLAY_PREFLIGHT", { urls: normalized });
+    if (!result?.ok || !Array.isArray(result.items)) return;
+    guardSignature = signature;
+    selectedMarketplaceId = String(result.marketplaceId || selectedMarketplaceId);
+    applyGuardItems(result.items);
+    refreshButtonStates();
+  }
+
+  function scheduleGuardRefresh(urls) {
+    window.clearTimeout(guardTimer);
+    guardTimer = window.setTimeout(() => {
+      refreshGuardStates(urls).catch(() => {});
+    }, 180);
   }
 
   async function addToQueue(product) {
@@ -141,6 +193,7 @@
       source: product.source || "overlay",
     });
     if (!result) return { added: false, reason: "storage" };
+    rememberGuardItem(result.guard);
     if (Array.isArray(result.keys)) {
       for (const key of result.keys) queuedUrls.add(key);
     }
@@ -154,6 +207,7 @@
   }
 
   function buttonStateFor(url) {
+    if (guardFor(url)?.decision === "BLOCK_POLICY") return "blocked";
     if (isInShop(url)) return "shop";
     if (isQueued(url)) return "queued";
     return "idle";
@@ -161,8 +215,10 @@
 
   function renderButton(button, state) {
     button.dataset.state = state;
-    const icon = state === "idle" ? "+" : "✓";
-    const label = state === "shop" ? "Dans le shop" : state === "idle" ? "File" : "Dans la file";
+    const icon = state === "idle" ? "+" : state === "blocked" ? "!" : "✓";
+    const label = state === "blocked"
+      ? "Bloqué"
+      : state === "shop" ? "Dans le shop" : state === "idle" ? "File" : "Dans la file";
     button.replaceChildren();
     const mark = document.createElement("span");
     mark.className = "w3line-queue-icon";
@@ -171,11 +227,38 @@
     const text = document.createElement("span");
     text.textContent = label;
     button.append(mark, text);
-    button.title = state === "shop"
+    button.title = state === "blocked"
+      ? "Produit bloqué sur tous les shops internes à la suite d’une infraction eBay"
+      : state === "shop"
       ? "Déjà présent dans le shop interne"
       : state === "idle"
         ? "Ajouter à la file de capture"
         : "Déjà dans la file de capture";
+  }
+
+  function renderGuardStatus(host, url) {
+    if (!host) return;
+    let badge = host.querySelector(".w3line-queue-history");
+    const guard = guardFor(url);
+    const status = guard?.destinationStatus;
+    if (!status) {
+      if (badge) badge.remove();
+      return;
+    }
+    if (!badge) {
+      badge = document.createElement("span");
+      badge.className = "w3line-queue-history";
+      host.append(badge);
+    }
+    const marketplace = status.scope === "all_internal_shops"
+      ? "Tous les shops"
+      : MARKETPLACE_FLAGS[status.marketplaceId || selectedMarketplaceId]
+        || String(status.marketplaceId || selectedMarketplaceId).replace(/^EBAY_/, "eBay ");
+    badge.dataset.kind = String(status.kind || "other_removal");
+    badge.textContent = `${marketplace} · ${status.label}`;
+    const reason = status.reasonText || status.reasonCode || "Motif non renseigné";
+    const listing = status.ebayId ? ` · annonce ${status.ebayId}` : "";
+    badge.title = `${reason}${listing}`;
   }
 
   function renderElsewhere(host, url) {
@@ -204,6 +287,10 @@
       event.preventDefault();
       event.stopPropagation();
       if (button.dataset.state === "busy") return;
+      if (button.dataset.state === "blocked" || guardFor(product.url)?.decision === "BLOCK_POLICY") {
+        renderButton(button, "blocked");
+        return;
+      }
       if (isInShop(product.url) || button.dataset.state === "shop") {
         renderButton(button, "shop");
         return;
@@ -214,6 +301,11 @@
       }
       button.dataset.state = "busy";
       const result = await addToQueue(product).catch(() => ({ added: false, reason: "storage" }));
+      if (result.reason === "policy") {
+        renderButton(button, "blocked");
+        renderGuardStatus(button.closest(".w3line-queue-host"), product.url);
+        return;
+      }
       if (result.reason === "shop") {
         renderButton(button, "shop");
         return;
@@ -255,23 +347,35 @@
       if (!url) continue;
       if (button.dataset.state !== "busy") {
         const next = buttonStateFor(url);
-        if (!(button.dataset.state === "added" && next !== "shop") && button.dataset.state !== next) {
+        if (
+          !(button.dataset.state === "added" && next !== "shop" && next !== "blocked")
+          && button.dataset.state !== next
+        ) {
           renderButton(button, next);
         }
       }
       renderElsewhere(host, url);
+      renderGuardStatus(host, url);
     }
   }
 
   function scan() {
     const site = activeSite();
     if (!site) return;
+    const urls = [];
     for (const card of site.listCards()) {
-      injectInto(card, site.extractCard(card), "card");
+      const product = site.extractCard(card);
+      if (product?.url) urls.push(product.url);
+      injectInto(card, product, "card");
     }
     const productRoot = site.productRoot();
-    if (productRoot) injectInto(productRoot, site.extractProduct(productRoot), "product");
+    if (productRoot) {
+      const product = site.extractProduct(productRoot);
+      if (product?.url) urls.push(product.url);
+      injectInto(productRoot, product, "product");
+    }
     refreshButtonStates();
+    scheduleGuardRefresh(urls);
   }
 
   function scheduleScan() {
@@ -294,6 +398,7 @@
       chrome.runtime.onMessage.addListener((message) => {
         if (message?.type !== "OVERLAY_STATE_CHANGED") return;
         syncOverlayState().then(() => {
+          guardSignature = "";
           refreshButtonStates();
           scan();
         }).catch(() => {});

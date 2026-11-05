@@ -7,10 +7,14 @@ from projects.seller_workspace.services.ebay.listing.amazon_source import saniti
 from projects.seller_workspace.services.ebay.listing.capture_api import MAX_CAPTURE_HTML_BYTES, init_app
 from projects.seller_workspace.services.ebay.listing.schema import SOURCE_CAPTURE_OWNERSHIP_SCHEMA, SOURCE_CAPTURE_SCHEMA
 from projects.seller_workspace.services.ebay.listing_economics import get_product_draft_advertising_rate
+from projects.seller_workspace.services.ebay.listing_history import initialize_listing_history
+from projects.seller_workspace.services.ebay.supplier_product_guard import activate_policy_block
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 def _app(tmp_path):
     database = tmp_path / "capture.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     with sqlite3.connect(database) as conn:
         conn.executescript(
             "CREATE TABLE shopParameters (shopId INTEGER PRIMARY KEY, token TEXT NOT NULL);"
@@ -76,6 +80,8 @@ def test_capture_creates_internal_product_draft_without_fetching(tmp_path):
     assert payload["sanitization"]["removedAttributes"] == 2
     assert payload["nextStep"] == "CATEGORY"
     assert response.headers["Access-Control-Allow-Origin"] == "*"
+    assert response.headers["Access-Control-Expose-Headers"] == "Server-Timing"
+    assert response.headers["Server-Timing"].startswith("app;dur=")
 
     with sqlite3.connect(database) as conn:
         raw_json = conn.execute("SELECT rawPayloadJson FROM ebaySourceCaptures").fetchone()[0]
@@ -88,6 +94,46 @@ def test_capture_creates_internal_product_draft_without_fetching(tmp_path):
     assert raw["cleaned_html_bytes"] < raw["html_bytes"]
     assert canonical["facts"]["Colour"] == "Black"
     assert owner == (1, 1)
+
+
+def test_capture_captcha_alert_carries_extension_network_context(tmp_path, monkeypatch):
+    app, _database = _app(tmp_path)
+    app.config["CAPTCHA_ALERT_EMAIL_ENABLED"] = True
+    alerts = []
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.ebay.listing.capture_api.notify_captcha_detected",
+        lambda **kwargs: alerts.append(kwargs),
+    )
+    challenge = """
+    <html><head><title>Human Verification</title></head><body>
+      <div id="captcha-container"></div>
+      <script>window.gokuProps = {}; CaptchaScript.renderCaptcha();</script>
+      <script src="https://x.captcha.awswaf.com/captcha.js"></script>
+    </body></html>
+    """
+    response = app.test_client().post(
+        "/api/ebay/listing-sources",
+        json={
+            "shopId": 1,
+            "workerId": "capture-worker-1",
+            "url": "https://www.vevor.co.uk/category/product-p_010992801449",
+            "html": challenge,
+        },
+        headers={
+            "Authorization": "Bearer shop-one-secret",
+            "Origin": "chrome-extension://capture-extension",
+            "User-Agent": "Mozilla/5.0 Chrome/140.0",
+            "X-Forwarded-For": "203.0.113.17",
+        },
+        environ_overrides={"REMOTE_ADDR": "127.0.0.1"},
+    )
+
+    assert response.status_code == 422
+    assert "CAPTCHA" in response.get_json()["error"]
+    assert len(alerts) == 1
+    assert alerts[0]["source"] == "chrome_listing_capture"
+    assert alerts[0]["worker_id"] == "capture-worker-1"
+    assert alerts[0]["client_context"]["clientIp"] == "203.0.113.17"
 
 
 def test_capture_ignores_non_media_https_video_urls(tmp_path):
@@ -182,6 +228,80 @@ def test_capture_routes_whitelisted_vevor_page_to_vevor_adapter(tmp_path):
     assert source["url"] == (
         "https://www.vevor.co.uk/tool-carts-c_10000/workshop-cart-p_010149505779"
     )
+
+
+def test_supplier_product_preflight_and_capture_enforce_global_policy_block(tmp_path):
+    app, database = _app(tmp_path)
+    url = "https://www.vevor.co.uk/tool-carts-c_10000/workshop-cart-p_010149505779"
+    activate_policy_block(
+        source_type="vevor", source_id="010149505779", shop_id=1,
+        marketplace_id="EBAY_DE", ebay_id="398000000001", policy_id="25097",
+        policy_text="Product safety policy", source="test", database=database,
+    )
+    client = app.test_client()
+    preflight = client.post(
+        "/api/ebay/listing-sources/preflight",
+        json={"shopId": 11, "marketplaceId": "EBAY_GB", "urls": [url]},
+        headers={"Authorization": "Bearer shop-eleven-secret"},
+    )
+    assert preflight.status_code == 200
+    assert preflight.get_json()["items"][0]["decision"] == "BLOCK_POLICY"
+    destination = preflight.get_json()["items"][0]["destinationStatus"]
+    assert destination["kind"] == "ebay_policy_violation"
+    assert destination["active"] is True
+    assert destination["scope"] == "all_internal_shops"
+    response = _post(
+        client, token="shop-eleven-secret", shop_id=11, url=url,
+        html="""<html><head><meta property="og:title" content="VEVOR Cart">
+        <meta property="og:image" content="https://img.vevorstatic.com/cart.jpg"></head>
+        <body><h1>VEVOR Cart</h1></body></html>""",
+    )
+    assert response.status_code == 409
+    assert response.get_json()["code"] == "supplier_product_policy_blocked"
+
+
+def test_capture_requires_confirmation_for_a_normal_previous_removal(tmp_path):
+    app, database = _app(tmp_path)
+    initialize_listing_history(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            """INSERT INTO ebayListingHistory (
+                   shopId, ebayId, state, reasonCode, reasonText, marketplaceId,
+                   sourceType, sourceId, occurredAt
+               ) VALUES (1, '398000000001', 'manual_ended', 'CostTooHigh',
+                         'Cost too high', 'EBAY_DE', 'vevor', '10149505779', 100)"""
+        )
+    url = "https://www.vevor.co.uk/tool-carts-c_10000/workshop-cart-p_010149505779"
+    html = """<html><head><meta property="og:title" content="VEVOR Cart">
+      <meta property="og:image" content="https://img.vevorstatic.com/cart.jpg"></head>
+      <body><h1>VEVOR Cart</h1></body></html>"""
+    denied = _post(app.test_client(), url=url, html=html)
+    assert denied.status_code == 409
+    assert denied.get_json()["code"] == "supplier_product_readd_confirmation_required"
+    preflight = app.test_client().post(
+        "/api/ebay/listing-sources/preflight",
+        json={"shopId": 1, "marketplaceId": "EBAY_DE", "urls": [url]},
+        headers={"Authorization": "Bearer shop-one-secret"},
+    )
+    destination = preflight.get_json()["items"][0]["destinationStatus"]
+    assert destination == {
+        "active": False,
+        "ebayId": "398000000001",
+        "kind": "manual_removal",
+        "label": "Retiré manuellement",
+        "marketplaceId": "EBAY_DE",
+        "occurredAt": 100,
+        "reasonCode": "CostTooHigh",
+        "reasonText": "Cost too high",
+        "scope": "destination",
+        "shopId": 1,
+    }
+    allowed = app.test_client().post(
+        "/api/ebay/listing-sources",
+        json={"shopId": 1, "url": url, "html": html, "readdConfirmed": True},
+        headers={"Authorization": "Bearer shop-one-secret"},
+    )
+    assert allowed.status_code == 201
 
 
 def test_capture_reuses_duplicate_url_ignoring_query_for_the_same_shop(tmp_path):

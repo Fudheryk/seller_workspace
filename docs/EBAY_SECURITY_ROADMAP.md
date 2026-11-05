@@ -747,6 +747,11 @@ aucune URL non lue, pas d'événement à l'affichage, pas de secret.
   - **Terminé quand :** si retenue, présentée comme contrôle de structure uniquement. eBay indique qu'il n'exécute pas tous les contrôles de politique : jamais un feu vert « conforme ».
 - [ ] **S6-07 [P1]** Mesure d'efficacité
   - **Terminé quand :** nombre de produits bloqués, revus, contournés, et suite donnée à chacun.
+- [x] **S6-07A [P0]** Blocage exact d'une référence fournisseur déjà restreinte par eBay
+  - **Terminé quand :** l'identité canonique fournisseur est indépendante du domaine pays ; une restriction eBay prouvée bloque cette référence sur tous les shops et marketplaces internes. Une fin manuelle produit seulement un avertissement confirmable. Le contrôle est appliqué à la file, à la capture serveur et juste avant la première publication.
+  - **Livré :** `supplier_product_guard.py`, préflight batch de l'extension, contrôle autoritaire de `capture_api.py` et relecture avant `publish_unpublished_offer`. Aucun rapprochement par titre ou catégorie.
+- [ ] **S6-07B [P0]** Reprise opérateur des protections produit
+  - **Terminé quand :** la simulation puis l'application de `backfill_supplier_product_guards.py` ont été relues ; toute restriction active non rattachable est visible comme anomalie. La levée globale exige opérateur et preuve et ne découle jamais d'`ActiveList` ou du trafic.
 
 ### Vérification assistée par IA (après le code, d'abord en mode ombre)
 

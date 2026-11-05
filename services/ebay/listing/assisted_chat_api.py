@@ -1,7 +1,9 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import json
 import hashlib
+from dataclasses import asdict
 from pathlib import Path
 
 from flask import Blueprint, current_app, jsonify, request
@@ -34,6 +36,10 @@ from projects.seller_workspace.services.ebay.listing.item_draft import (
 from projects.seller_workspace.services.ebay.listing.item_draft_client import EbayItemDraftClient
 from projects.seller_workspace.services.ebay.listing.item_draft_repository import ItemDraftSubmissionRepository
 from projects.seller_workspace.services.ebay.listing.item_draft_submission import submit_item_draft
+from projects.seller_workspace.services.ebay.listing.heater_listing_policy import (
+    enforce_heater_category_resolution,
+    is_heater_product,
+)
 from projects.seller_workspace.services.ebay.listing.marketplace_discovery import discover_shop_seller_marketplaces
 from projects.seller_workspace.services.ebay.listing.description_engine import coerce_description_template
 from projects.seller_workspace.services.ebay.listing.models import (
@@ -275,7 +281,7 @@ def _category_request(
         taxonomy_query=taxonomy_query,
         database=_database(),
     )
-    if pinned_category is None:
+    if pinned_category is None or is_heater_product(category_request.source):
         return category_request
     candidates = (pinned_category,) + tuple(
         candidate for candidate in category_request.candidates if candidate.category_id != pinned_category.category_id
@@ -304,6 +310,18 @@ def _category_request_with_memory(
     if stored is None:
         raise ListingContractError(f"product draft does not exist: {product_draft_id}")
     source = canonical_product_from_stored(stored)
+    if is_heater_product(source):
+        return (
+            _category_request(
+                product_draft_id,
+                marketplace_id,
+                taxonomy_query,
+                taxonomy_query_history,
+            ),
+            None,
+            None,
+            None,
+        )
     rejected_category_ids = set(
         _taxonomy_rejection_memory().list_source_category_ids(
             marketplace_id,
@@ -382,6 +400,24 @@ def _category_request_with_memory(
         None,
         None,
     )
+
+
+def _apply_server_category_policy(raw_category: dict, category_request: CategoryResolutionRequest) -> dict:
+    """Finalize server-owned category policies before refinement handling."""
+
+    if not is_heater_product(category_request.source):
+        return raw_category
+    return asdict(
+        enforce_heater_category_resolution(
+            category_request.source,
+            parse_category_resolution(raw_category),
+        )
+    )
+
+
+def _product_draft_is_heater(product_draft_id: int) -> bool:
+    stored = get_product_source(product_draft_id, database=_database())
+    return bool(stored is not None and is_heater_product(canonical_product_from_stored(stored)))
 
 
 def _category_request_for_continuation(
@@ -712,6 +748,8 @@ def category_prompt():
                 query_history,
                 pinned_category,
             )
+            if is_heater_product(category_request.source):
+                pinned_category = None
         else:
             (
                 category_request,
@@ -785,6 +823,9 @@ def listing_prompt():
                 query_history,
                 pinned_category,
             )
+            if is_heater_product(category_request.source):
+                pinned_category = None
+            raw_category = _apply_server_category_policy(raw_category, category_request)
             refinement = _category_refinement_response(
                 raw_category,
                 product_draft_id,
@@ -843,13 +884,15 @@ def listing_prompt():
         # A refinement response is bounded before doing another Taxonomy lookup.
         # Build the memory-enriched request only when GPT actually selected a
         # category from the current candidate set.
-        if raw_category.get("refined_query") is None:
+        if raw_category.get("refined_query") is None or _product_draft_is_heater(product_draft_id):
             category_request, browse_discovery = _category_request_for_continuation(
                 product_draft_id,
                 marketplace_id,
                 taxonomy_query,
                 query_history,
             )
+        if category_request is not None:
+            raw_category = _apply_server_category_policy(raw_category, category_request)
         refinement = _category_refinement_response(
             raw_category,
             product_draft_id,
@@ -941,6 +984,12 @@ def complete_assisted_chat():
                 query_history,
                 pinned_category,
             )
+            if is_heater_product(regeneration_category_request.source):
+                pinned_category = None
+            category_response = _apply_server_category_policy(
+                category_response,
+                regeneration_category_request,
+            )
             refinement = _category_refinement_response(
                 category_response,
                 product_draft_id,
@@ -975,6 +1024,7 @@ def complete_assisted_chat():
                 taxonomy_query,
                 query_history,
             )
+            category_response = _apply_server_category_policy(category_response, category_request)
             refinement = _category_refinement_response(
                 category_response,
                 product_draft_id,
@@ -1200,7 +1250,7 @@ def _resolve_extension_draft(draft_id: int, shop_id: int):
     except ListingContractError as exc:
         if "has no canonical product lineage" not in str(exc):
             raise
-    with sqlite3.connect(_database()) as conn:
+    with connect_database(_database()) as conn:
         audited = conn.execute(
             """
             SELECT d.id
@@ -1476,6 +1526,12 @@ def confirm_extension_publication():
     except PermissionError as exc:
         return _error(str(exc), 401)
     except (ListingContractError, ListingValidationError, ValueError) as exc:
+        if getattr(exc, "guard", None) is not None:
+            return _error(
+                str(exc), 409,
+                {"code": getattr(exc, "code", "supplier_product_guard_rejected"),
+                 "guard": exc.guard},
+            )
         return _error(str(exc), 422)
     except (EbayApiError, EbayConfigurationError) as exc:
         return _error(str(exc), 502)

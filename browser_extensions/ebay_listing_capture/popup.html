@@ -105,6 +105,14 @@
             <button id="retryCapture" class="secondary" type="button">Réessayer la collecte</button>
             <button id="resetCapture" class="secondary" type="button">Réinitialiser</button>
           </div>
+          <div id="supplierGuardWarning" class="notice warning" hidden>
+            <strong>Produit déjà retiré</strong>
+            <p id="supplierGuardReason" class="intro"></p>
+            <label class="checkbox-row" for="confirmSupplierReadd">
+              <input id="confirmSupplierReadd" type="checkbox">
+              J’ai vérifié le motif et je confirme ce nouvel ajout.
+            </label>
+          </div>
 
           <details id="bulkCapture">
             <summary>File d'URLs (bulk)</summary>

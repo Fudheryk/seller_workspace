@@ -55,6 +55,15 @@
   cursor: default;
 }
 
+.w3line-queue-btn[data-state="blocked"] {
+  background: #b42318;
+  cursor: not-allowed;
+}
+
+.w3line-queue-btn[data-state="blocked"]:hover {
+  background: #912018;
+}
+
 .w3line-queue-btn[data-state="shop"]:hover {
   background: #1d4ed8;
 }
@@ -75,4 +84,21 @@
   color: #e2e8f0;
   font: 600 10px/1.2 system-ui, sans-serif;
   letter-spacing: 0.02em;
+}
+
+.w3line-queue-history {
+  pointer-events: none;
+  max-width: 240px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: rgba(120, 53, 15, 0.94);
+  color: #fff7ed;
+  font: 700 10px/1.25 system-ui, sans-serif;
+  box-shadow: 0 1px 4px rgba(40, 16, 8, 0.25);
+}
+
+.w3line-queue-history[data-kind="ebay_restriction"],
+.w3line-queue-history[data-kind="ebay_policy_violation"],
+.w3line-queue-history[data-kind="ebay_policy_history"] {
+  background: rgba(180, 35, 24, 0.96);
 }

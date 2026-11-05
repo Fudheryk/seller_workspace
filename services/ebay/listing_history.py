@@ -5,8 +5,9 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 from projects.seller_workspace.services.ebay.source_currency import infer_source_currency
+from projects.seller_workspace.services.ebay.listing.url_identity import canonical_source_identity
 
 HISTORY_STATES = frozenset({"manual_ended", "restricted"})
 
@@ -25,6 +26,8 @@ CREATE TABLE IF NOT EXISTS ebayListingHistory (
     currency TEXT NOT NULL DEFAULT '',
     productId INTEGER,
     sourceReference TEXT NOT NULL DEFAULT '',
+    sourceType TEXT NOT NULL DEFAULT '',
+    sourceId TEXT NOT NULL DEFAULT '',
     sourceTitle TEXT NOT NULL DEFAULT '',
     sourceUrl TEXT NOT NULL DEFAULT '',
     supplierPrice TEXT,
@@ -44,16 +47,22 @@ CREATE INDEX IF NOT EXISTS idx_ebayListingHistory_shop_state_occurred
 
 
 def initialize_listing_history(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(_SCHEMA)
         columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(ebayListingHistory)")}
         for name, definition in (
             ("firstDetectedAt", "INTEGER"),
             ("lastDetectedAt", "INTEGER"),
             ("detectionCount", "INTEGER NOT NULL DEFAULT 1"),
+            ("sourceType", "TEXT NOT NULL DEFAULT ''"),
+            ("sourceId", "TEXT NOT NULL DEFAULT ''"),
         ):
             if name not in columns:
                 conn.execute(f"ALTER TABLE ebayListingHistory ADD COLUMN {name} {definition}")
+        conn.execute(
+            """CREATE INDEX IF NOT EXISTS idx_ebayListingHistory_source_state_occurred
+               ON ebayListingHistory(sourceType, sourceId, state, occurredAt DESC)"""
+        )
         conn.execute(
             """UPDATE ebayListingHistory SET
                    firstDetectedAt=COALESCE(firstDetectedAt, occurredAt),
@@ -61,6 +70,20 @@ def initialize_listing_history(database: str | Path = DATABASE) -> None:
                    detectionCount=COALESCE(detectionCount, 1)
                WHERE firstDetectedAt IS NULL OR lastDetectedAt IS NULL"""
         )
+        for row_id, source_url, source_reference in conn.execute(
+            """SELECT rowid, sourceUrl, sourceReference FROM ebayListingHistory
+               WHERE sourceType='' OR sourceId=''"""
+        ).fetchall():
+            identity = canonical_source_identity(source_url=source_url)
+            if identity is None and source_reference:
+                identity = canonical_source_identity(
+                    source_type="vevor", source_id=source_reference
+                )
+            if identity:
+                conn.execute(
+                    "UPDATE ebayListingHistory SET sourceType=?, sourceId=? WHERE rowid=?",
+                    (identity[0], identity[1], int(row_id)),
+                )
 
 
 def archive_listing(
@@ -84,7 +107,7 @@ def archive_listing(
         raise ValueError("valid shop, eBay item and listing history state are required")
     initialize_listing_history(database)
     fallback = fallback if isinstance(fallback, dict) else {}
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         tables = {str(row[0]) for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         ).fetchall()}
@@ -128,6 +151,13 @@ def archive_listing(
                 ).fetchone()
 
         source_url = str(source[2] or "") if source else ""
+        source_reference = str(source[0] or "") if source else ""
+        source_identity = canonical_source_identity(source_url=source_url)
+        if source_identity is None and source_reference:
+            source_identity = canonical_source_identity(
+                source_type="vevor", source_id=source_reference
+            )
+        source_type, source_id = source_identity or ("", "")
         supplier_currency = infer_source_currency(source_url, "")
         resolved_marketplace = str(
             (discovered[0] if discovered else None)
@@ -149,10 +179,10 @@ def archive_listing(
             """INSERT INTO ebayListingHistory (
                    shopId, ebayId, state, reasonCode, reasonText, marketplaceId,
                    title, sku, imageUrl, currentPrice, currency, productId,
-                   sourceReference, sourceTitle, sourceUrl, supplierPrice,
+                   sourceReference, sourceType, sourceId, sourceTitle, sourceUrl, supplierPrice,
                    supplierCurrency, detailsJson, occurredAt, firstDetectedAt,
                    lastDetectedAt, detectionCount
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                ON CONFLICT(shopId, ebayId, state) DO UPDATE SET
                    reasonCode=excluded.reasonCode, reasonText=excluded.reasonText,
                    marketplaceId=CASE WHEN excluded.marketplaceId='EBAY_UNKNOWN'
@@ -164,6 +194,8 @@ def archive_listing(
                    currency=COALESCE(NULLIF(excluded.currency, ''), ebayListingHistory.currency),
                    productId=COALESCE(excluded.productId, ebayListingHistory.productId),
                    sourceReference=COALESCE(NULLIF(excluded.sourceReference, ''), ebayListingHistory.sourceReference),
+                   sourceType=COALESCE(NULLIF(excluded.sourceType, ''), ebayListingHistory.sourceType),
+                   sourceId=COALESCE(NULLIF(excluded.sourceId, ''), ebayListingHistory.sourceId),
                    sourceTitle=COALESCE(NULLIF(excluded.sourceTitle, ''), ebayListingHistory.sourceTitle),
                    sourceUrl=COALESCE(NULLIF(excluded.sourceUrl, ''), ebayListingHistory.sourceUrl),
                    supplierPrice=COALESCE(excluded.supplierPrice, ebayListingHistory.supplierPrice),
@@ -179,7 +211,7 @@ def archive_listing(
                 values["marketplace"], values["title"], values["sku"], values["image"],
                 str(values["price"]) if values["price"] is not None else None,
                 values["currency"], product_id,
-                str(source[0] or "") if source else "",
+                source_reference, source_type, source_id,
                 str(source[1] or "") if source else "",
                 source_url,
                 str(source[3]) if source and source[3] is not None else None,
@@ -196,7 +228,7 @@ def backfill_listing_history(shop_id: int, *, database: str | Path = DATABASE) -
     """Recover past manual endings and restrictions from retained audit data."""
 
     initialize_listing_history(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         manual_rows = conn.execute(
             """SELECT event.subjectId, event.marketplaceId, event.afterJson,
                       event.detailsJson, event.created
@@ -240,7 +272,7 @@ def backfill_listing_history(shop_id: int, *, database: str | Path = DATABASE) -
             fallback=details, occurred_at=int(blocked_at), details=details,
             database=database,
         )
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         unknown_rows = conn.execute(
             """SELECT ebayId, state, sourceUrl FROM ebayListingHistory
                WHERE shopId=? AND marketplaceId='EBAY_UNKNOWN' AND sourceUrl<>''""",
@@ -290,7 +322,7 @@ def list_listing_history(
         term = f"%{search.strip()}%"
         params.extend((term, term, term, term))
     where = " WHERE " + " AND ".join(clauses)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         total = int(conn.execute("SELECT COUNT(*) FROM ebayListingHistory" + where, params).fetchone()[0])
         rows = conn.execute(
             """SELECT ebayId, marketplaceId, title, sku, imageUrl, currentPrice,
@@ -339,6 +371,7 @@ def _manual_reason_label(value: object) -> str:
     return {
         "NotAvailable": "Items are no longer available",
         "Ineffective": "Ineffective product (many impressions, no views)",
+        "LowVisibility": "Ineffective product (few impressions, no views)",
         "LowAvailability": "Low availability (frequently unavailable)",
         "CostTooHigh": "Cost too high",
         "RequireCompliance": "Require compliance",

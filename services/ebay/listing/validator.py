@@ -11,6 +11,11 @@ from projects.seller_workspace.services.ebay.listing.models import (
     ListingPreparationRequest,
     ListingProposal,
 )
+from projects.seller_workspace.services.ebay.listing.heater_listing_policy import (
+    HEATER_EBAY_CATEGORY_ID,
+    is_heater_product,
+    vehicle_reference,
+)
 from projects.seller_workspace.services.ebay.listing.product_identifiers import ascii_fold, is_automatic_aspect_evidence
 
 MAX_TITLE_LENGTH = 80
@@ -172,6 +177,30 @@ def validate_listing_proposal(request: ListingPreparationRequest, proposal: List
     """Validate LLM fields, eBay aspect constraints, and image provenance."""
 
     issues = []
+    if is_heater_product(request.source):
+        if request.category.category_id != HEATER_EBAY_CATEGORY_ID:
+            issues.append(
+                ValidationIssue(
+                    "heater_category_required",
+                    "category.category_id",
+                    f"heater listings must use eBay category {HEATER_EBAY_CATEGORY_ID}",
+                )
+            )
+        published_values = (("title", proposal.title), ("description", proposal.description)) + tuple(
+            (f"aspects[{index}].value", aspect.value)
+            for index, aspect in enumerate(proposal.aspects)
+            if aspect.value is not None
+        )
+        for field, value in published_values:
+            reference = vehicle_reference(value)
+            if reference is not None:
+                issues.append(
+                    ValidationIssue(
+                        "heater_vehicle_reference_forbidden",
+                        field,
+                        f"heater listings must not reference a vehicle ({reference})",
+                    )
+                )
     if len(proposal.title) > MAX_TITLE_LENGTH:
         issues.append(
             ValidationIssue(

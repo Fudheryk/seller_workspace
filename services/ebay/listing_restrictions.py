@@ -4,7 +4,7 @@ import json
 import time
 from pathlib import Path
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 from projects.seller_workspace.services.ebay.activity import record_activity_event
 from projects.seller_workspace.services.ebay.listing_history import (
     archive_listing,
@@ -15,6 +15,10 @@ from projects.seller_workspace.services.ebay.listing_protection import (
     get_listing_protection,
     initialize_listing_protection_table,
     protect_listing,
+)
+from projects.seller_workspace.services.ebay.supplier_product_guard import (
+    activate_policy_block,
+    resolve_listing_source_identity,
 )
 
 RESTRICTION_ACTIVE = "EBAY_RESTRICTION_ACTIVE"
@@ -54,7 +58,7 @@ def record_restriction_detection(
     existing = get_listing_protection(shop_id, ebay_id, database=database)
     episode = existing.blocked_at if existing and existing.reason == POLICY_VIOLATION else moment
     source_key = f"ebay_restriction_detected:{shop_id}:{ebay_id}:{episode}:{substatus}"
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         already = conn.execute(
             "SELECT 1 FROM ebayActivityEvents WHERE shopId=? AND sourceKey=? LIMIT 1",
             (int(shop_id), source_key),
@@ -76,7 +80,7 @@ def record_restriction_detection(
         source=source, details=details, database=database,
     )
     if existing is None or existing.reason != POLICY_VIOLATION:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             conn.execute(
                 "UPDATE ebayListingProtections SET blockedAt=? WHERE shopId=? AND ebayId=?",
                 (moment, int(shop_id), str(ebay_id)),
@@ -85,12 +89,12 @@ def record_restriction_detection(
     # Policy protections deliberately keep their original episode. Enrich the
     # projection without changing blockedAt/source or erasing prior evidence.
     merged = {**protection.details, **details, "firstDetectedAt": protection.blocked_at}
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             "UPDATE ebayListingProtections SET detailsJson=?, updated=? WHERE shopId=? AND ebayId=?",
             (json.dumps(merged, ensure_ascii=False, sort_keys=True), moment, int(shop_id), str(ebay_id)),
         )
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         history_exists = conn.execute(
             "SELECT 1 FROM ebayListingHistory WHERE shopId=? AND ebayId=? AND state='restricted'",
             (int(shop_id), str(ebay_id)),
@@ -102,6 +106,34 @@ def record_restriction_detection(
             reason_text=str(policy_text or "Restriction eBay"),
             marketplace_id=str(marketplace_id or ""), fallback=fallback,
             occurred_at=moment, details=merged, database=database,
+        )
+    identity = resolve_listing_source_identity(shop_id, ebay_id, database=database)
+    if identity is not None:
+        source_type, source_id, display_reference = identity
+        activate_policy_block(
+            source_type=source_type,
+            source_id=source_id,
+            display_reference=display_reference,
+            shop_id=int(shop_id),
+            marketplace_id=str(marketplace_id or ""),
+            ebay_id=str(ebay_id),
+            policy_id=str(policy_id or ""),
+            policy_text=str(policy_text or ""),
+            substatus=substatus,
+            source=source,
+            evidence=merged,
+            observed_at=moment,
+            database=database,
+        )
+    else:
+        record_activity_event(
+            int(shop_id), "error", "policy_product_identity_unresolved",
+            "Restricted listing has no deterministic supplier product identity",
+            subject_type="ebay_listing", subject_id=str(ebay_id),
+            marketplace_id=str(marketplace_id or ""), source=source,
+            outcome="warning", details={"policyId": str(policy_id or "")},
+            source_key=f"policy_product_identity_unresolved:{shop_id}:{ebay_id}:{episode}",
+            created_at=moment, database=database,
         )
     record_activity_event(
         int(shop_id), "listing", "listing_policy_violation_detected",
@@ -131,7 +163,7 @@ def clear_restriction_by_operator(
     if protection is None or protection.reason != POLICY_VIOLATION:
         return False
     moment = int(cleared_at or time.time())
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             "DELETE FROM ebayListingProtections WHERE shopId=? AND ebayId=? AND reason=?",
             (int(shop_id), str(ebay_id), POLICY_VIOLATION),
@@ -158,7 +190,7 @@ def backfill_known_restrictions(
     """Backfill only retained local evidence; performs no eBay call."""
 
     initialize_listing_history(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             """SELECT ebayId, marketplaceId, reasonCode, reasonText, detailsJson,
                       COALESCE(firstDetectedAt, occurredAt), title, sku, imageUrl

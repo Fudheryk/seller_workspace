@@ -14,7 +14,7 @@ def test_queue_overlay_is_site_specific_and_extensible():
     popup_html = (EXTENSION / "popup.html").read_text(encoding="utf-8")
     background = (EXTENSION / "background.js").read_text(encoding="utf-8")
 
-    assert manifest["version"] == "0.13.151"
+    assert manifest["version"] == "0.13.157"
     scripts = manifest["content_scripts"]
     assert len(scripts) == 2
     matches = scripts[0]["matches"]
@@ -52,10 +52,16 @@ def test_queue_overlay_is_site_specific_and_extensible():
     assert "function isInShop" in overlay
     assert "function applyElsewhere" in overlay
     assert "function renderElsewhere" in overlay
+    assert "function renderGuardStatus" in overlay
+    assert "OVERLAY_PREFLIGHT" in overlay
+    assert "destinationStatus" in overlay
+    assert "Retiré manuellement" not in overlay
     assert "eBay DE" in overlay
     assert "shopKnownSourceElsewhere" in overlay
     assert "w3line-queue-elsewhere" in overlay
     assert "w3line-queue-elsewhere" in css
+    assert "w3line-queue-history" in css
+    assert 'data-state="blocked"' in css
     assert 'parsed.hostname.replace(/^www./, "")' in overlay or 'parsed.hostname.replace(/^www\\./, "")' in overlay
     assert '"Dans le shop"' in overlay
     assert "shopKnownSourceKeys" in overlay
@@ -78,12 +84,16 @@ def test_queue_overlay_is_site_specific_and_extensible():
     assert "function mergeCaptureQueueUrls" in popup_js
     assert "changes.captureQueue" in popup_js
     assert "function overlaySyncState" in background
+    assert "function overlayPreflight" in background
+    assert "OVERLAY_PREFLIGHT" in background
     assert "OVERLAY_SYNC" in background
     assert "notifyOverlayTabs" in background
     assert "/api/ebay/listing-sources/known" in background
     add_handler = background.split("async function overlayAddToQueue", 1)[1].split(
         "function parseEbayListingUrl", 1
     )[0]
+    assert "await overlayPreflight([url])" in add_handler
+    assert 'reason: "policy"' in add_handler
     assert "await overlaySyncState({ refreshShop: true })" in add_handler
     assert "marketplaceId" in background
     assert "shopKnownSourceElsewhere" in background

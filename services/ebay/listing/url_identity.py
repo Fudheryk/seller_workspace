@@ -21,6 +21,46 @@ _ALIEXPRESS_ITEM = re.compile(r"/item/(\d{8,})\.html(?:/|$)", re.IGNORECASE)
 _ALIEXPRESS_INTERNAL_PRODUCT = re.compile(r"/productId/(\d{8,})(?:/|$)", re.IGNORECASE)
 
 
+def canonical_source_identity(
+    *,
+    source_type: object = None,
+    source_id: object = None,
+    source_url: object = None,
+) -> tuple[str, str] | None:
+    """Return the single server-authoritative supplier product identity.
+
+    VEVOR uses the same numeric product reference on each country domain.  A
+    legacy capture may have kept or removed its leading zeroes, so the stored
+    guard identity deliberately normalises them while display payloads may
+    retain the original reference.
+    """
+
+    kind = str(source_type or "").strip().lower()
+    ident = str(source_id or "").strip()
+    path = urlsplit(str(source_url or "").strip()).path
+    if kind == "vevor" and ident:
+        ident = ident.removeprefix("p_").removeprefix("P_")
+    elif not ident:
+        match = _VEVOR_PRODUCT_ID.search(path)
+        if match:
+            kind, ident = "vevor", match.group(1)
+        else:
+            match = _AMAZON_ASIN.search(path)
+            if match:
+                kind, ident = "amazon", match.group(1)
+            else:
+                match = _ALIEXPRESS_ITEM.search(path) or _ALIEXPRESS_INTERNAL_PRODUCT.search(path)
+                if match:
+                    kind, ident = "aliexpress", match.group(1)
+    if kind == "vevor" and ident.isdigit():
+        return kind, ident.lstrip("0") or "0"
+    if kind == "amazon" and ident:
+        return kind, ident.upper()
+    if kind == "aliexpress" and ident.isdigit():
+        return kind, ident
+    return None
+
+
 def strip_url_query_and_fragment(url: str | None) -> str:
     """Return a stable supplier URL without tracking parameters.
 
@@ -100,6 +140,11 @@ def known_source_keys(
     """Stable overlay keys such as ``vevor:123`` and ``aliexpress:100500...``."""
 
     keys: list[str] = []
+    canonical = canonical_source_identity(
+        source_type=source_type, source_id=source_id, source_url=source_url
+    )
+    if canonical:
+        keys.append(f"{canonical[0]}:{canonical[1]}")
     kind = str(source_type or "").strip().lower()
     ident = str(source_id or "").strip()
     if kind == "vevor" and ident:

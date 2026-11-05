@@ -14,7 +14,7 @@ def test_bulk_capture_queue_is_wired_for_the_side_panel():
     css = (EXTENSION / "popup.css").read_text(encoding="utf-8")
     providers = json.loads((EXTENSION / "providers.json").read_text(encoding="utf-8"))
 
-    assert manifest["version"] == "0.13.151"
+    assert manifest["version"] == "0.13.157"
     assert "continueAfterExhaustedLlmRetries" in javascript
     assert "function visibleCaptureQueueItems" in javascript
     assert 'appendQueueOmission(total - visible.end, "suivante(s) masquée(s)")' in javascript
@@ -26,6 +26,15 @@ def test_bulk_capture_queue_is_wired_for_the_side_panel():
     assert "url: submittedSourceUrl" in javascript
     assert "expectedAmazonAsin === actualAmazonAsin" in javascript
     assert "capture_attempt_started" in javascript
+    assert "lastListingCaptureTelemetry" in javascript
+    assert "domCaptureMs" in javascript
+    assert "pageReadMs" in javascript
+    assert "uploadAndResponseMs" in javascript
+    assert "serverProcessingMs" in javascript
+    assert "requestBytes" in javascript
+    assert "htmlBytes" in javascript
+    assert 'response.headers.get("Server-Timing")' in javascript
+    assert "telemetry=${JSON.stringify(captureTelemetry)}" in javascript
     assert "capture_attempt_failed" in javascript
     assert "capture_run_coalesced" in javascript
     assert "bulkQueueRunInFlight" in javascript
@@ -64,6 +73,17 @@ def test_bulk_capture_queue_is_wired_for_the_side_panel():
     assert "await rejectIfAlreadyInShop(item.url)" in javascript
     assert "await rejectIfAlreadyInShop(tab?.url)" in javascript
     assert "/api/ebay/listing-sources/known" in javascript
+    assert "/api/ebay/listing-sources/preflight" in javascript
+    assert 'id="supplierGuardWarning"' in html
+    assert 'id="confirmSupplierReadd"' in html
+    assert "supplier_product_policy_blocked" in javascript
+    assert "supplier_product_readd_confirmation_required" in javascript
+    assert 'error.code = payload.code || "assistant_http_error"' in javascript
+    assert "supplier product was previously removed" in javascript
+    assert 'reportDurableFailure(item, error, "supplier_guard")' in javascript
+    assert "Produit mis en attente de confirmation ; la file poursuit" in javascript
+    assert "Aucune relance automatique ne sera effectuée" in javascript
+    assert "J’ai vérifié le motif et je confirme ce nouvel ajout" in javascript
     assert "const payload = await response.json().catch(() => ({}));" in javascript.split("async function refreshKnownShopSourceKeys", 1)[1].split("function urlMatchesKnownShopKeys", 1)[0]
     assert "Produit déjà présent dans le shop interne. Capture ignorée." in javascript
     assert "function waitForTabReady" in javascript
@@ -163,7 +183,8 @@ def test_bulk_capture_queue_is_wired_for_the_side_panel():
     )[0]
     assert "const bulkPublishing = captureQueue.running" in confirm_fn
     assert "active: !bulkPublishing" in confirm_fn
-    assert "function openBulkEbayListing" in javascript
+    assert "function openPublishedEbayListing" in javascript
+    assert "bulkOnly && !captureQueue.running" in javascript
     assert "publicEbayListingUrl" in javascript
     assert 'id="pauseBulkCapture"' in html
     assert 'id="stopBulkCapture"' not in html
