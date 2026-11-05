@@ -1,0 +1,24 @@
+%% Date: 2026-10-21
+%% Instantane relu: 574b44a
+%% Sources: FLUX.md et fichiers cites dans ce document
+flowchart LR
+    LC[Listing Capture] --> CAP[Capture API]
+    CAP --> DRAFT[(Sources et brouillons)]
+    DRAFT --> PUB[Publication eBay]
+    PUB --> CAT[(Listings, routes, SKU)]
+
+    SM[Supplier Monitor] --> QUEUE[(Jobs et observations)]
+    CRON1[Cron 1 min] --> APPLY[Appliquer observation]
+    QUEUE --> APPLY
+    APPLY --> PRODUCT[(Products, trackings, offer changes)]
+
+    CRON5[Dispatcher 5 min] --> SCRAPE[Scrape serveur échu]
+    PRODUCT --> SCRAPE
+    SCRAPE --> SYNC[Delta prix et stock]
+    SYNC --> EBAY[eBay Trading / REST]
+    SYNC --> AUDIT[Audit catalogue et restrictions]
+
+    CRON620[Cron 06:20] --> PERF[Collecte performance]
+    PERF --> METRICS[(Traffic, metrics, orders, quota)]
+    METRICS --> SCORE[Scoring V/A/C]
+    AUDIT --> RESTRICT[(Protections, history, activity)]

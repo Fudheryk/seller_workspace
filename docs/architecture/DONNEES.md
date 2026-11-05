@@ -1,7 +1,8 @@
-# Données SQLite actuelles — étape 1
+# Données SQLite actuelles
 
 - Date du relevé : 2026-10-21
-- Commit documenté : `295dfdbfcc37f4776e0b25a12d48316abb5e87a9`
+- Commit de code initialement analysé : `295dfdbfcc37f4776e0b25a12d48316abb5e87a9`.
+- Commit documentaire de l'étape 1 et instantané relu : `574b44a`.
 - Base inspectée en lecture seule :
   `projects/seller_workspace/data/database.db`
 - Inventaire observé : **116 tables** et **5 vues**, hors tables internes
@@ -32,7 +33,11 @@ Le `PRAGMA foreign_keys` de la connexion de lecture valait `0` au relevé.
 n'active pas globalement les clés étrangères. `services/web_auth.py` et
 `services/shop_onboarding.py` les activent sur certaines connexions. Le niveau
 d'application effectif pour toutes les autres connexions est donc **non
-vérifié**.
+vérifié**. `PRAGMA foreign_key_check` trouve **14 071** violations : 14 058
+`catalogProduct.productId→products.id`, 12
+`trackings.productId→products.id` et 1
+`productScrapeRetries.productId→products.id`. Le schéma déclare 89 groupes de
+FK (`data/database.db`, relevé en lecture seule du 21 octobre 2026).
 
 ## Classification
 
@@ -41,6 +46,12 @@ vérifié**.
 - **Générique** : shops, catalogue, produits, fournisseurs, suivi fournisseur,
   facturation et utilisateurs sans identifiant eBay propre
   (`sqlite_master`, tables concernées).
+- **Mixte** : qualification documentaire ajoutée lorsque le nom et la donnée
+  restent génériques mais que le propriétaire ou un consommateur est eBay.
+  `productScrapeRetries` est créé par `services/ebay/sync_schema.py`,
+  `supplierOfferChanges` par `services/ebay/performance_collection.py`, et la
+  vue `products_stockPending_available` joint `listings`. Ces objets restent
+  dans le tableau générique afin de ne pas falsifier leur schéma.
 
 ## Tables génériques
 
@@ -66,7 +77,7 @@ vérifié**.
 | `sellers` | Identité vendeur générique. | PK `id`. | — | `tests/test_shop_onboarding.py` |
 | `shopBillingSettings` | Paramètres de facturation du shop. | PK `shopId`. | `shopId→shops.id` | `shop/billing_dispatch.py` |
 | `shopCatalog` | Association shop→catalogue. | PK `id`; IX `shopId`, `catalogId`. | `shopId→shops.id`; `catalogId→catalogs.id` | `tests/test_sheets_shop_repository.py` |
-| `shopCredentials` | Secrets/identifiants chiffrés ou stockés par shop ; contenu exact **non vérifié ici**. | PK `id`; UQ `shopId`. | `shopId→shops.id` | `services/credentials.py` |
+| `shopCredentials` | JSON de compte de service Google par shop, sans chiffrement applicatif visible. | PK `id`; UQ `shopId`. | `shopId→shops.id` | `services/credentials.py` |
 | `shopFeatures` | Association shop→fonctionnalité. | PK `id`; IX `shopId`, `featureId`. | `shopId→shops.id`; `featureId→features.id` | `tests/test_ebay_listing_pricing.py` |
 | `shopParameters` | Paramètres généraux du shop, dont timezone et identifiants historiques Sheets. | PK `id`; UQ `shopId`, `gsheetId`, `token`; IX `shopId`, `timezoneId`. | `shopId→shops.id`; `timezoneId→timezones.id` | `shop/repository.py`, `tests/test_ebay_manual_listing_import.py` |
 | `shops` | Racine du workspace vendeur. | PK `id`; IX `sellerId`, `platformId`. | `sellerId→sellers.id`; `platformId→platforms.id` | `shop/repository.py` |
@@ -225,3 +236,85 @@ Les arêtes annotées `[FK]` proviennent de `PRAGMA foreign_key_list`. Les
 arêtes annotées `[implicit]` sont des rapprochements observés dans les noms
 de colonnes et usages, sans contrainte SQLite.
 
+Ces diagrammes sont volontairement partiels :
+
+- `donnees_core.mmd` omet les référentiels sans relation dessinée, la
+  facturation, les exports, les tables Supplier Monitor, les tables eBay et
+  les cinq vues ;
+- `donnees_ebay.mmd` omet notamment la taxonomie, la performance, les quotas,
+  les réglages commerciaux, les routes/SKU, la synchronisation et plusieurs
+  caches ;
+- `donnees_monitoring.mmd` omet les statuts journaliers de collecte, les
+  retries, les changements de champs, les offres comparables, les quotas et
+  les vues de disponibilité.
+
+La liste exhaustive reste celle des tableaux du présent document, et non les
+diagrammes (`docs/architecture/diagrams/*.mmd`).
+
+## Reproductibilité du DDL historique
+
+La recherche de `CREATE TABLE` hors tests ne trouve aucun propriétaire de DDL
+pour les 24 tables suivantes : `buyerCountries`, `catalogProduct`, `catalogs`,
+`countries`, `country_tlds`, `exports`, `features`, `listingCounters`,
+`platformCatalog`, `platformCsvColumns`, `platformParameters`, `platforms`,
+`prices`, `providers`, `quantities`, `sellers`, `shopBillingSettings`,
+`shopCatalog`, `shopCredentials`, `shopFeatures`, `shopParameters`, `shops`,
+`timezones` et `trackings`.
+
+Les 16 tables signalées initialement comme sourcées par un test en font
+partie, mais le contrôle exhaustif de production en révèle huit autres. Les
+tests créent des versions minimales de plusieurs de ces tables ; ils ne
+constituent pas un bootstrap de production (`tests/test_*`, recherche du 21
+octobre 2026). Les modules à initialisation locale reconstruisent les tables
+récentes seulement. En l'état observé, une base vide ne peut donc pas être
+reconstruite intégralement depuis une migration unique du dépôt ; la
+sauvegarde de `data/database.db` est la source de restauration complète
+(`scripts/maintenance/backup_project.py`, `scripts/maintenance/init_*.py`).
+
+## Volumétrie au relevé
+
+Comptage en lecture seule le 21 octobre 2026. La base est utilisée par le
+service en parallèle : les tables de jobs/observations peuvent évoluer après
+ce relevé.
+
+| Table | Lignes | Table | Lignes | Table | Lignes |
+|---|---:|---|---:|---|---:|
+| `buyerCountries` | 6 | `catalogProduct` | 56 576 | `catalogs` | 13 |
+| `countries` | 4 | `country_tlds` | 6 | `ebayAccountDeletionNotifications` | 102 000 |
+| `ebayAccounts` | 2 | `ebayActivityEvents` | 43 632 | `ebayActivityProjectionState` | 2 |
+| `ebayAnalyticsQuotaObservations` | 0 | `ebayAnalyticsQuotaState` | 1 | `ebayApiCutoverPilots` | 1 |
+| `ebayAspectConceptAliases` | 7 | `ebayAspectResolutionEvents` | 21 942 | `ebayAssistedPublicationWorkflows` | 1 388 |
+| `ebayAutomaticSyncSettings` | 2 | `ebayBrowseCategoryDiscoveries` | 129 | `ebayBulkJobEvents` | 4 636 |
+| `ebayBulkJobItems` | 1 671 | `ebayBulkJobs` | 102 | `ebayCategoryMappings` | 0 |
+| `ebayComparableOffers` | 0 | `ebayConfirmedListingAssociations` | 876 | `ebayConnectGrants` | 1 |
+| `ebayDiscoveredListings` | 923 | `ebayDraftReviewEvents` | 1 447 | `ebayInitialScrapeRequests` | 11 |
+| `ebayListingAdReportTasks` | 28 | `ebayListingAdministrativeChecks` | 593 | `ebayListingAdvertisingRates` | 915 |
+| `ebayListingCompliance` | 914 | `ebayListingDailyTrafficRetries` | 0 | `ebayListingDraftReviewState` | 0 |
+| `ebayListingDraftSources` | 1 263 | `ebayListingDraftSubmissions` | 0 | `ebayListingDrafts` | 1 444 |
+| `ebayListingFieldChanges` | 4 759 | `ebayListingHistory` | 365 | `ebayListingImageCache` | 12 480 |
+| `ebayListingMetricDays` | 244 258 | `ebayListingPerformanceRetries` | 39 | `ebayListingProtections` | 407 |
+| `ebayListingRegenerations` | 117 | `ebayListingRoutes` | 2 087 | `ebayListingShopPricing` | 2 |
+| `ebayListingShopSettings` | 2 | `ebayListingStartTimes` | 7 | `ebayListingSyncState` | 902 |
+| `ebayListingTrafficDays` | 95 | `ebayListingTrafficObservationArchive` | 16 024 | `ebayListingVideoCache` | 243 |
+| `ebayLlmRuns` | 3 027 | `ebayManualListingSyncJobs` | 53 | `ebayManualListings` | 0 |
+| `ebayMarketplaceItemLocations` | 5 | `ebayMarketplaceProfitSettings` | 5 | `ebayMarketplaceStockSettings` | 5 |
+| `ebayOAuthStates` | 2 | `ebayOrderLines` | 19 | `ebayOrderRefunds` | 0 |
+| `ebayPendingOfferEvents` | 5 944 | `ebayPendingReviewOffers` | 1 188 | `ebayProductDraftAdvertisingRates` | 1 268 |
+| `ebayProductDraftOwners` | 1 285 | `ebayProductDrafts` | 1 289 | `ebayReviewItems` | 4 |
+| `ebaySellerItemDrafts` | 1 | `ebaySellerMarketplaceConfigs` | 4 | `ebayShopApiMigrations` | 1 |
+| `ebayShopEnrollmentDiscovery` | 2 | `ebayShopIntegrationModes` | 2 | `ebayShopPreferences` | 2 |
+| `ebayShopProfitSettings` | 1 | `ebayShopSellingLimits` | 2 | `ebaySkuIdentities` | 1 675 |
+| `ebaySourceCaptures` | 1 535 | `ebaySyncRuns` | 353 | `ebayTaxonomyApiCalls` | 15 |
+| `ebayTaxonomyAspectCaches` | 520 | `ebayTaxonomyCategories` | 7 199 | `ebayTaxonomyCategoryAspects` | 10 228 |
+| `ebayTaxonomyCategoryMemory` | 1 650 | `ebayTaxonomyQueries` | 1 047 | `ebayTaxonomyQueryRejections` | 388 |
+| `ebayTaxonomyTrees` | 4 | `exports` | 0 | `features` | 11 |
+| `listingCounters` | 0 | `listings` | 2 088 | `platformCatalog` | 11 |
+| `platformCsvColumns` | 8 | `platformParameters` | 2 | `platforms` | 18 |
+| `prices` | 10 | `productScrapeRetries` | 7 | `products` | 40 610 |
+| `providers` | 10 | `quantities` | 4 | `sellers` | 13 |
+| `shopBillingSettings` | 1 | `shopCatalog` | 14 | `shopCredentials` | 3 |
+| `shopEbayAccounts` | 2 | `shopFeatures` | 13 | `shopParameters` | 3 |
+| `shops` | 14 | `supplierMonitorEvents` | 2 528 | `supplierMonitorJobs` | 193 381 |
+| `supplierMonitorMaintenance` | 1 | `supplierMonitorObservations` | 196 057 | `supplierOfferChanges` | 41 987 |
+| `timezones` | 4 | `trackings` | 593 082 | `webSessions` | 16 |
+| `webUserShops` | 2 | `webUsers` | 1 |  |  |

@@ -320,6 +320,22 @@ projects/infra/.venv/bin/python projects/seller_workspace/scripts/checks/ae_scra
 
 ## Scraping, maintenance et supervision
 
+### `projects/seller_workspace/scripts/maintenance/check_sqlite_storage_health.py`
+
+Mesure en lecture seule la taille SQLite, le WAL, le filesystem, les pages,
+les tables, leur croissance sur sept jours et le respect des rétentions
+existantes. L'historique JSON est borné à 35 jours et 64 snapshots. La commande
+ne purge aucune table métier et n'exécute ni checkpoint ni VACUUM. `--json`
+fournit la sortie d'automatisation. Codes : 0 OK, 1 warning, 2 critical,
+3 erreur technique. Le résultat est projeté dans le journal d'activité existant.
+Le Health global horaire lit le dernier snapshot : warning conserve le Health
+OK, critical ou erreur technique le rend KO et utilise l'email Health existant.
+
+```bash
+projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.check_sqlite_storage_health
+projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.check_sqlite_storage_health --json
+```
+
 ### `projects/seller_workspace/scripts/maintenance/migrate_internal_product_urls.py`
 
 Recherche les anciennes URL internes et l'ancien domaine logique de plateforme,
@@ -372,6 +388,29 @@ projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance
 projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.collect_listing_performance --show-quota
 ```
 
+### `projects/seller_workspace/scripts/maintenance/backfill_traffic_sources.py`
+
+Rattrape au plus une journée-marketplace de ventilation des impressions et
+vues eBay. La commande privilégie les jours récents, partage le verrou
+Analytics et s'arrête avant la réserve de quota de la collecte quotidienne.
+Une fois les 180 jours conservés complets, elle devient une opération sans appel
+eBay.
+
+```bash
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/backfill_traffic_sources.py
+```
+
+### `projects/seller_workspace/scripts/maintenance/generate_db_storage_map.py`
+
+Génère les cartes documentaires de stockage et de dépendances SQLite à partir
+d'une ouverture en lecture seule de la base. `--check` ne réécrit pas les
+documents et échoue s'ils ne sont plus à jour ; `--db-only` et `--code-only`
+limitent la carte produite.
+
+```bash
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/generate_db_storage_map.py --check
+```
+
 ### `projects/seller_workspace/scripts/maintenance/update_quantity.py`
 
 Force `quantity=0` pour tous les produits actuellement `online=0`. Sans
@@ -383,9 +422,19 @@ projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/up
 
 ### `projects/seller_workspace/scripts/maintenance/hourly_healthcheck.py`
 
-Controle le service Flask, les routes et les actions Python actives.
+Controle le service Flask, les routes, les actions Python actives, le dernier
+snapshot de stockage SQLite et les anomalies operationnelles recentes. Le
+controle `operational_events` relit en lecture seule l'audit, les retries
+Performance echus, les rapports publicitaires bloques depuis plus de six
+heures, les echecs Supplier Monitor non recuperes et la presence du releve
+Traffic quotidien apres 08:00 Europe/Paris. Les erreurs terminales
+attendues `SOURCE_NO_LONGER_MONITORED` sont exclues. Un warning reste compatible
+avec un Health global OK et apparait dans le heartbeat quotidien de 12:15 ; une
+journee Traffic encore absente apres la grace rend le Health NOK. Aucun email
+specifique n'est cree : le chemin SMTP existant est reutilise.
 Arguments: `--base-url`, `--timeout`, `--alert-email`; `--notify-ok` envoie aussi
-un email lorsque tout va bien. **Peut envoyer un email.**
+un email lorsque tout va bien ou un recapitulatif `[WARNING]` lorsqu'une
+anomalie non bloquante est presente. **Peut envoyer un email.**
 
 ```bash
 projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/hourly_healthcheck.py --notify-ok
@@ -1085,6 +1134,7 @@ de ventilation des vues ne sont pas journalisés. Aucun cron n’est installé p
 ce traitement dans cette phase.
 ## Outils de maintenance Performance et migration
 
+- `projects/seller_workspace/scripts/maintenance/init_marketplace_schema.py` : initialise de façon additive les contrats marketplace communs et les tables OnBuy dans la base principale. La commande ne contacte aucune marketplace et ne publie aucune offre.
 - `projects/seller_workspace/scripts/maintenance/collect_germany_earlier_traffic.py` : collecte bornée des journées allemandes antérieures autorisées.
 - `projects/seller_workspace/scripts/maintenance/collect_germany_pilot_traffic.py` : collecte pilote allemande.
 - `projects/seller_workspace/scripts/maintenance/collect_germany_historical_traffic.py` : collecte historique allemande contrôlée par quota.
@@ -1093,3 +1143,4 @@ ce traitement dans cette phase.
 - `projects/seller_workspace/scripts/maintenance/audit_performance_scores.py` : audit en lecture seule des scores Performance.
 - `projects/seller_workspace/scripts/maintenance/reset_empty_ebay_shop.py` : réinitialisation contrôlée d'un shop eBay vide.
 - `projects/seller_workspace/scripts/maintenance/remove_legacy_sheet_listing_links.py` : retrait définitif des liaisons listing héritées du tableur.
+- `projects/seller_workspace/scripts/maintenance/backfill_supplier_product_guards.py` : simule par défaut le rattachement déterministe des restrictions eBay actives à une référence fournisseur globale. `--apply` crée uniquement les protections résolues, sans appel ni écriture eBay ; les cas non résolus restent listés séparément.

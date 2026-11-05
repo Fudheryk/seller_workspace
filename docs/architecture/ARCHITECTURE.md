@@ -1,11 +1,10 @@
-# Architecture actuelle — étape 1
+# Architecture actuelle
 
 - Date du relevé : 2026-10-21
-- Commit documenté : `295dfdbfcc37f4776e0b25a12d48316abb5e87a9`
-- Périmètre de ce document : arborescence, rôles des modules et points
-  d'entrée uniquement.
-- Hors de cette étape : flux détaillés, intégrations et transversal ; ils ne
-  sont pas anticipés avant validation de l'étape 1.
+- Commit de code initialement analysé : `295dfdbfcc37f4776e0b25a12d48316abb5e87a9`.
+- Commit ayant ajouté l'étape 1 documentaire : `574b44a`.
+- Instantané relu pour l'étape 2 : `574b44a`. Les modifications de l'étape 2
+  ne peuvent pas citer leur propre commit avant leur création.
 
 ## Fichiers consultés
 
@@ -98,6 +97,10 @@ est **non vérifié** au-delà de son nom et de `iop/base.py`.
 | `shop/` | Exports, facturation, factures et actions liées au shop. | `shop/export.py`, `shop/billing.py`, `shop/invoices.py`, `shop/repository.py` |
 | `sheets/` | Repositories et traitements Google Sheets encore présents. | `sheets/connection.py`, `sheets/processing.py`, `sheets/product_repository.py` |
 | `services/ebay/` | Comptes/OAuth, clients eBay, catalogue découvert, synchronisation, protections, activité, performance et paramètres eBay. | `services/ebay/accounts.py`, `client.py`, `service.py`, `automatic_sync.py`, `performance_collection.py` |
+| `services/ebay/performance_scoring.py` | Calcule les composantes, percentiles, score complet ou partiel et confiance à partir d'enregistrements de performance. | `services/ebay/performance_scoring.py`, `tests/test_ebay_performance_scoring.py` |
+| `services/ebay/listing_audit.py` | Compare les annonces du vendeur aux projections locales et relève les états administratifs. | `services/ebay/listing_audit.py`, `tests/test_ebay_listing_audit.py` |
+| `services/ebay/listing_restrictions.py` | Historise la détection et la levée opérateur des restrictions eBay. | `services/ebay/listing_restrictions.py`, `tests/test_ebay_listing_restrictions.py` |
+| `scripts/maintenance/audit_performance_scores.py` | CLI de diagnostic en lecture des scores et de leur distribution. | `scripts/maintenance/audit_performance_scores.py` |
 | `services/ebay/listing/` | Capture des sources, brouillons produit/annonce, assistance ChatGPT, revue, médias et publication. | `services/ebay/listing/capture_api.py`, `assisted_chat_api.py`, `schema.py`, `publisher.py` |
 | `services/ebay/taxonomy/` | Résolution de catégories, appels Browse/Taxonomy et mémoires de choix/rejet. | `services/ebay/taxonomy/*.py` |
 | `services/supplier_monitor/` | File distribuée, leases, observations, traitement serveur et API consommée par l'extension. | `services/supplier_monitor/api.py`, `repository.py`, `processor.py` |
@@ -143,7 +146,12 @@ comme cohabitant du processus, sans le documenter
 | Workspace shop | `/api/shops/*` | `services/ebay/shop_overview_api.py` |
 | Supplier Monitor | `/api/supplier-monitor/*` | `services/supplier_monitor/api.py` |
 | Alertes de destination | `/api/shops/<shop_id>/destination-alerts*` | `services/supplier_monitor/alerts_api.py`, enregistré par `shop_overview_api.init_app` |
-| Pages HTML et assets | routes de pages shop et `web/templates`, `web/static` | `services/ebay/shop_overview_api.py`, `web/` |
+| Pages HTML et assets | `/login`, `/dashboard`, `/shops/<shop_id>/{overview,listings,review,activity,aspects,performance,alerts,settings,onboarding}` et `web/templates`, `web/static` | `services/web_auth_api.py`, `web/` |
+
+`services/ebay/shop_overview_api.py` sert les données JSON sous
+`/api/shops/*`; il ne rend pas ces pages HTML. La mention inverse dans la
+première version de ce document était erronée
+(`services/web_auth_api.py`, `services/ebay/shop_overview_api.py`).
 
 ## Points d'entrée CLI
 
@@ -182,9 +190,11 @@ Le fichier de référence est `ops/root_crontab.txt`. Il déclare actuellement :
 | Mensuel | Dispatch de facturation. | `ops/root_crontab.txt`, `scripts/maintenance/billing_dispatch.py` |
 
 Le crawl global et le rafraîchissement Google Sheets sont commentés dans ce
-fichier. L'installation effective du crontab système n'a pas été lue : elle
-est donc **non vérifiée**. `ops/root_crontab.txt` décrit la configuration
-versionnée, pas la preuve qu'elle est installée.
+fichier. Le 21 octobre 2026, `crontab -l` répondait « no crontab for
+frederic ». La lecture du crontab root n'a pas été possible sans mot de passe
+sudo. `/etc/cron.d` ne contenait que `certbot` et `e2scrub_all`. Les entrées de
+`ops/root_crontab.txt` sont donc la configuration versionnée, mais leur
+installation effective sous root reste **non vérifiée**.
 
 ## Extensions Chrome
 
@@ -206,3 +216,106 @@ déclaré dans le manifeste
 (`browser_extensions/supplier_monitor/manifest.json`,
 `browser_extensions/supplier_monitor/feed_parser.js`).
 
+## Intégrations observées
+
+### eBay
+
+- OAuth utilisateur et renouvellement des jetons :
+  `services/ebay/oauth.py`, `services/ebay/accounts.py`.
+- Trading API XML : découverte/audit des annonces, révision de contenu et
+  états administratifs via `services/ebay/client.py`.
+- REST Sell Inventory, Account, Analytics, Fulfillment, Marketing, Feed,
+  Metadata et Listing : `services/ebay/inventory_client.py`,
+  `rest_client.py`, `performance_collection.py`,
+  `listing/marketing_client.py`, `active_inventory_report.py` et
+  `listing/item_draft_client.py`.
+- Buy Browse et Taxonomy :
+  `services/ebay/taxonomy/browse_category_discovery.py` et les modules de
+  `services/ebay/taxonomy/`.
+- `getRateLimits` utilise un jeton d'application client-credentials distinct
+  du jeton vendeur et son observation est enregistrée dans
+  `ebayAnalyticsQuotaObservations` (`services/ebay/ebay_api_quota.py`,
+  `services/ebay/app_tokens.py`).
+
+Les appels, scopes et endpoints exacts ne sont pas centralisés dans un seul
+client : les clients Trading, REST générique, Inventory, Marketing et Item
+Draft sont séparés dans les fichiers cités.
+
+### Jetons et identifiants
+
+`ebayAccounts.userIdEncrypted`, `refreshTokenEncrypted` et
+`accessTokenEncrypted` sont chiffrés par Fernet avec la clé d'environnement
+`EBAY_TOKEN_ENCRYPTION_KEY`. Les identifiants de rapprochement sont hachés en
+SHA-256 (`services/ebay/accounts.py`). Les secrets ne sont pas reproduits ici.
+
+`shopCredentials.credentials` est lu par `json.loads` puis transmis à
+`google.oauth2.service_account.Credentials.from_service_account_info`. Aucun
+chiffrement applicatif n'est visible dans ce chemin : le JSON de compte de
+service Google est stocké en clair dans SQLite
+(`services/credentials.py`, table `shopCredentials`).
+
+### Fournisseurs et navigateurs
+
+- Les adaptateurs serveur présents sont AliExpress, Amazon, AOSOM, TBTrade et
+  VEVOR (`providers/`).
+- La file navigateur accepte Amazon UK uniquement, VEVOR DE/FR/US/UK, AOSOM
+  UK et TBTrade UK (`services/supplier_monitor/repository.py`).
+- Listing Capture échange avec les routes de capture et d'assistance eBay ;
+  Supplier Monitor réclame un lease, publie une observation puis laisse le
+  serveur l'appliquer (`browser_extensions/*`,
+  `services/supplier_monitor/api.py`, `repository.py`, `processor.py`).
+
+## Préoccupations transversales
+
+### Authentification et permissions
+
+Les mots de passe web sont hachés par Werkzeug. La valeur brute d'une session
+n'est retournée qu'à sa création ; SQLite conserve `tokenHash`. Le cookie est
+`HttpOnly`, `SameSite=Lax` et `Secure` par défaut. Chaque page et API shop
+vérifie que le shop appartient à `WebUser.shop_ids`
+(`services/web_auth.py`, `services/web_auth_api.py`,
+`services/ebay/shop_overview_api.py`). Les extensions utilisent pour certaines
+routes le jeton du shop stocké dans `shopParameters.token`, comparé côté
+serveur (`services/ebay/listing/capture_api.py`).
+
+Le gateway conserve en plus deux routes historiques `/scrapAllProducts` et
+`/crawl`, protégées par un mot de passe de query string dont la valeur de
+repli est littéralement `password` si la variable d'environnement manque
+(`projects/infra/gateway/app.py`).
+
+### Journal d'activité
+
+`ebayActivityEvents` est le journal fonctionnel eBay avec une clé
+d'idempotence `sourceKey`; `ebayActivityProjectionState` conserve les curseurs
+de projection (`services/ebay/activity.py`). Les événements techniques du
+moniteur fournisseur sont séparés dans `supplierMonitorEvents`
+(`services/supplier_monitor/repository.py`).
+
+### Configuration et schémas
+
+La configuration de processus vient de l'environnement et de
+`projects/infra/.env`; la configuration par shop est répartie entre les tables
+`shop*`, `ebayShop*` et `ebayMarketplace*` (`projects/infra/gateway/project-flask.service`,
+`services/ebay/accounts.py`, `services/ebay/listing/schema.py`). Plusieurs
+modules créent leur schéma à la demande et des CLI `init_*` existent dans
+`scripts/maintenance/`. Il n'existe pas de migration linéaire unique capable
+de reconstruire les 116 tables historiques à partir d'une base vide : voir
+`DONNEES.md` et `CONSTATS.md`.
+
+### Sauvegarde
+
+`scripts/maintenance/backup_project.py` fabrique une archive ZIP, inclut
+explicitement `data/database.db`, la configuration de référence et un
+instantané systemd, l'envoie vers Google Drive et conserve 14 archives
+distantes. Il tente auparavant de remplacer `ops/root_crontab.txt` par le
+résultat de `crontab -l`; exécuté sous root, ce comportement vise le crontab
+root. La restauration complète n'est pas automatisée dans ce fichier
+(`scripts/maintenance/backup_project.py`, `services/backup.py`).
+
+### Déploiement
+
+L'unité versionnée exécute le gateway Flask avec l'utilisateur `frederic`, le
+répertoire `/home/frederic/project`, l'environnement infra et la capacité de
+lier un port privilégié. Elle redémarre uniquement en cas d'échec
+(`projects/infra/gateway/project-flask.service`). La concordance exacte avec
+`/etc/systemd/system/project-flask.service` est **non vérifiée** dans ce relevé.
