@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import re
 import time
@@ -64,7 +65,7 @@ def empty_compliance(shop_id: int, ebay_id: str, marketplace_id: str) -> Listing
 
 def get_listing_compliance(shop_id: int, ebay_id: str, *, database: str | Path = DATABASE) -> ListingCompliance | None:
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             row = conn.execute(
                 """SELECT shopId, ebayId, marketplaceId, warrantyDuration, warrantyUnit,
                           warrantySource, warrantyAspectName, warrantyEbayValue,
@@ -85,7 +86,7 @@ def list_listing_compliance(shop_id: int, ebay_ids, *, database: str | Path = DA
         return {}
     placeholders = ",".join("?" for _ in ids)
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             rows = conn.execute(
                 f"""SELECT shopId, ebayId, marketplaceId, warrantyDuration, warrantyUnit,
                            warrantySource, warrantyAspectName, warrantyEbayValue,
@@ -115,7 +116,7 @@ def save_manual_warranty(shop_id: int, ebay_id: str, marketplace_id: str, durati
     if normalized_unit not in WARRANTY_UNITS:
         raise ListingContractError("warranty unit must be MONTH or YEAR")
     initialize_listing_compliance_schema(database=database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """INSERT INTO ebayListingCompliance
                    (shopId, ebayId, marketplaceId, warrantyDuration, warrantyUnit, warrantySource)
@@ -146,7 +147,7 @@ def record_compliance_applied(shop_id: int, ebay_id: str, marketplace_id: str, *
     warranty_at = stamp if warranty_applied else (current.warranty_applied_at if current else None)
     warranty_complete = source == "none" or warranty_at is not None or warranty_skipped
     complete_at = stamp if location_at and warranty_complete and not error else None
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """INSERT INTO ebayListingCompliance
                    (shopId, ebayId, marketplaceId, warrantyDuration, warrantyUnit, warrantySource,

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -74,7 +75,7 @@ def preview_source_listing_association(
     if listing.link_status != "untracked":
         raise ListingContractError("only an untracked eBay listing can be associated")
 
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT product.id, product.reference
@@ -117,7 +118,7 @@ def confirm_source_listing_association(
 
     preview = preview_source_listing_association(shop_id, ebay_id, adapted, database=database)
     database_path = str(database)
-    with sqlite3.connect(database_path) as conn:
+    with connect_database(database_path) as conn:
         catalog = conn.execute("SELECT id FROM catalogs WHERE shopId=?", (shop_id,)).fetchone()
         product = conn.execute("SELECT id FROM products WHERE url=?", (preview.source_url,)).fetchone()
     if catalog is None:
@@ -126,7 +127,7 @@ def confirm_source_listing_association(
     if product is None:
         product_inserter([(preview.source_url, catalog_id)], database_path=database_path)
 
-    with sqlite3.connect(database_path) as conn:
+    with connect_database(database_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         product = conn.execute("SELECT id FROM products WHERE url=?", (preview.source_url,)).fetchone()
         if product is None:

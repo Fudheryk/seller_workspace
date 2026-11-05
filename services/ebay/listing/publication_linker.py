@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import projects.seller_workspace.core.product_records as product_records
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 from projects.seller_workspace.services.ebay.activity import record_activity_event
 from projects.seller_workspace.services.ebay.discovered_listings import reconcile_discovered_listing_links
 from projects.seller_workspace.services.ebay.listing.models import ListingContractError
@@ -67,7 +67,7 @@ def link_published_listing(
         raise ListingContractError("shop default margin must be greater than 1")
 
     database_path = str(database)
-    with sqlite3.connect(database_path) as conn:
+    with connect_database(database_path) as conn:
         catalog_row = conn.execute("SELECT id FROM catalogs WHERE shopId = ?", (shop_id,)).fetchone()
         product_row = conn.execute("SELECT id FROM products WHERE url = ?", (source.source_url,)).fetchone()
     if catalog_row is None:
@@ -89,7 +89,7 @@ def link_published_listing(
         raise ListingContractError("supplier source price must be greater than zero")
 
     initialize_confirmed_listing_associations(database_path)
-    with sqlite3.connect(database_path) as conn:
+    with connect_database(database_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         product_row = conn.execute(
             "SELECT id, reference FROM products WHERE url = ?", (source.source_url,)
@@ -176,7 +176,7 @@ def restore_missing_publication_links(*, database: str | Path = DATABASE) -> tup
 
     initialize_confirmed_listing_associations(database)
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             rows = conn.execute(
                 """
                 SELECT draft.shopId, workflow.listingId, workflow.productId,
@@ -214,7 +214,7 @@ def restore_missing_publication_links(*, database: str | Path = DATABASE) -> tup
         margins[int(shop_id)] = pricing.default_margin if pricing is not None else Decimal("3")
     restored: list[LinkedPublishedListing] = []
     shop_ids: set[int] = set()
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         for shop_id, listing_id, product_id, fee_json, reference in rows:
             quantity_label = _quantity_label_from_fee_estimate(fee_json)
@@ -259,7 +259,7 @@ def restore_missing_publication_links(*, database: str | Path = DATABASE) -> tup
     for item in restored:
         stamp_listing_with_shop_default(item.shop_id, item.listing_id, database=database)
         try:
-            with sqlite3.connect(database) as conn:
+            with connect_database(database) as conn:
                 route = conn.execute(
                     """
                     SELECT pending.ebayAccountId, pending.marketplaceId,

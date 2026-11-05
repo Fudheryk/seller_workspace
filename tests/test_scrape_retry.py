@@ -7,11 +7,14 @@ from projects.seller_workspace.product.scrape_retry import (
     schedule_captcha_retry,
 )
 from projects.seller_workspace.services.ebay.sync_schema import initialize_ebay_automatic_sync_schema
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 def database(tmp_path):
     path = tmp_path / "database.db"
     initialize_ebay_automatic_sync_schema(database=path, backup_dir=tmp_path / "backups")
+    ensure_core_parent_tables(path, product_ids=(42,))
+    ensure_core_parent_tables(path, product_ids=(42,))
     return path
 
 

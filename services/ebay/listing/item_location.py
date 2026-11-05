@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import re
 import time
@@ -118,7 +119,7 @@ def get_marketplace_item_location(
     database: str | Path = DATABASE,
 ) -> MarketplaceItemLocation | None:
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             row = conn.execute(
                 """
                 SELECT ebayAccountId, marketplaceId, merchantLocationKey, name,
@@ -140,7 +141,7 @@ def list_marketplace_item_locations(
     ebay_account_id: int, *, database: str | Path = DATABASE
 ) -> tuple[MarketplaceItemLocation, ...]:
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             rows = conn.execute(
                 """
                 SELECT ebayAccountId, marketplaceId, merchantLocationKey, name,
@@ -162,7 +163,7 @@ def save_marketplace_item_location(
     location: MarketplaceItemLocation, *, database: str | Path = DATABASE
 ) -> MarketplaceItemLocation:
     initialize_marketplace_item_location_schema(database=database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             INSERT INTO ebayMarketplaceItemLocations (

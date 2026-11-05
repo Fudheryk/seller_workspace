@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import hashlib
 import json
@@ -58,7 +59,7 @@ class ItemDraftSubmissionRepository:
             preparation.selling_currency,
         )
         try:
-            with sqlite3.connect(self.database) as conn:
+            with connect_database(self.database) as conn:
                 conn.execute(
                     """
                     INSERT INTO ebaySellerItemDrafts (
@@ -95,7 +96,7 @@ class ItemDraftSubmissionRepository:
         return stored
 
     def mark_created(self, listing_draft_id: int, created: CreatedItemDraft) -> StoredItemDraftSubmission:
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             cursor = conn.execute(
                 """
                 UPDATE ebaySellerItemDrafts
@@ -118,7 +119,7 @@ class ItemDraftSubmissionRepository:
         return stored
 
     def record_error(self, listing_draft_id: int, message: str) -> None:
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             conn.execute(
                 """
                 UPDATE ebaySellerItemDrafts
@@ -130,7 +131,7 @@ class ItemDraftSubmissionRepository:
 
     def get(self, listing_draft_id: int) -> StoredItemDraftSubmission | None:
         try:
-            with sqlite3.connect(self.database) as conn:
+            with connect_database(self.database) as conn:
                 row = conn.execute(
                     """
                     SELECT listingDraftId, ebayAccountId, marketplaceId, itemDraftId,

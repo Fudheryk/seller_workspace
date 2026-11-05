@@ -8,7 +8,7 @@ from pathlib import Path
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 
 DEFAULT_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
 MIN_PASSWORD_LENGTH = 10
@@ -82,8 +82,7 @@ class PasswordResetResult:
 
 
 def initialize_web_auth_schema(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
-        conn.execute("PRAGMA foreign_keys = ON")
+    with connect_database(database) as conn:
         conn.executescript(WEB_AUTH_SCHEMA)
 
 
@@ -100,8 +99,7 @@ def create_web_user(
     if not normalized_shop_ids or any(shop_id <= 0 for shop_id in normalized_shop_ids):
         raise WebAuthError("at least one positive shop ID is required")
     initialize_web_auth_schema(database)
-    with sqlite3.connect(database) as conn:
-        conn.execute("PRAGMA foreign_keys = ON")
+    with connect_database(database) as conn:
         placeholders = ",".join("?" for _ in normalized_shop_ids)
         existing_shops = {
             int(row[0])
@@ -146,7 +144,7 @@ def authenticate_web_user(
         raise WebAuthError("session TTL must be at least 300 seconds")
     initialize_web_auth_schema(database)
     current_time = int(time.time()) if now is None else int(now)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             "SELECT id, passwordHash, status FROM webUsers WHERE email = ?",
             (normalized_email,),
@@ -180,7 +178,7 @@ def get_authenticated_web_user(
         return None
     current_time = int(time.time()) if now is None else int(now)
     initialize_web_auth_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT user.id
@@ -207,7 +205,7 @@ def revoke_web_session(
         return False
     initialize_web_auth_schema(database)
     timestamp = int(time.time()) if revoked_at is None else int(revoked_at)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         cursor = conn.execute(
             """
             UPDATE webSessions SET revokedAt = ?
@@ -231,7 +229,7 @@ def reset_web_user_password(
     _validate_password(password)
     initialize_web_auth_schema(database)
     timestamp = int(time.time()) if reset_at is None else int(reset_at)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT id, status FROM webUsers WHERE email=?",
@@ -260,7 +258,7 @@ def web_user_can_access_shop(user: WebUser, shop_id: int) -> bool:
 
 def get_web_user(user_id: int, *, database: str | Path = DATABASE) -> WebUser | None:
     initialize_web_auth_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             "SELECT id, email FROM webUsers WHERE id=? AND status='active'",
             (int(user_id),),
@@ -280,7 +278,7 @@ def get_web_user(user_id: int, *, database: str | Path = DATABASE) -> WebUser | 
 def get_web_user_by_email(email: str, *, database: str | Path = DATABASE) -> WebUser | None:
     normalized_email = _normalize_email(email)
     initialize_web_auth_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             "SELECT id FROM webUsers WHERE email=? AND status='active'",
             (normalized_email,),

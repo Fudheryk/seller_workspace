@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import json
 import time
@@ -108,7 +109,7 @@ class ClaimedBulkItem:
 
 
 def initialize_bulk_job_schema(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(BULK_JOB_SCHEMA)
         columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(ebayBulkJobs)")}
         if "requestKey" not in columns:
@@ -151,14 +152,14 @@ def create_bulk_job(
     initialize_bulk_job_schema(database)
     normalized_request_key = str(request_key or "").strip() or None
     if normalized_request_key:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             existing = conn.execute(
                 "SELECT id FROM ebayBulkJobs WHERE shopId=? AND requestKey=?",
                 (shop_id, normalized_request_key),
             ).fetchone()
         if existing:
             return get_bulk_job(int(existing[0]), database=database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         cursor = conn.execute(
             "INSERT INTO ebayBulkJobs (shopId, kind, requestKey, status, totalCount, created, updated) "
@@ -189,7 +190,7 @@ def claim_bulk_item(
     timestamp = int(time.time()) if now is None else int(now)
     lease_until = timestamp + max(30, int(lease_seconds))
     initialize_bulk_job_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         job = conn.execute("SELECT status FROM ebayBulkJobs WHERE id=?", (job_id,)).fetchone()
         if not job:
@@ -247,7 +248,7 @@ def heartbeat_bulk_item(
     database: str | Path = DATABASE,
 ) -> bool:
     timestamp = int(time.time()) if now is None else int(now)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         cursor = conn.execute(
             """
             UPDATE ebayBulkJobItems SET leaseExpiresAt=?, stage=COALESCE(?, stage), updated=?
@@ -283,7 +284,7 @@ def record_bulk_item_event(
         raise ValueError("unsupported bulk audit event type")
     timestamp = int(time.time()) if now is None else int(now)
     safe_message = str(message or "")[:1000] or None
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         job_id = _owned_job_id(conn, item_id, worker_id, correlation_id)
         _event(
@@ -307,7 +308,7 @@ def list_bulk_job_events(
 ) -> list[dict]:
     count = min(1000, max(1, int(limit)))
     initialize_bulk_job_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT * FROM ebayBulkJobEvents WHERE jobId=? ORDER BY id DESC LIMIT ?",
@@ -345,7 +346,7 @@ def complete_bulk_item(
     if status not in {"succeeded", "skipped"}:
         raise ValueError("completion status must be succeeded or skipped")
     timestamp = int(time.time()) if now is None else int(now)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         job_id = _owned_job_id(conn, item_id, worker_id, correlation_id)
         conn.execute(
@@ -377,7 +378,7 @@ def fail_bulk_item(
 ) -> dict:
     timestamp = int(time.time()) if now is None else int(now)
     safe_message = str(message)[:1000]
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         job_id = _owned_job_id(conn, item_id, worker_id, correlation_id)
         attempt_count = int(conn.execute(
@@ -427,7 +428,7 @@ def fail_bulk_item(
 def retry_failed_items(job_id: int, *, now: int | None = None, database: str | Path = DATABASE) -> dict:
     timestamp = int(time.time()) if now is None else int(now)
     initialize_bulk_job_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         if not conn.execute("SELECT 1 FROM ebayBulkJobs WHERE id=?", (job_id,)).fetchone():
             raise LookupError("bulk job not found")
@@ -461,7 +462,7 @@ def retry_bulk_item(
 
     timestamp = int(time.time()) if now is None else int(now)
     initialize_bulk_job_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             """
@@ -511,7 +512,7 @@ def retry_bulk_item(
 
 def get_bulk_job(job_id: int, *, database: str | Path = DATABASE) -> dict:
     initialize_bulk_job_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute("SELECT * FROM ebayBulkJobs WHERE id=?", (job_id,)).fetchone()
         if not row:

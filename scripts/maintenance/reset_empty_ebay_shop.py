@@ -8,6 +8,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from projects.seller_workspace.core.database import connect_database
 
 ROOT = Path(__file__).resolve().parents[4]
 if str(ROOT) not in sys.path:
@@ -33,7 +34,7 @@ def main(argv=None) -> int:
     if int(audit.get("shopId", 0)) != args.shop_id or int(audit.get("remoteActiveCount", -1)) != 0:
         parser.error("audit must confirm this shop with zero remote active listings")
 
-    with sqlite3.connect(DATABASE) as conn:
+    with connect_database(DATABASE) as conn:
         conn.row_factory = sqlite3.Row
         rows = [dict(row) for row in conn.execute(
             "SELECT * FROM listings WHERE shopId=? ORDER BY CAST(ebayId AS TEXT)",

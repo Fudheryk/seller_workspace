@@ -9,10 +9,12 @@ from projects.seller_workspace.services.ebay.listing.shop_pricing import (
     get_shop_listing_pricing,
     upsert_shop_listing_pricing,
 )
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 def test_shop_pricing_round_trips_gsheet_values(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
 
     stored = upsert_shop_listing_pricing(1, "1,5", "eur", database=database)
 
@@ -26,6 +28,7 @@ def test_shop_pricing_round_trips_gsheet_values(tmp_path):
 
 def test_shop_pricing_stores_fixed_and_managed_defaults(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
 
     stored = upsert_shop_listing_pricing(
         1, "3", "eur", default_pricing_mode="fixe", default_amount="12,5", database=database

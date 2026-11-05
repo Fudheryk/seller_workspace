@@ -2,7 +2,7 @@ from datetime import datetime
 
 import pytz
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 from projects.seller_workspace.core.logging import LogLevel, console
 from projects.seller_workspace.shop.repository import get_shop_timezone
 
@@ -18,7 +18,7 @@ def get_shop_token(shop_id):
     console(LogLevel.INFO, "Récupération du token du shop #{shop_id}", False)
     conn = None
     try:
-        conn = sqlite3.connect(DATABASE)
+        conn = connect_database(DATABASE)
         cursor = conn.cursor()
         cursor.execute("SELECT token FROM shopParameters WHERE shopId = ?", (shop_id,))
         result = cursor.fetchone()
@@ -39,7 +39,7 @@ def get_shop_features(shop_id):
     cursor = None
     try:
         timezone = get_shop_timezone(shop_id)
-        conn = sqlite3.connect(DATABASE)
+        conn = connect_database(DATABASE)
         cursor = conn.cursor()
         query = """
             SELECT 
@@ -80,7 +80,7 @@ def get_shop_spreadsheet(shop_id):
     console(LogLevel.INFO, f"Récupération du spreadsheet du shop #{shop_id}", False)
     conn = None
     try:
-        conn = sqlite3.connect(DATABASE)
+        conn = connect_database(DATABASE)
         cursor = conn.cursor()
         cursor.execute("SELECT gsheetId FROM shopParameters WHERE shopId = ?", (shop_id,))
         result = cursor.fetchone()
@@ -97,7 +97,7 @@ def get_shop_spreadsheet(shop_id):
 
 def get_shop_catalog_ids(shop_id):
     console(LogLevel.INFO, f"Récupération des catalogues associés au shop {shop_id} (sauf PERSO)", False)
-    conn = sqlite3.connect(DATABASE)
+    conn = connect_database(DATABASE)
     cursor = conn.cursor()
     try:
         query = """

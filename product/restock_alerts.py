@@ -1,4 +1,4 @@
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 from projects.seller_workspace.core.logging import LogLevel, console
 from projects.seller_workspace.core.retry import retry_operation
 from projects.seller_workspace.core.url_utils import get_content_after_domain
@@ -45,7 +45,7 @@ def get_available_products():
     available_products = []
     conn = None
     try:
-        conn = sqlite3.connect(DATABASE)
+        conn = connect_database(DATABASE)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
 
@@ -103,7 +103,7 @@ def get_shops_with_stock_pending():
     shops = []
     conn = None
     try:
-        conn = sqlite3.connect(DATABASE)
+        conn = connect_database(DATABASE)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
 
@@ -141,7 +141,7 @@ def get_stock_pending_by_shop(shop_id, available_products):
     stock_pendings = []
     conn = None
     try:
-        conn = sqlite3.connect(DATABASE)
+        conn = connect_database(DATABASE)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         available_ids = [product["id"] for product in available_products]
@@ -204,7 +204,7 @@ def _complete_restock_notification(data):
 def main():
     conn = None
     try:
-        conn = sqlite3.connect(DATABASE)
+        conn = connect_database(DATABASE)
         cursor = conn.cursor()
         stock_pending_products = fetch_stock_pending_products(cursor)
 

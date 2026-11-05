@@ -1,6 +1,6 @@
 import time
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 from projects.seller_workspace.core.logging import LogLevel, console
 from projects.seller_workspace.core.retry import retry_operation
 
@@ -10,7 +10,7 @@ def get_active_shop_tokens(*, now=None, database=None):
 
     current_time = int(time.time()) if now is None else int(now)
     database_path = database or DATABASE
-    with sqlite3.connect(database_path) as conn:
+    with connect_database(database_path) as conn:
         rows = conn.execute(
             """
             SELECT DISTINCT shop.id, parameters.token
@@ -33,7 +33,7 @@ def get_active_shop_tokens(*, now=None, database=None):
 
 
 def check_shop_activity_operation(shop_id):
-    conn = sqlite3.connect(DATABASE)
+    conn = connect_database(DATABASE)
     cursor = conn.cursor()
     query = """
     SELECT 1
@@ -66,7 +66,7 @@ def is_active_shop(shop_id):
 
 
 def fetch_shop_from_token_operation(token):
-    conn = sqlite3.connect(DATABASE)
+    conn = connect_database(DATABASE)
     cursor = conn.cursor()
     cursor.execute("SELECT shopId FROM shopParameters WHERE token = ?", (token,))
     result = cursor.fetchone()
@@ -90,7 +90,7 @@ def get_shop_from_token(token):
 
 
 def validate_token_operation(token):
-    conn = sqlite3.connect(DATABASE)
+    conn = connect_database(DATABASE)
     cursor = conn.cursor()
     cursor.execute("SELECT COUNT(*) FROM shopParameters WHERE token = ?", (token,))
     result = cursor.fetchone()[0]
@@ -128,7 +128,7 @@ def fetch_shop_parameters(cursor, shop_id):
 def get_shop_parameters(shop_id):
     console(LogLevel.INFO, "Récupération des paramètres du shop")
     try:
-        with sqlite3.connect(DATABASE) as conn:
+        with connect_database(DATABASE) as conn:
             cursor = conn.cursor()
             result = retry_operation(fetch_shop_parameters, cursor, shop_id)
 
@@ -168,7 +168,7 @@ def fetch_shop_timezone(cursor, shop_id):
 def get_shop_timezone(shop_id):
     console(LogLevel.INFO, f"Récupération de la timezone du shop {shop_id}")
     try:
-        with sqlite3.connect(DATABASE) as conn:
+        with connect_database(DATABASE) as conn:
             cursor = conn.cursor()
             result = retry_operation(fetch_shop_timezone, cursor, shop_id)
 
@@ -196,7 +196,7 @@ def fetch_catalog_id(cursor, shop_id):
 def get_shop_catalog(shop_id):
     console(LogLevel.INFO, f"Récupération du catalogId du shop {shop_id}")
     try:
-        with sqlite3.connect(DATABASE) as conn:
+        with connect_database(DATABASE) as conn:
             cursor = conn.cursor()
             result = retry_operation(fetch_catalog_id, cursor, shop_id)
 

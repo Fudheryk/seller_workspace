@@ -4,6 +4,7 @@ import time
 from cryptography.fernet import Fernet
 
 import projects.seller_workspace.services.ebay.accounts as EA
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 class FakeResponse:
@@ -41,6 +42,7 @@ def token_payload():
 
 def test_oauth_state_is_one_time_and_expires(tmp_path):
     database = str(tmp_path / "database.db")
+    ensure_core_parent_tables(database, shop_ids=(1, 11, 12))
     EA.create_oauth_state(11, "state", int(time.time()) + 60, database)
 
     assert EA.consume_oauth_state("state", database) == 11
@@ -53,6 +55,7 @@ def test_oauth_state_is_one_time_and_expires(tmp_path):
 def test_connection_encrypts_tokens_and_starts_in_read_only_api_mode(tmp_path, monkeypatch):
     configure(monkeypatch)
     database = str(tmp_path / "database.db")
+    ensure_core_parent_tables(database, shop_ids=(1, 11, 12))
 
     account_id = EA.save_oauth_connection(
         11,
@@ -82,6 +85,7 @@ def test_connection_encrypts_tokens_and_starts_in_read_only_api_mode(tmp_path, m
 def test_connected_shop_can_be_activated_and_returned_to_csv(tmp_path, monkeypatch):
     configure(monkeypatch)
     database = str(tmp_path / "database.db")
+    ensure_core_parent_tables(database, shop_ids=(1, 11, 12))
     EA.save_oauth_connection(
         11,
         "production",
@@ -111,6 +115,7 @@ def test_connected_shop_can_be_activated_and_returned_to_csv(tmp_path, monkeypat
 def test_access_token_cache_and_forced_refresh_are_persisted(tmp_path, monkeypatch):
     configure(monkeypatch)
     database = str(tmp_path / "database.db")
+    ensure_core_parent_tables(database, shop_ids=(1, 11, 12))
     EA.save_oauth_connection(
         11,
         "production",
@@ -134,6 +139,7 @@ def test_access_token_cache_and_forced_refresh_are_persisted(tmp_path, monkeypat
 def test_account_deletion_removes_only_matching_connection(tmp_path, monkeypatch):
     configure(monkeypatch)
     database = str(tmp_path / "database.db")
+    ensure_core_parent_tables(database, shop_ids=(1, 11, 12))
     EA.save_oauth_connection(
         11,
         "production",
@@ -154,7 +160,27 @@ def test_account_deletion_removes_only_matching_connection(tmp_path, monkeypatch
 
 def test_sync_run_records_only_technical_outcome(tmp_path):
     database = str(tmp_path / "database.db")
+    ensure_core_parent_tables(database, shop_ids=(1, 11, 12))
     EA.initialize_ebay_account_tables(database)
+    with EA.connect_database(database) as conn:
+        conn.execute(
+            """
+            INSERT INTO ebayAccounts (
+                id,
+                environment,
+                identityHash,
+                refreshTokenEncrypted,
+                scopes
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                99,
+                "production",
+                "test-account-99",
+                "encrypted-refresh-token",
+                "https://api.ebay.com/oauth/api_scope",
+            ),
+        )
 
     run_id = EA.start_sync_run(1, 99, "api", 4, database, origin="manual_sync")
     EA.finish_sync_run(run_id, "completed", 3, 1, database=database)

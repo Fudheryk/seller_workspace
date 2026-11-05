@@ -6,7 +6,7 @@ from html import unescape
 from pathlib import Path
 from typing import Any
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 from projects.seller_workspace.services.ebay.client import EbayApiError, EbayConfigurationError
 from projects.seller_workspace.services.ebay.listing.aspect_completion import (
     MissingRequiredAspectsError,
@@ -53,7 +53,7 @@ _PARA_RE = re.compile(r"</p>", re.IGNORECASE)
 
 
 def ensure_listing_draft_review_state_schema(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(DRAFT_REVIEW_SCHEMA)
 
 
@@ -61,7 +61,7 @@ def list_shop_review_drafts(shop_id: int, *, database: str | Path = DATABASE) ->
     """Return internal drafts waiting for reread, completion, or another publish attempt."""
 
     ensure_listing_draft_review_state_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         if not _table_exists(conn, "ebayListingDrafts"):
             return []
         has_sources = _table_exists(conn, "ebayListingDraftSources")
@@ -334,7 +334,7 @@ def save_review_last_error(
 ) -> None:
     ensure_listing_draft_review_state_schema(database)
     extra = extra or {}
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             INSERT INTO ebayListingDraftReviewState (
@@ -357,7 +357,7 @@ def save_review_last_error(
 
 def clear_review_last_error(draft_id: int, *, database: str | Path = DATABASE) -> None:
     ensure_listing_draft_review_state_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             "DELETE FROM ebayListingDraftReviewState WHERE listingDraftId = ?",
             (draft_id,),
@@ -520,7 +520,7 @@ def _load_review_last_error(
     draft_id: int, *, database: str | Path
 ) -> tuple[str | None, str | None, dict[str, Any]]:
     ensure_listing_draft_review_state_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         if not _table_exists(conn, "ebayListingDraftReviewState"):
             return None, None, {}
         row = conn.execute(

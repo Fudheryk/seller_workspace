@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 from projects.seller_workspace.services.ebay.listing.models import (
     SUPPORTED_MARKETPLACES,
     ListingContractError,
@@ -65,8 +65,7 @@ def provision_api_shop(
     token = secrets.token_urlsafe(48)
     legacy_placeholder = f"api-only-{secrets.token_urlsafe(24)}"
 
-    with sqlite3.connect(database, timeout=30) as conn:
-        conn.execute("PRAGMA foreign_keys = ON")
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         if conn.execute(
             "SELECT 1 FROM webUsers WHERE id=? AND status='active'", (int(user_id),)

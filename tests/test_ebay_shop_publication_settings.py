@@ -9,11 +9,14 @@ from projects.seller_workspace.services.ebay.listing.shop_settings import (
     get_shop_integration_settings,
     save_shop_integration_settings,
 )
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 def database(tmp_path):
     path = tmp_path / "database.db"
     initialize_shop_publication_settings_schema(database=path, backup_dir=tmp_path / "backups")
+    ensure_core_parent_tables(path, shop_ids=(11,))
+    ensure_core_parent_tables(path, shop_ids=(11,))
     return path
 
 

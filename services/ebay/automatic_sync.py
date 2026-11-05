@@ -4,7 +4,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 from projects.seller_workspace.services.ebay.listing.models import ListingContractError
 
 DEFAULT_INTERVAL_SECONDS = 12 * 60 * 60
@@ -31,7 +31,7 @@ def get_automatic_sync_settings(
     database: str | Path = DATABASE,
 ) -> AutomaticSyncSettings:
     _validate_shop_id(shop_id)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT shopId, automaticPriceUpdateEnabled, intervalSeconds, nextDueAt,
@@ -69,7 +69,7 @@ def configure_automatic_sync(
     if interval_seconds < 3600:
         raise ListingContractError("automatic sync interval must be at least one hour")
     current_time = int(time.time()) if now is None else int(now)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             INSERT INTO ebayAutomaticSyncSettings (
@@ -100,7 +100,7 @@ def claim_due_shop_ids(
 
     current_time = int(time.time()) if now is None else int(now)
     claimed: list[int] = []
-    with sqlite3.connect(database, timeout=30) as conn:
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         rows = conn.execute(
             """
@@ -151,7 +151,7 @@ def finish_automatic_sync(
 ) -> AutomaticSyncSettings:
     _validate_shop_id(shop_id)
     current_time = int(time.time()) if now is None else int(now)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             "SELECT intervalSeconds FROM ebayAutomaticSyncSettings WHERE shopId = ?",
             (shop_id,),
@@ -188,7 +188,7 @@ def request_automatic_sync(
 
     _validate_shop_id(shop_id)
     current_time = int(time.time()) if now is None else int(now)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         cursor = conn.execute(
             """
             UPDATE ebayAutomaticSyncSettings
@@ -227,7 +227,7 @@ def request_product_delta_sync(
         product_ids, now=current_time, database=database
     )
     scheduled: list[int] = []
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         for shop_id in shop_ids:
             row = conn.execute(
                 """
@@ -271,7 +271,7 @@ def get_enabled_shop_ids_for_products(
         return []
     current_time = int(time.time()) if now is None else int(now)
     placeholders = ",".join("?" for _ in normalized_ids)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             f"""
             SELECT DISTINCT settings.shopId

@@ -2,7 +2,7 @@ import random
 import sqlite3
 import time
 
-from projects.seller_workspace.core.database import DATABASE
+from projects.seller_workspace.core.database import DATABASE, connect_database
 from projects.seller_workspace.core.logging import LogLevel, console
 from projects.seller_workspace.core.retry import retry_operation
 
@@ -160,7 +160,7 @@ def get_due_active_listing_product_ids(
     if vevor_max_age_seconds < 3600:
         raise ValueError("VEVOR listed product max age must be at least one hour")
     current_time = int(time.time()) if now is None else int(now)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         protection_filter = ""
         if conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ebayListingProtections'"
@@ -230,7 +230,7 @@ def get_selected_products_trackings(
     """Build one scrape batch from shop listings and/or due retry product IDs."""
 
     retry_attempts = {int(key): int(value) for key, value in (retry_attempts or {}).items()}
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         cursor = conn.cursor()
         rows_by_id = {int(row[0]): tuple(row) for row in fetch_listing_products_for_shops(cursor, shop_ids or [])}
         for row in fetch_products_by_ids(cursor, product_ids or []):
@@ -358,7 +358,7 @@ def get_products_trackings(shop_id, type, is_test_mode):
     try:
         products = None
         trackings = None
-        conn = sqlite3.connect(DATABASE)
+        conn = connect_database(DATABASE)
         cursor = conn.cursor()
         if shop_id:
             console(LogLevel.INFO, f"Fetching products for shop ID {shop_id}", False)
@@ -393,7 +393,7 @@ def empty_tracking_table():
     conn = None
     try:
         console(LogLevel.INFO, "Vidage de la table tracking", False)
-        conn = sqlite3.connect(DATABASE)
+        conn = connect_database(DATABASE)
         cursor = conn.cursor()
         cursor.execute("DELETE FROM trackings;")
         cursor.execute("DELETE FROM SQLITE_SEQUENCE WHERE name='trackings';")

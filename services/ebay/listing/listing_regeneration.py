@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import copy
 from dataclasses import dataclass, replace
@@ -295,7 +296,7 @@ def list_oldest_regenerable_listings(
         where.append("discovered.marketplaceId = ?")
         params.append(selected)
     params.append(count)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         try:
             rows = conn.execute(
                 f"""
@@ -359,7 +360,7 @@ def record_listing_regeneration(
     if shop_id <= 0 or not str(ebay_id or "").strip():
         return
     initialize_listing_regeneration_log_schema(database=database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             INSERT INTO ebayListingRegenerations (shopId, ebayId, regeneratedAt)
@@ -467,7 +468,7 @@ def _remember_offer_start(offer: dict, ebay_id: str, marketplace_id: str) -> Non
 
 
 def _shop_id_for_listing(ebay_id: str) -> int:
-    with sqlite3.connect(DATABASE) as conn:
+    with connect_database(DATABASE) as conn:
         row = conn.execute(
             "SELECT shopId FROM ebayDiscoveredListings WHERE ebayId=? LIMIT 1",
             (str(ebay_id),),
@@ -543,7 +544,7 @@ def apply_listing_content_revision(
 def _first_attached_supplier(
     shop_id: int, ebay_id: str, *, database: str | Path
 ) -> tuple[int, str, str, str] | None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         try:
             row = conn.execute(
                 """

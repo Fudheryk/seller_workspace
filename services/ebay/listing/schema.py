@@ -1,3 +1,4 @@
+from projects.seller_workspace.core.database import connect_database
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -504,7 +505,7 @@ def apply_listing_schema_change(
     database_path = Path(database)
     database_path.parent.mkdir(parents=True, exist_ok=True)
     backup_path = backup_sqlite_database(database_path, backup_dir)
-    with sqlite3.connect(database_path) as conn:
+    with connect_database(database_path) as conn:
         conn.executescript(sql)
     return SchemaChangeResult(migration_name=migration_name, backup_path=backup_path)
 
@@ -533,7 +534,7 @@ def initialize_marketplace_item_location_schema(
 
     database_path = Path(database)
     database_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(database_path) as conn:
+    with connect_database(database_path) as conn:
         exists = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' "
             "AND name='ebayMarketplaceItemLocations'"
@@ -555,7 +556,7 @@ def initialize_listing_compliance_schema(
 
     database_path = Path(database)
     database_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(database_path) as conn:
+    with connect_database(database_path) as conn:
         conn.executescript(LISTING_COMPLIANCE_SCHEMA)
 
 
@@ -598,7 +599,7 @@ def initialize_taxonomy_aspect_max_length_schema(
 
     database_path = Path(database)
     database_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(database_path) as conn:
+    with connect_database(database_path) as conn:
         columns = {
             str(row[1])
             for row in conn.execute("PRAGMA table_info(ebayTaxonomyCategoryAspects)").fetchall()
@@ -614,7 +615,7 @@ def initialize_taxonomy_aspect_max_length_schema(
         return SchemaChangeResult("016-taxonomy-aspect-max-length", None)
 
     backup_path = backup_sqlite_database(database_path, backup_dir)
-    with sqlite3.connect(database_path) as conn:
+    with connect_database(database_path) as conn:
         conn.execute(
             "ALTER TABLE ebayTaxonomyCategoryAspects "
             "ADD COLUMN maxLength INTEGER NOT NULL DEFAULT 65 CHECK(maxLength > 0)"
@@ -801,7 +802,7 @@ def initialize_listing_regeneration_schema(
 
     database_path = Path(database)
     database_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(database_path) as conn:
+    with connect_database(database_path) as conn:
         columns = {
             str(row[1])
             for row in conn.execute("PRAGMA table_info(ebayListingDrafts)").fetchall()
@@ -816,7 +817,7 @@ def initialize_listing_regeneration_schema(
     if "targetEbayId" in columns:
         return SchemaChangeResult("018-listing-regeneration-target", None)
     backup_path = backup_sqlite_database(database_path, backup_dir)
-    with sqlite3.connect(database_path) as conn:
+    with connect_database(database_path) as conn:
         conn.execute("ALTER TABLE ebayListingDrafts ADD COLUMN targetEbayId TEXT")
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_ebayListingDrafts_target_ebay "
@@ -846,7 +847,7 @@ def initialize_listing_regeneration_log_schema(
 
     database_path = Path(database)
     database_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(database_path) as conn:
+    with connect_database(database_path) as conn:
         exists = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ebayListingRegenerations'"
         ).fetchone()

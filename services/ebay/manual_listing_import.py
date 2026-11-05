@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import csv
 import io
@@ -67,7 +68,7 @@ class ManualListingImportResult:
 
 
 def initialize_manual_listing_import_table(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS ebayManualListings (
@@ -179,7 +180,7 @@ def import_seller_hub_listings(
     listings = parse_seller_hub_csv(content, marketplace_id)
     initialize_manual_listing_import_table(database)
     inserted = updated = linked = 0
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         discovered_observations = []
         for listing in listings:
             existing = conn.execute(
@@ -253,7 +254,7 @@ def list_manual_shop_listings(
     shop_id: int, *, database: str | Path = DATABASE, limit: int = 200
 ) -> list[dict]:
     initialize_manual_listing_import_table(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             """
             SELECT marketplaceId, ebayId, title, customLabel, availableQuantity,

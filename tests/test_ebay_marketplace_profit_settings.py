@@ -9,10 +9,12 @@ from projects.seller_workspace.services.ebay.listing_economics import (
 )
 from projects.seller_workspace.services.ebay.listing_pricing import apply_listing_markups
 from projects.seller_workspace.services.ebay.service import _apply_price_change_guard
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 def test_marketplace_profit_settings_override_shop_fallback(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     legacy = save_shop_profit_settings(
         1, "12", "0.35", "2", margin_coefficient="0.5", margin_base="7",
         database=database,
@@ -30,6 +32,7 @@ def test_marketplace_profit_settings_override_shop_fallback(tmp_path):
 
 def test_marketplace_profit_settings_can_disable_legacy_fallback(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     save_shop_profit_settings(1, "12", "0.35", "2", database=database)
     save_marketplace_profit_settings(1, "EBAY_GB", "13", "0.30", "3", database=database)
 

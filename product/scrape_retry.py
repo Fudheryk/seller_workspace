@@ -4,7 +4,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 
 CAPTCHA_RETRY_DELAYS_SECONDS = (5 * 60, 10 * 60, 15 * 60, 30 * 60, 60 * 60)
 
@@ -39,7 +39,7 @@ def schedule_captcha_retry(
     stored_attempt = len(CAPTCHA_RETRY_DELAYS_SECONDS) - 1 if exhausted else next_attempt
     next_retry_at = None if exhausted else current_time + CAPTCHA_RETRY_DELAYS_SECONDS[next_attempt]
     status = "exhausted" if exhausted else "pending"
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             INSERT INTO productScrapeRetries (
@@ -75,7 +75,7 @@ def schedule_captcha_retry(
 
 
 def get_scrape_retry(product_id: int, *, database: str | Path = DATABASE) -> ScrapeRetry:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT productId, provider, reason, attemptIndex, nextRetryAt, status
@@ -101,7 +101,7 @@ def fetch_due_scrape_retries(
     database: str | Path = DATABASE,
 ) -> list[ScrapeRetry]:
     current_time = int(time.time()) if now is None else int(now)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             """
             SELECT productId, provider, reason, attemptIndex, nextRetryAt, status
@@ -125,5 +125,5 @@ def fetch_due_scrape_retries(
 
 
 def clear_scrape_retry(product_id: int, *, database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute("DELETE FROM productScrapeRetries WHERE productId = ?", (product_id,))

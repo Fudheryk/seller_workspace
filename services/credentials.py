@@ -1,3 +1,4 @@
+from projects.seller_workspace.core.database import connect_database
 import json
 
 from google.oauth2.service_account import Credentials as ServiceAccountCredentials
@@ -24,7 +25,7 @@ def get_shop_credentials(shop_id):
     console(LogLevel.INFO, f"Récupération des credentials du shop {shop_id}")
     conn = None
     try:
-        conn = sqlite3.connect(DATABASE)
+        conn = connect_database(DATABASE)
         cursor = conn.cursor()
         service_account_info = retry_operation(fetch_shop_credentials_operation, cursor, shop_id)
         creds = ServiceAccountCredentials.from_service_account_info(service_account_info, scopes=SCOPES)

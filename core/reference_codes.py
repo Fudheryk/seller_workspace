@@ -1,3 +1,4 @@
+from projects.seller_workspace.core.database import connect_database
 import re
 import sqlite3
 
@@ -56,7 +57,7 @@ def generate_reference(
     if cache_key in domain_reference_cache:
         provider_letter, country_letter = domain_reference_cache[cache_key]
     else:
-        conn = sqlite3.connect(database_path)
+        conn = connect_database(database_path)
         cursor = conn.cursor()
         try:
             provider_letter, country_letter = retry_operation_func(
@@ -94,7 +95,7 @@ def get_country_id_from_reference(
     if country_letter in country_cache:
         return country_cache[country_letter]
 
-    conn = sqlite3.connect(database_path)
+    conn = connect_database(database_path)
     cursor = conn.cursor()
     try:
         country_id = retry_operation_func(fetch_country_id, cursor, country_letter)
@@ -129,7 +130,7 @@ def get_provider_id_from_reference(
     if provider_letter in provider_cache:
         return provider_cache[provider_letter]
 
-    conn = sqlite3.connect(database_path)
+    conn = connect_database(database_path)
     cursor = conn.cursor()
     try:
         provider_id = retry_operation_func(fetch_provider_id, cursor, provider_letter)

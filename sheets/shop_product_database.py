@@ -3,7 +3,7 @@ from datetime import datetime
 
 import pytz
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 from projects.seller_workspace.core.logging import LogLevel, console
 from projects.seller_workspace.shop.repository import get_shop_timezone
 
@@ -16,7 +16,7 @@ def convert_to_shop_timezone(utc_timestamp, timezone):
 
 def get_shop_products_database(shop_id, timezone_func=None):
     console(LogLevel.INFO, f"Récupération des produits du shop {shop_id} ", False)
-    conn = sqlite3.connect(DATABASE)
+    conn = connect_database(DATABASE)
     cursor = conn.cursor()
     try:
         query = """
@@ -116,7 +116,7 @@ def get_shop_products_database(shop_id, timezone_func=None):
 
 def get_shop_quantities_database(shop_id):
     console(LogLevel.INFO, "Chargement des quantités", False)
-    conn = sqlite3.connect(DATABASE)
+    conn = connect_database(DATABASE)
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
     current_timestamp = time.time()
@@ -145,7 +145,7 @@ def get_shop_quantities_database(shop_id):
 
 def get_shop_catalog_products_database(shop_id, timezone_func=None):
     console(LogLevel.INFO, f"Récupération des produits des catalogues du shop {shop_id} (sauf PERSO)", False)
-    conn = sqlite3.connect(DATABASE)
+    conn = connect_database(DATABASE)
     cursor = conn.cursor()
     try:
         timezone = (timezone_func or get_shop_timezone)(shop_id)
@@ -237,7 +237,7 @@ def get_shop_listing_database(shop_id):
     console(LogLevel.INFO, f"Chargement des listings du shop {shop_id}", False)
     references = []
     try:
-        with sqlite3.connect(DATABASE) as conn:
+        with connect_database(DATABASE) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute(

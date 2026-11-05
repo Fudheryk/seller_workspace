@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 from projects.seller_workspace.core.logging import LogLevel, console, log_activity
 from projects.seller_workspace.core.retry import retry_operation
 from projects.seller_workspace.shop.billing import calculate_monthly_ttc
@@ -9,35 +9,35 @@ VAT_RATE = Decimal("0.20")
 
 
 def fetch_proposed_domains_operation():
-    with sqlite3.connect(DATABASE) as conn:
+    with connect_database(DATABASE) as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT domain FROM platforms WHERE proposed = 1;")
         return [row[0] for row in cursor.fetchall()]
 
 
 def fetch_tracked_domains_operation():
-    with sqlite3.connect(DATABASE) as conn:
+    with connect_database(DATABASE) as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT domain FROM platforms WHERE tracked = 1;")
         return [row[0] for row in cursor.fetchall()]
 
 
 def fetch_buyer_countries_operation():
-    with sqlite3.connect(DATABASE) as conn:
+    with connect_database(DATABASE) as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT label FROM buyerCountries;")
         return [row[0] for row in cursor.fetchall()]
 
 
 def fetch_timezones_operation():
-    with sqlite3.connect(DATABASE) as conn:
+    with connect_database(DATABASE) as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT label FROM timezones;")
         return [row[0] for row in cursor.fetchall()]
 
 
 def fetch_product_id_operation(reference):
-    with sqlite3.connect(DATABASE) as conn:
+    with connect_database(DATABASE) as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT id FROM products WHERE reference = ?", (reference,))
         row = cursor.fetchone()
@@ -45,7 +45,7 @@ def fetch_product_id_operation(reference):
 
 
 def fetch_shop_price(shop_id):
-    with sqlite3.connect(DATABASE) as conn:
+    with connect_database(DATABASE) as conn:
         cursor = conn.cursor()
         cursor.execute(
             """

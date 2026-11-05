@@ -1,3 +1,4 @@
+from projects.seller_workspace.core.database import connect_database
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,7 +21,7 @@ class SellerMarketplaceConfig:
 def _ensure_fallback_return_policy_column(database: str | Path) -> None:
     """Add the optional fallback without rebuilding or replacing the live table."""
 
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         columns = {
             str(row[1])
             for row in conn.execute("PRAGMA table_info(ebaySellerMarketplaceConfigs)")
@@ -46,7 +47,7 @@ def get_seller_marketplace_config(
     """Return the exact account/marketplace configuration, or None when absent."""
 
     _ensure_fallback_return_policy_column(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT ebayAccountId, marketplaceId, paymentPolicyId,
@@ -79,7 +80,7 @@ def get_enabled_seller_marketplace_configs(
     """Return enabled marketplace configurations for one connected seller account."""
 
     _ensure_fallback_return_policy_column(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             """
             SELECT ebayAccountId, marketplaceId, paymentPolicyId,
@@ -211,7 +212,7 @@ def save_seller_marketplace_config(
 
     _validate_config(config)
     _ensure_fallback_return_policy_column(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             INSERT INTO ebaySellerMarketplaceConfigs (

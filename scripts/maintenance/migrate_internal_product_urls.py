@@ -3,6 +3,7 @@ import argparse
 import sqlite3
 import sys
 from pathlib import Path
+from projects.seller_workspace.core.database import connect_database
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 if str(PROJECT_ROOT) not in sys.path:
@@ -22,7 +23,7 @@ CURRENT_PLATFORM_DOMAIN = "w3line.pro"
 def migration_plan(database: str | Path) -> list[tuple[int, str, str]]:
     prefixes = tuple(LEGACY_INTERNAL_PRODUCT_URL_PREFIXES)
     conditions = " OR ".join("url LIKE ?" for _ in prefixes)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             f"SELECT id, url FROM products WHERE {conditions} ORDER BY id",
             tuple(prefix + "%" for prefix in prefixes),
@@ -39,7 +40,7 @@ def migration_plan(database: str | Path) -> list[tuple[int, str, str]]:
 
 
 def platform_domain_plan(database: str | Path) -> list[int]:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         target = conn.execute(
             "SELECT id FROM platforms WHERE domain = ?",
             (CURRENT_PLATFORM_DOMAIN,),
@@ -59,7 +60,7 @@ def migrate(database: str | Path, backup_dir: str | Path) -> tuple[int, int, Pat
     if not plan and not platform_ids:
         return 0, 0, None
     backup_path = backup_sqlite_database(database, backup_dir)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         cursor = conn.executemany(
             "UPDATE products SET url = ? WHERE id = ? AND url = ?",
             [(new_url, product_id, old_url) for product_id, old_url, new_url in plan],

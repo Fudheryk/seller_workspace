@@ -21,6 +21,7 @@ from projects.seller_workspace.services.ebay.api_cutover import (
     get_api_cutover_pilot,
     initialize_cutover_pilot_table,
 )
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 def make_platform_db(path, domain="ebay.co.uk"):
@@ -180,6 +181,7 @@ def test_zero_stock_replaces_last_confirmed_price_with_unavailable_sentinel(tmp_
 
 def test_update_changed_shop_listings_records_confirmed_change(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(11,))
     with sqlite3.connect(database) as conn:
         conn.executescript("""
             CREATE TABLE ebayListingSyncState (
@@ -210,6 +212,7 @@ def test_update_changed_shop_listings_records_confirmed_change(tmp_path):
 
 def test_update_changed_shop_listings_sends_over_limit_in_batches(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(11,))
     with sqlite3.connect(database) as conn:
         conn.executescript(
             """
@@ -252,6 +255,7 @@ def test_update_changed_shop_listings_sends_over_limit_in_batches(tmp_path):
 
 def test_update_changed_shop_listings_keeps_successful_batch_after_later_failure(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(11,))
     with sqlite3.connect(database) as conn:
         conn.executescript(
             """
@@ -301,6 +305,7 @@ def test_update_changed_shop_listings_keeps_successful_batch_after_later_failure
 
 def test_update_changed_shop_listings_skips_blocked_rows(tmp_path, monkeypatch):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(11,))
     with sqlite3.connect(database) as conn:
         conn.execute(
             """
@@ -335,6 +340,7 @@ def test_update_changed_shop_listings_skips_blocked_rows(tmp_path, monkeypatch):
 
 def test_update_changed_shop_listings_applies_shop_price_guard(tmp_path, monkeypatch):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(11,))
     with sqlite3.connect(database) as conn:
         conn.executescript(
             """
@@ -384,6 +390,7 @@ def test_update_changed_shop_listings_applies_shop_price_guard(tmp_path, monkeyp
 
 def test_successful_cutover_pilot_pauses_further_api_writes(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(11,))
     with sqlite3.connect(database) as conn:
         conn.execute(
             """
@@ -718,6 +725,7 @@ def test_trading_compliance_is_deferred_until_inventory_migration(monkeypatch):
 
 def test_compliance_failure_never_blocks_price_and_stock_sync(tmp_path, monkeypatch):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(11,))
     with sqlite3.connect(database) as conn:
         conn.executescript("""
             CREATE TABLE ebayListingSyncState (

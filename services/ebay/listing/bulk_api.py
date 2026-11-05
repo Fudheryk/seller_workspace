@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import hmac
 from pathlib import Path
@@ -54,7 +55,7 @@ def _authorized_shop_id(value) -> int | None:
     if not separator or scheme.casefold() != "bearer" or not supplied.strip():
         return None
     try:
-        with sqlite3.connect(_database()) as conn:
+        with connect_database(_database()) as conn:
             row = conn.execute(
                 "SELECT token FROM shopParameters WHERE shopId=? LIMIT 1", (shop_id,)
             ).fetchone()
@@ -150,7 +151,7 @@ def _owned_item_payload(item_id: int):
     shop_id = _authorized_shop_id(payload.get("shopId"))
     if shop_id is None:
         return None, None, _error("invalid shop credentials", 401)
-    with sqlite3.connect(_database()) as conn:
+    with connect_database(_database()) as conn:
         row = conn.execute(
             "SELECT jobId FROM ebayBulkJobItems WHERE id=?", (item_id,)
         ).fetchone()

@@ -5,6 +5,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from projects.seller_workspace.core.database import connect_database
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 if str(PROJECT_ROOT) not in sys.path:
@@ -28,7 +29,7 @@ def _load_env_file(path: Path) -> None:
 
 def active_api_shop_ids(*, database: str | Path = DATABASE, now: int | None = None) -> list[int]:
     current_time = int(time.time()) if now is None else int(now)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             """SELECT DISTINCT shopAccount.shopId
                FROM shopEbayAccounts shopAccount

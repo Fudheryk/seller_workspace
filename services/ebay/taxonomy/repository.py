@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import json
 from dataclasses import dataclass
@@ -90,7 +91,7 @@ class TaxonomyRepository:
         self.database = database
 
     def get_tree_metadata(self, marketplace_id: str) -> CategoryTreeMetadata | None:
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             row = conn.execute(
                 """
                 SELECT marketplaceId, categoryTreeId, categoryTreeVersion, checkedAt
@@ -103,7 +104,7 @@ class TaxonomyRepository:
         return CategoryTreeMetadata(str(row[0]), str(row[1]), str(row[2]), int(row[3]))
 
     def save_tree_metadata(self, metadata: CategoryTreeMetadata) -> None:
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             conn.execute(
                 """
                 INSERT INTO ebayTaxonomyTrees (
@@ -130,7 +131,7 @@ class TaxonomyRepository:
     ) -> CategoryMappingRecord | None:
         """Return the exact provider/product-type mapping, if one exists."""
 
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             row = conn.execute(
                 """
                 SELECT sourceType, sourceProductType, marketplaceId, categoryId,
@@ -163,7 +164,7 @@ class TaxonomyRepository:
     ) -> CategoryMappingRecord:
         """Record one explicit human validation; conflicting categories reset confidence."""
 
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             conn.execute(
                 """
                 INSERT INTO ebayCategoryMappings (
@@ -196,7 +197,7 @@ class TaxonomyRepository:
         return mapping
 
     def list_category_mappings(self) -> tuple[CategoryMappingRecord, ...]:
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             rows = conn.execute(
                 """
                 SELECT sourceType, sourceProductType, marketplaceId, categoryId,
@@ -219,7 +220,7 @@ class TaxonomyRepository:
         )
 
     def record_api_call(self, marketplace_id: str, operation: str, called_at: int) -> None:
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             conn.execute(
                 """
                 INSERT INTO ebayTaxonomyApiCalls (
@@ -238,7 +239,7 @@ class TaxonomyRepository:
         if marketplace_id:
             marketplace_filter = "WHERE marketplaceId = ?"
             parameters = (marketplace_id,)
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             trees = conn.execute(
                 f"""
                 SELECT marketplaceId, categoryTreeId, categoryTreeVersion, checkedAt
@@ -313,7 +314,7 @@ class TaxonomyRepository:
         normalized_query: str,
         tree_version: str,
     ) -> CachedCategoryQuery | None:
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             row = conn.execute(
                 """
                 SELECT categoryIdsJson, resultCount, fetchedAt
@@ -339,7 +340,7 @@ class TaxonomyRepository:
         result_category_ids: tuple[str, ...],
         fetched_at: int,
     ) -> None:
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             for category in categories:
                 self._upsert_category(conn, marketplace_id, tree_version, category, fetched_at)
             conn.execute(
@@ -370,7 +371,7 @@ class TaxonomyRepository:
         categories: tuple[TaxonomyCategoryRecord, ...],
         cached_at: int,
     ) -> None:
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             for category in categories:
                 self._upsert_category(conn, marketplace_id, tree_version, category, cached_at)
 
@@ -386,7 +387,7 @@ class TaxonomyRepository:
             return 0
         expired_ids = set(category_ids)
         placeholders = ",".join("?" for _ in category_ids)
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             query_rows = conn.execute(
                 """
                 SELECT normalizedQuery, categoryIdsJson
@@ -442,7 +443,7 @@ class TaxonomyRepository:
         tree_version: str,
         category_id: str,
     ) -> CachedTaxonomyAspects | None:
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             cache_row = conn.execute(
                 """
                 SELECT cachedAt FROM ebayTaxonomyAspectCaches
@@ -495,7 +496,7 @@ class TaxonomyRepository:
         aspects: tuple[TaxonomyAspectRecord, ...],
         cached_at: int,
     ) -> None:
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             conn.execute(
                 """
                 DELETE FROM ebayTaxonomyCategoryAspects
@@ -548,7 +549,7 @@ class TaxonomyRepository:
         tree_version: str,
         category_id: str,
     ) -> None:
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             conn.execute(
                 """
                 DELETE FROM ebayTaxonomyCategoryAspects
@@ -584,7 +585,7 @@ class TaxonomyRepository:
         if not category_ids:
             return ()
         placeholders = ",".join("?" for _ in category_ids)
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             rows = conn.execute(
                 f"""
                 SELECT categoryId, name, pathJson, leaf

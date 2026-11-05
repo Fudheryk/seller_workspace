@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +19,7 @@ class EbayShopIntegrationMode:
 
 
 def initialize_shop_mode_table(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS ebayShopIntegrationModes (
@@ -41,7 +42,7 @@ def get_shop_integration_mode(
     """Return the explicit mode, or a backward-compatible inferred mode."""
 
     initialize_shop_mode_table(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             "SELECT mode FROM ebayShopIntegrationModes WHERE shopId = ?",
             (shop_id,),
@@ -64,7 +65,7 @@ def configure_shop_integration_mode(
     if normalized not in VALID_MODES:
         raise ValueError(f"mode must be one of: {', '.join(sorted(VALID_MODES))}")
     initialize_shop_mode_table(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         shop = conn.execute("SELECT 1 FROM shops WHERE id = ?", (shop_id,)).fetchone()
         if shop is None:
             raise ValueError(f"shop {shop_id} does not exist")

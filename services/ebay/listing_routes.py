@@ -1,9 +1,10 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 from dataclasses import dataclass
 from pathlib import Path
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 from projects.seller_workspace.services.ebay.listing.models import ListingContractError
 from projects.seller_workspace.services.ebay.listing.schema import SchemaChangeResult, backup_sqlite_database
 
@@ -48,12 +49,12 @@ def initialize_ebay_listing_routes_schema(
 
     path = Path(database)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(path) as conn:
+    with connect_database(path) as conn:
         existed = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ebayListingRoutes'"
         ).fetchone() is not None
     backup = None if existed else backup_sqlite_database(path, backup_dir)
-    with sqlite3.connect(path) as conn:
+    with connect_database(path) as conn:
         conn.executescript(ROUTE_SCHEMA)
         # Inventory listings published by this application are authoritative.
         if _table_exists(conn, "ebayPendingReviewOffers"):
@@ -121,7 +122,7 @@ def save_inventory_listing_route(
 ) -> None:
     if route.api_model != "inventory" or not route.offer_id or not route.sku:
         raise ListingContractError("an Inventory listing route requires offerId and SKU")
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             INSERT INTO ebayListingRoutes
@@ -145,7 +146,7 @@ def get_listing_routes(
     if not values:
         return {}
     placeholders = ",".join("?" for _ in values)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             f"""SELECT shopId, ebayId, ebayAccountId, marketplaceId, apiModel, offerId, sku
                 FROM ebayListingRoutes
@@ -173,7 +174,7 @@ def get_shop_listing_routes(
         sql += " AND apiModel = ?"
         params += (api_model,)
     sql += " ORDER BY marketplaceId, ebayId"
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(sql, params).fetchall()
     return tuple(
         EbayListingRoute(
@@ -206,7 +207,7 @@ def reconcile_trading_listing_route_marketplace(
         raise ListingContractError("shop_id and numeric ebay_id are required")
     if not normalized_marketplace.startswith("EBAY_") or normalized_marketplace == "EBAY_UNKNOWN":
         raise ListingContractError("a known eBay marketplace is required")
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         cursor = conn.execute(
             """
             UPDATE ebayListingRoutes

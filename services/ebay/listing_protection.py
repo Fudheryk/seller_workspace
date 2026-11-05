@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import json
 from dataclasses import dataclass
@@ -39,7 +40,7 @@ class EbayListingProtection:
 
 
 def initialize_listing_protection_table(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS ebayListingProtections (
@@ -74,7 +75,7 @@ def protect_listing(
     if reason not in PROTECTION_REASONS:
         raise ValueError("unsupported eBay listing protection reason")
     initialize_listing_protection_table(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             INSERT INTO ebayListingProtections (
@@ -119,7 +120,7 @@ def get_listing_protection(
     database: str | Path = DATABASE,
 ) -> EbayListingProtection | None:
     initialize_listing_protection_table(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT shopId, ebayId, reason, source, detailsJson, blockedAt
@@ -149,7 +150,7 @@ def get_listing_protections(
         return {}
     initialize_listing_protection_table(database)
     placeholders = ",".join("?" for _ in values)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             f"""
             SELECT shopId, ebayId, reason, source, detailsJson, blockedAt
@@ -181,7 +182,7 @@ _SHOP_PLATFORM_MARKETPLACES = {
 
 def shop_platform_marketplace_id(shop_id: int, database: str | Path) -> str:
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             row = conn.execute(
                 """
                 SELECT platform.domain
@@ -207,7 +208,7 @@ def ensure_protected_listings_are_discoverable(
     initialize_listing_protection_table(database)
     fallback_marketplace = shop_platform_marketplace_id(shop_id, database)
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             rows = conn.execute(
                 """
                 SELECT protection.ebayId, protection.detailsJson
@@ -264,7 +265,7 @@ def isolate_missing_listings_after_discovery(
     """
 
     initialize_listing_protection_table(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         try:
             discovery = conn.execute(
                 """
@@ -344,7 +345,7 @@ def get_blocked_listing_ids(
         return []
     protections = get_listing_protections(shop_id, values, database=database)
     placeholders = ",".join("?" for _ in values)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         successful_discovery = None
         try:
             successful_discovery = conn.execute(
@@ -367,7 +368,7 @@ def get_blocked_listing_ids(
     blocked = sorted(set(protections) | {str(row[0]) for row in rows})
     if successful_discovery is not None:
         active = set()
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             active = {
                 str(row[0])
                 for row in conn.execute(

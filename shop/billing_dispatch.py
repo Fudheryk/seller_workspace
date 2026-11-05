@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import html
 import os
@@ -229,7 +230,7 @@ def _invoice_prefix_from_reference(invoice_reference: str, year: int, month: int
 
 
 def _billing_party_for_shop(shop_id: int) -> InvoiceParty:
-    with sqlite3.connect(DATABASE) as conn:
+    with connect_database(DATABASE) as conn:
         cursor = conn.cursor()
         cursor.execute(
             """
@@ -410,7 +411,7 @@ def _build_reminder_body(run_date: date, unpaid_entries, due_label: str) -> str:
 
 
 def _active_shop_ids() -> list[int]:
-    with sqlite3.connect(DATABASE) as conn:
+    with connect_database(DATABASE) as conn:
         cursor = conn.cursor()
         cursor.execute("""
             SELECT DISTINCT sp.shopId

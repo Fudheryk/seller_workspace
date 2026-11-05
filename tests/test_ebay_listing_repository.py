@@ -19,6 +19,7 @@ from projects.seller_workspace.services.ebay.listing.repository import (
 )
 from projects.seller_workspace.services.ebay.listing.review import build_draft_review_feedback
 from projects.seller_workspace.services.ebay.listing.schema import initialize_draft_review_schema
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 def draft(title="Generated title") -> PreparedListingDraft:
@@ -38,6 +39,7 @@ def draft(title="Generated title") -> PreparedListingDraft:
 
 def database(tmp_path):
     path = tmp_path / "database.db"
+    ensure_core_parent_tables(path, shop_ids=(1, 11))
     initialize_draft_review_schema(database=path, backup_dir=tmp_path / "backups")
     return path
 

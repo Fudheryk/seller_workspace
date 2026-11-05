@@ -23,6 +23,7 @@ from projects.seller_workspace.services.ebay.listing.schema import (
     SOURCE_CAPTURE_SCHEMA,
     apply_listing_schema_change,
 )
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 class Taxonomy:
@@ -39,6 +40,7 @@ class Taxonomy:
 
 def setup_draft(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(1,))
     apply_listing_schema_change(
         "review-cli",
         SOURCE_CAPTURE_SCHEMA + DRAFT_REVIEW_SCHEMA + LISTING_PIPELINE_AUDIT_SCHEMA,

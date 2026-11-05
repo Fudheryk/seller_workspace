@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import re
 from pathlib import Path
@@ -74,7 +75,7 @@ def resolve_shop_listing_identifiers(
 
 
 def _shop_identifier_rows(shop_id: int, database: str | Path):
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         try:
             return conn.execute(
                 """

@@ -25,6 +25,7 @@ from projects.seller_workspace.services.ebay.listing.workflow import (
     prepare_persisted_listing_draft,
 )
 from projects.seller_workspace.services.ebay.llm.mock_provider import MockListingLlmProvider
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 class Taxonomy:
@@ -49,6 +50,7 @@ class Taxonomy:
 
 def setup_database(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11), product_ids=(1,))
     apply_listing_schema_change(
         "test-pipeline",
         SOURCE_CAPTURE_SCHEMA + DRAFT_REVIEW_SCHEMA + LISTING_PIPELINE_AUDIT_SCHEMA,

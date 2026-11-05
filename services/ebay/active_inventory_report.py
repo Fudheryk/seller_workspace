@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import io
 import json
@@ -191,7 +192,7 @@ def persist_active_inventory_baseline(
     timestamp = int(time.time()) if observed_at is None else int(observed_at)
     by_id = {row.ebay_id: row for row in rows}
     imported = unsupported = 0
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         placeholders = ",".join("?" for _ in by_id)
         discovered = conn.execute(
             f"""

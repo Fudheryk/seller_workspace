@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,7 +22,7 @@ def get_shop_integration_settings(
 ) -> ShopIntegrationSettings:
     if shop_id <= 0:
         raise ListingContractError("shop_id must be greater than zero")
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """SELECT shopId, integrationValidated, integrationValidatedAt
                FROM ebayListingShopSettings WHERE shopId=?""",
@@ -43,7 +44,7 @@ def save_shop_integration_settings(
 ) -> ShopIntegrationSettings:
     if settings.shop_id <= 0:
         raise ListingContractError("shop_id must be greater than zero")
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """INSERT INTO ebayListingShopSettings (
                    shopId, integrationValidated, publicationEnabled,

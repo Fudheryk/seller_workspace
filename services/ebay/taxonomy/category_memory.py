@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import json
 import re
@@ -99,7 +100,7 @@ class TaxonomyCategoryMemory:
             return
         source_key = f"{str(source_type or 'unknown').casefold()}:{str(source_id or 'unknown')}"
         now = int(self.clock())
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             self._ensure_schema(conn)
             tree_version = self._tree_version(conn, marketplace_id)
             for family_key in dict.fromkeys(keys):
@@ -161,7 +162,7 @@ class TaxonomyCategoryMemory:
             keys.append(f"title:{title_family}")
         if not keys:
             return None
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             self._ensure_schema(conn)
             tree_version = self._tree_version(conn, marketplace_id)
             placeholders = ",".join("?" for _ in keys)

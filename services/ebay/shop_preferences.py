@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +15,7 @@ class EbayShopPreferences:
 
 
 def initialize_shop_preferences_table(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS ebayShopPreferences (
@@ -36,7 +37,7 @@ def get_shop_preferences(
     if shop_id <= 0:
         raise ListingContractError("shop_id must be greater than zero")
     initialize_shop_preferences_table(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             "SELECT defaultMarketplaceId FROM ebayShopPreferences WHERE shopId = ?",
             (shop_id,),
@@ -63,7 +64,7 @@ def save_default_marketplace(
     if normalized not in available:
         raise ListingContractError("default marketplace must be discovered or imported first")
     initialize_shop_preferences_table(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         if conn.execute("SELECT 1 FROM shops WHERE id = ?", (shop_id,)).fetchone() is None:
             raise ListingContractError(f"shop {shop_id} does not exist")
         conn.execute(

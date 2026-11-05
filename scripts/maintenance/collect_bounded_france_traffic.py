@@ -9,6 +9,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from projects.seller_workspace.core.database import connect_database
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 if str(PROJECT_ROOT) not in sys.path:
@@ -134,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.execute and not allowed:
             print(json.dumps({"stopped": "refused", "reason": "prudent budget does not cover this lot"}), flush=True)
             return 1
-    with sqlite3.connect(args.database) as conn:
+    with connect_database(args.database) as conn:
         pending = conn.execute(
             "SELECT day, marketplaceId, status FROM ebayListingPerformanceRetries WHERE status='pending' ORDER BY day"
         ).fetchall()
@@ -170,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
             days=days,
             max_calls=max_calls,
         )
-    with sqlite3.connect(args.database) as conn:
+    with connect_database(args.database) as conn:
         pending_after = conn.execute(
             "SELECT day, marketplaceId, status FROM ebayListingPerformanceRetries WHERE status='pending' ORDER BY day"
         ).fetchall()

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import json
 import re
@@ -130,7 +131,7 @@ class EbayBrowseCategoryDiscovery:
     ) -> BrowseCategoryDiscovery | None:
         normalized = normalize_taxonomy_query(query)
         now = int(self.clock())
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             self._ensure_schema(conn)
             row = conn.execute(
                 """
@@ -171,7 +172,7 @@ class EbayBrowseCategoryDiscovery:
             }
             for item in discovery.categories
         ]
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             self._ensure_schema(conn)
             conn.execute(
                 """

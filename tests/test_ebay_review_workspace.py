@@ -24,6 +24,7 @@ from projects.seller_workspace.services.ebay.listing.schema import (
     SOURCE_CAPTURE_SCHEMA,
     apply_listing_schema_change,
 )
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 class MattressTaxonomy:
@@ -41,6 +42,7 @@ class MattressTaxonomy:
 
 def _database(tmp_path):
     database = tmp_path / "review-workspace.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     apply_listing_schema_change(
         "test-review-workspace",
         SOURCE_CAPTURE_SCHEMA + DRAFT_REVIEW_SCHEMA + LISTING_PIPELINE_AUDIT_SCHEMA,

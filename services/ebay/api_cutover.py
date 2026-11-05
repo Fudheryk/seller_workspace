@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -104,7 +105,7 @@ CREATE TABLE IF NOT EXISTS ebayApiCutoverPilots (
 
 
 def initialize_cutover_pilot_table(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(CUTOVER_PILOT_SCHEMA)
         _ensure_column(
             conn,
@@ -144,7 +145,7 @@ def apply_api_cutover(
     if listing is None:  # pragma: no cover - guaranteed by the dry-run
         raise ApiCutoverError("pilot listing disappeared after dry-run")
     initialize_cutover_pilot_table(database)
-    with sqlite3.connect(database, timeout=30) as conn:
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         account = conn.execute(
             """
@@ -226,7 +227,7 @@ def apply_api_cutover(
 def get_api_cutover_pilot(
     shop_id: int, *, database: str | Path = DATABASE
 ) -> ApiCutoverPilot | None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         if not _table_exists(conn, "ebayApiCutoverPilots"):
             return None
         row = conn.execute(
@@ -264,7 +265,7 @@ def rollback_api_cutover(
         raise ApiCutoverError(f"rollback requires confirmation {expected}")
     if pilot.status == "rolled_back":
         return pilot
-    with sqlite3.connect(database, timeout=30) as conn:
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         if _table_exists(conn, "ebayAutomaticSyncSettings"):
             automatic = conn.execute(
@@ -326,7 +327,7 @@ def enforce_api_cutover_pilot(
     """Allow exactly the selected pilot once; block all writes while verifying."""
 
     values = list(rows or [])
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         if not _table_exists(conn, "ebayApiCutoverPilots"):
             return values
     pilot = get_api_cutover_pilot(shop_id, database=database)
@@ -357,7 +358,7 @@ def mark_cutover_pilot_submitted(
     database: str | Path = DATABASE,
 ) -> None:
     initialize_cutover_pilot_table(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         cursor = conn.execute(
             """
             UPDATE ebayApiCutoverPilots
@@ -523,7 +524,7 @@ def build_api_cutover_dry_run(
 
 
 def _automatic_sync_enabled(shop_id: int, database: str | Path) -> bool:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         table = conn.execute(
             """
             SELECT 1 FROM sqlite_master

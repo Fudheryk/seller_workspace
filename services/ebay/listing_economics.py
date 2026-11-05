@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -131,7 +132,7 @@ def _optional_amount(value: object, default: str) -> object:
 
 
 def ensure_economics_schema(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(ECONOMICS_SCHEMA)
         columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(ebayShopProfitSettings)")}
         if "minimumNetMargin" not in columns:
@@ -164,7 +165,7 @@ def save_shop_profit_settings(
     coefficient = normalize_margin_coefficient(_optional_amount(margin_coefficient, "0.5"))
     base = normalize_margin_base(_optional_amount(margin_base, "7"))
     ensure_economics_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             INSERT INTO ebayShopProfitSettings
@@ -203,7 +204,7 @@ def save_shop_profit_settings(
 
 def get_shop_profit_settings(shop_id: int, *, database: str | Path = DATABASE) -> ShopProfitSettings | None:
     ensure_economics_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """SELECT ebayVariableFeeRate, ebayFixedFee, defaultAdvertisingRate,
                       minimumNetMargin, marginCoefficient, marginBase
@@ -245,7 +246,7 @@ def save_marketplace_profit_settings(
     coefficient = normalize_margin_coefficient(_optional_amount(margin_coefficient, "0.5"))
     base = normalize_margin_base(_optional_amount(margin_base, "7"))
     ensure_economics_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             INSERT INTO ebayMarketplaceProfitSettings (
@@ -293,7 +294,7 @@ def get_marketplace_profit_settings(
 ) -> ShopProfitSettings | None:
     marketplace = normalize_marketplace_id(marketplace_id)
     ensure_economics_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """SELECT ebayVariableFeeRate, ebayFixedFee, defaultAdvertisingRate,
                       minimumNetMargin, marginCoefficient, marginBase
@@ -317,7 +318,7 @@ def get_marketplace_profit_settings(
 
 def list_marketplace_profit_settings(shop_id: int, *, database: str | Path = DATABASE) -> dict[str, ShopProfitSettings]:
     ensure_economics_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         marketplaces = [
             str(row[0])
             for row in conn.execute(
@@ -349,7 +350,7 @@ def save_product_draft_advertising_rate(
     if shop_id <= 0 or product_draft_id <= 0:
         raise ListingContractError("shop_id and productDraftId must be greater than zero")
     rate = normalize_percentage(advertising_rate, "advertising rate")
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(ECONOMICS_SCHEMA)
         conn.execute(
             """
@@ -386,7 +387,7 @@ def get_product_draft_advertising_rates(
     if not values:
         return {}
     placeholders = ",".join("?" for _ in values)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(ECONOMICS_SCHEMA)
         rows = conn.execute(
             f"""SELECT productDraftId, advertisingRate
@@ -415,7 +416,7 @@ def save_listing_advertising_rate(
     if shop_id <= 0 or not item_id.isdigit():
         raise ListingContractError("shop_id and numeric eBay Item ID are required")
     rate = normalize_percentage(advertising_rate, "advertising rate")
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(ECONOMICS_SCHEMA)
         conn.execute(
             """
@@ -464,7 +465,7 @@ def advertising_rate_drift(
     """Active listings whose stored rate differs from the shop setting."""
 
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             rows = conn.execute(
                 """
                 SELECT listing.ebayId, COALESCE(listing.marketplaceId, '')
@@ -496,7 +497,7 @@ def get_listing_advertising_rates(shop_id: int, ebay_ids, *, database: str | Pat
     if not values:
         return {}
     placeholders = ",".join("?" for _ in values)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(ECONOMICS_SCHEMA)
         rows = conn.execute(
             f"""SELECT ebayId, advertisingRate

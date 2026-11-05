@@ -1,3 +1,4 @@
+from projects.seller_workspace.core.database import connect_database
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -87,7 +88,7 @@ def fetch_shop_plan_limit(cursor, shop_id):
 
 def get_shop_plan_limit(shop_id):
     try:
-        with sqlite3.connect(DATABASE) as conn:
+        with connect_database(DATABASE) as conn:
             return retry_operation(fetch_shop_plan_limit, conn.cursor(), shop_id)
     except Exception as e:
         console(LogLevel.ERROR, f"Erreur lors de la recuperation du forfait shop {shop_id}: {e}")

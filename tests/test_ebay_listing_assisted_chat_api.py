@@ -20,6 +20,7 @@ from projects.seller_workspace.services.ebay.taxonomy.browse_category_discovery 
     BrowseCategory,
     BrowseCategoryDiscovery,
 )
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 class Taxonomy:
@@ -65,6 +66,7 @@ def test_non_compliant_uk_return_policy_is_actionable_and_not_retried():
 
 def _app(tmp_path, taxonomy=None):
     database = tmp_path / "assisted-chat.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     with sqlite3.connect(database) as conn:
         conn.executescript(
             "CREATE TABLE shopParameters (shopId INTEGER PRIMARY KEY, token TEXT NOT NULL);"
@@ -1699,6 +1701,7 @@ class ClothingTaxonomy:
 
 def test_prepare_publication_asks_operator_for_missing_ebay_color(tmp_path, monkeypatch):
     database = tmp_path / "clothing.db"
+    ensure_core_parent_tables(database, shop_ids=(1,))
     with sqlite3.connect(database) as conn:
         conn.executescript(
             "CREATE TABLE shopParameters (shopId INTEGER PRIMARY KEY, token TEXT NOT NULL);"

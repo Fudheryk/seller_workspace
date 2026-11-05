@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 from projects.seller_workspace.services.ebay.taxonomy.resolver import normalize_taxonomy_query
 
 
@@ -83,7 +83,7 @@ class TaxonomyQueryRejectionMemory:
         source_type = str(source_type or "unknown").strip().casefold() or "unknown"
         source_id = str(source_id or "unknown").strip() or "unknown"
         now = int(self.clock())
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             self._ensure_schema(conn)
             tree_version = self._tree_version(conn, marketplace_id)
             row = conn.execute(
@@ -141,7 +141,7 @@ class TaxonomyQueryRejectionMemory:
         normalized_query = normalize_taxonomy_query(query)
         if not normalized_query:
             return None
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             self._ensure_schema(conn)
             tree_version = self._tree_version(conn, marketplace_id)
             rows = conn.execute(
@@ -178,7 +178,7 @@ class TaxonomyQueryRejectionMemory:
     ) -> tuple[str, ...]:
         source_type = str(source_type or "unknown").strip().casefold() or "unknown"
         source_id = str(source_id or "unknown").strip() or "unknown"
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             self._ensure_schema(conn)
             tree_version = self._tree_version(conn, marketplace_id)
             rows = conn.execute(
@@ -205,7 +205,7 @@ class TaxonomyQueryRejectionMemory:
 
         source_type = str(source_type or "unknown").strip().casefold() or "unknown"
         source_id = str(source_id or "unknown").strip() or "unknown"
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             self._ensure_schema(conn)
             tree_version = self._tree_version(conn, marketplace_id)
             rows = conn.execute(
@@ -229,7 +229,7 @@ class TaxonomyQueryRejectionMemory:
         normalized_query = normalize_taxonomy_query(query)
         if not normalized_query:
             return
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             self._ensure_schema(conn)
             tree_version = self._tree_version(conn, marketplace_id)
             conn.execute(

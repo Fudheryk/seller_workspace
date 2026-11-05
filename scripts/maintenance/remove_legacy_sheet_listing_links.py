@@ -8,6 +8,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from projects.seller_workspace.core.database import connect_database
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 if str(PROJECT_ROOT) not in sys.path:
@@ -39,7 +40,7 @@ ENDED_LISTINGS = {
 
 def _matching_rows(database: Path, shop_id: int, ebay_ids: set[str]) -> dict[str, list[dict]]:
     snapshot: dict[str, list[dict]] = {}
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.row_factory = sqlite3.Row
         tables = [
             str(row[0])

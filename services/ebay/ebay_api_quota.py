@@ -11,6 +11,7 @@ It is not an eBay limit.
 """
 
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import fcntl
 import json
@@ -147,7 +148,7 @@ class TrafficQuota:
 
 
 def ensure_quota_state(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(SCHEMA)
 
 
@@ -426,7 +427,7 @@ def _get_rate_limits(session, token_provider, url: str, params: dict | None, tim
 
 def backfill_pause(now: int, database: str | Path = DATABASE) -> dict | None:
     ensure_quota_state(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT pausedUntil, reason FROM ebayAnalyticsQuotaState WHERE resource=?",
@@ -439,7 +440,7 @@ def backfill_pause(now: int, database: str | Path = DATABASE) -> dict | None:
 
 def set_backfill_pause(until: int, reason: str, *, now: int, database: str | Path = DATABASE) -> None:
     ensure_quota_state(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             INSERT INTO ebayAnalyticsQuotaState (resource, pausedUntil, reason, updated)
@@ -455,7 +456,7 @@ def set_backfill_pause(until: int, reason: str, *, now: int, database: str | Pat
 
 def clear_backfill_pause(database: str | Path = DATABASE, *, now: int) -> None:
     ensure_quota_state(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             UPDATE ebayAnalyticsQuotaState
@@ -476,14 +477,14 @@ def remember_rate_limit(
     """Suspend historical retries after HTTP 429 and alert when the refusal lasts for days."""
 
     ensure_quota_state(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute("SELECT * FROM ebayAnalyticsQuotaState WHERE resource=?", (QUOTA_RESOURCE,)).fetchone()
     reset_at = "" if row is None else str(row["resetAt"] or "")
     until = resume_epoch(reset_at, now, retry_after)
     first_refused = int(now) if row is None or row["firstRefusedAt"] is None else int(row["firstRefusedAt"])
     http_429 = 0 if row is None else int(row["http429Count"] or 0)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             INSERT INTO ebayAnalyticsQuotaState (
@@ -522,7 +523,7 @@ def note_traffic_calls(kind: str, calls: int, *, now: int, database: str | Path 
         return
     ensure_quota_state(database)
     column = "callsDaily" if kind == "daily" else "callsBackfill"
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             f"""
             INSERT INTO ebayAnalyticsQuotaState (resource, {column}, updated)
@@ -554,7 +555,7 @@ def save_quota_observation(
     ensure_quota_state(database)
     public = quota.as_dict()
     reset_at = str(public.get("reset_at") or "")
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         previous = conn.execute(
             "SELECT resetAt, callsDaily, callsBackfill, http429Count FROM ebayAnalyticsQuotaState WHERE resource=?",
             (QUOTA_RESOURCE,),
@@ -644,7 +645,7 @@ def save_quota_observation(
 
 def _alert_persistent_refusal(shop_id: int, first_refused: int, now: int, database: str | Path) -> None:
     today = datetime.fromtimestamp(int(now), timezone.utc).date().isoformat()
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         alerted = conn.execute(
             "SELECT alertedOn FROM ebayAnalyticsQuotaState WHERE resource=?",
             (QUOTA_RESOURCE,),

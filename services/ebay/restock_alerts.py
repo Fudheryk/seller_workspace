@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 from pathlib import Path
 
@@ -20,7 +21,7 @@ def get_listing_restock_alerts(
     if not item_ids:
         return {}
     placeholders = ",".join("?" for _ in item_ids)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         tables = {
             str(row[0])
             for row in conn.execute(
@@ -62,7 +63,7 @@ def set_listing_restock_alert(
     item_id = str(ebay_id or "").strip()
     if shop_id <= 0 or not item_id:
         raise RestockAlertError("shopId and ebayId are required")
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """SELECT listing.productId, product.quantity, COALESCE(listing.stockPending, 0)
                FROM listings listing

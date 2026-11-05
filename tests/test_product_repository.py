@@ -109,7 +109,7 @@ def test_get_products_trackings_selects_expected_product_source(monkeypatch):
         def close(self):
             calls.append(("close",))
 
-    monkeypatch.setattr(PR.sqlite3, "connect", lambda database: FakeConnection())
+    monkeypatch.setattr(PR, "connect_database", lambda database: FakeConnection())
     monkeypatch.setattr(PR.random, "shuffle", lambda products: calls.append(("shuffle", list(products))))
     monkeypatch.setattr(PR, "fetch_shop_products", lambda *args: calls.append(("shop", args)) or [(1,)])
     monkeypatch.setattr(PR, "fetch_stock_pending_products", lambda cursor: calls.append(("pending", cursor)) or [(2,)])

@@ -1,6 +1,7 @@
 """Keep an eBay listing start time once Trading or Inventory has returned one."""
 
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import time
 from datetime import datetime
@@ -30,7 +31,7 @@ CREATE TABLE IF NOT EXISTS ebayListingStartTimes (
 
 
 def initialize_listing_start_times(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(START_TIME_SCHEMA)
 
 
@@ -70,7 +71,7 @@ def remember_ebay_listing_start(
         paris_civil_day(incoming)
     moment = int(time.time()) if retrieved_at is None else int(retrieved_at)
     initialize_listing_start_times(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         current = conn.execute(
             "SELECT startTime FROM ebayListingStartTimes WHERE shopId=? AND ebayId=?",
             (int(shop_id), item_id),

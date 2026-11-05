@@ -9,6 +9,7 @@ from projects.seller_workspace.services.ebay.listing.schema import (
     initialize_source_capture_ownership_schema,
     initialize_source_capture_schema,
 )
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 def test_dynamic_supplier_shell_does_not_replace_rich_capture():
@@ -42,6 +43,7 @@ def test_complete_refresh_is_not_considered_degraded():
 
 def test_refresh_keeps_previous_rich_capture_when_dynamic_page_is_only_a_shell(tmp_path):
     database = tmp_path / "capture-quality.db"
+    ensure_core_parent_tables(database, shop_ids=(1,))
     backups = tmp_path / "backups"
     initialize_source_capture_schema(database=database, backup_dir=backups)
     initialize_source_capture_ownership_schema(database=database, backup_dir=backups)

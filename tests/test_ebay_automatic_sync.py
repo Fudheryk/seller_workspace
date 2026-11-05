@@ -11,10 +11,12 @@ from projects.seller_workspace.services.ebay.automatic_sync import (
     request_product_delta_sync,
 )
 from projects.seller_workspace.services.ebay.sync_schema import initialize_ebay_automatic_sync_schema
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 def database(tmp_path):
     path = tmp_path / "database.db"
+    ensure_core_parent_tables(path, shop_ids=(11,))
     with sqlite3.connect(path) as conn:
         conn.executescript("""
             CREATE TABLE ebayAccounts (id INTEGER PRIMARY KEY, status TEXT NOT NULL);

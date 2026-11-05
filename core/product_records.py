@@ -1,3 +1,4 @@
+from projects.seller_workspace.core.database import connect_database
 import sqlite3
 import time
 
@@ -101,7 +102,7 @@ def insert_products(
     country_cache = country_cache if country_cache is not None else globals()["country_cache"]
     provider_cache = provider_cache if provider_cache is not None else globals()["provider_cache"]
 
-    conn = sqlite3.connect(database_path)
+    conn = connect_database(database_path)
     cursor = conn.cursor()
     inserted_ids = []
 

@@ -4,7 +4,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 
 INITIAL_SCRAPE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS ebayInitialScrapeRequests (
@@ -54,7 +54,7 @@ class InitialScrapeRequest:
 
 
 def initialize_initial_scrape_schema(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(INITIAL_SCRAPE_SCHEMA)
 
 
@@ -70,7 +70,7 @@ def schedule_initial_scrape(
         raise ValueError("shop_id, product_id and reason are required")
     timestamp = int(time.time()) if now is None else int(now)
     initialize_initial_scrape_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             INSERT INTO ebayInitialScrapeRequests (
@@ -95,7 +95,7 @@ def claim_due_initial_scrapes(
         raise ValueError("limit must be between 1 and 200")
     timestamp = int(time.time()) if now is None else int(now)
     initialize_initial_scrape_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         # Amazon verification belongs exclusively to Supplier Monitor.  A new
         # association may still create an initial-scrape request; close that
@@ -172,7 +172,7 @@ def finish_initial_scrapes(
     processed = {int(value) for value in processed_product_ids}
     captcha = {int(value) for value in captcha_product_ids}
     initialize_initial_scrape_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         for request in requests:
             if error:
                 status, next_attempt, completed, detail = "pending", timestamp + 300, None, str(error)
@@ -209,7 +209,7 @@ def complete_retrying_initial_scrapes(
     timestamp = int(time.time()) if now is None else int(now)
     initialize_initial_scrape_schema(database)
     placeholders = ",".join("?" for _ in values)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             f"""
             UPDATE ebayInitialScrapeRequests
@@ -231,7 +231,7 @@ def refresh_retrying_initial_scrapes(
         return
     timestamp = int(time.time()) if now is None else int(now)
     initialize_initial_scrape_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         for product_id in values:
             retry = conn.execute(
                 "SELECT status, nextRetryAt FROM productScrapeRetries WHERE productId=?",
@@ -256,7 +256,7 @@ def get_initial_scrape_request(
     shop_id: int, product_id: int, *, database: str | Path = DATABASE
 ) -> InitialScrapeRequest:
     initialize_initial_scrape_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT shopId, productId, reason, status, attemptCount, nextAttemptAt,
@@ -278,7 +278,7 @@ def get_initial_scrape_requests(
         return {}
     initialize_initial_scrape_schema(database)
     placeholders = ",".join("?" for _ in values)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             f"""
             SELECT shopId, productId, reason, status, attemptCount, nextAttemptAt,

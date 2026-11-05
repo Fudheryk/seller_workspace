@@ -20,6 +20,7 @@ from projects.seller_workspace.services.ebay.listing.models import ListingContra
 from projects.seller_workspace.services.ebay.listing.publisher import PublicationDryRun
 from projects.seller_workspace.services.ebay.listing.schema import SOURCE_CAPTURE_OWNERSHIP_SCHEMA, SOURCE_CAPTURE_SCHEMA
 from projects.seller_workspace.services.ebay.listing.url_identity import parse_ebay_listing_url
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 NS = "urn:ebay:apis:eBLBaseComponents"
 
@@ -53,6 +54,7 @@ class FakeLive:
 
 def _shop_db(tmp_path):
     database = tmp_path / "regen.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     with sqlite3.connect(database) as conn:
         conn.executescript(
             """
@@ -515,6 +517,8 @@ def test_prepare_regenerated_draft_when_product_is_already_linked(tmp_path):
     from projects.seller_workspace.services.ebay.llm.mock_provider import ManualChatListingLlmProvider
 
     database = tmp_path / "regen-draft.db"
+
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     apply_listing_schema_change(
         "test-regen-draft",
         SOURCE_CAPTURE_SCHEMA + DRAFT_REVIEW_SCHEMA + LISTING_PIPELINE_AUDIT_SCHEMA,

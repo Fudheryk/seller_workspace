@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 from pathlib import Path
 
@@ -19,7 +20,7 @@ def ignore_untracked_listing(
     listing = _listing(shop_id, ebay_id, database)
     if listing.remote_state != "active" or listing.link_status != "untracked":
         raise ListingContractError("only an active unmonitored listing can be ignored")
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             UPDATE ebayDiscoveredListings
@@ -37,7 +38,7 @@ def restore_ignored_listing(
     listing = _listing(shop_id, ebay_id, database)
     if listing.remote_state != "active" or listing.link_status != "ignored":
         raise ListingContractError("only an active ignored listing can be restored")
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             UPDATE ebayDiscoveredListings
@@ -76,7 +77,7 @@ def resume_linked_listing(
     protection = get_listing_protection(shop_id, str(ebay_id), database=database)
     if protection is None or protection.reason != OPERATOR_HOLD:
         raise ListingContractError("this listing is not paused by the operator")
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             "DELETE FROM ebayListingProtections WHERE shopId=? AND ebayId=? AND reason=?",
             (shop_id, str(ebay_id), OPERATOR_HOLD),

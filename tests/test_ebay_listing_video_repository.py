@@ -1,3 +1,4 @@
+import sqlite3
 from projects.seller_workspace.services.ebay.listing.schema import VIDEO_CACHE_SCHEMA, apply_listing_schema_change
 from projects.seller_workspace.services.ebay.listing.video_repository import EbayVideoRepository
 from projects.seller_workspace.services.ebay.media_client import EbayMediaVideo
@@ -11,6 +12,10 @@ def repository(tmp_path):
         database=database,
         backup_dir=tmp_path / "backups",
     )
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO ebayAccounts(id) VALUES (1)"
+        )
     return EbayVideoRepository(database)
 
 

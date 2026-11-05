@@ -1,6 +1,7 @@
 import os
 import sys
 from pathlib import Path
+from projects.seller_workspace.core.database import connect_database
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 if str(PROJECT_ROOT) not in sys.path:
@@ -29,7 +30,7 @@ URL = (
 # ==============================
 # AVANT
 # ==============================
-conn = sqlite3.connect(DATABASE)
+conn = connect_database(DATABASE)
 cursor = conn.cursor()
 
 cursor.execute(
@@ -72,7 +73,7 @@ memory_to_database(UPDATE_PRODUCT_QUERY, update_payload)
 # ==============================
 # APRÈS
 # ==============================
-conn = sqlite3.connect(DATABASE)
+conn = connect_database(DATABASE)
 cursor = conn.cursor()
 
 cursor.execute(

@@ -1,3 +1,4 @@
+from projects.seller_workspace.core.database import connect_database
 import base64
 import binascii
 import hashlib
@@ -54,7 +55,7 @@ def _database_path(database: str | None) -> str:
 
 def initialize_ebay_account_tables(database: str | None = None) -> None:
     database = _database_path(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS ebayAccounts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -174,7 +175,7 @@ def schedule_shop_enrollment_discovery(
     database = _database_path(database)
     initialize_ebay_account_tables(database)
     current_time = int(time.time()) if now is None else int(now)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             INSERT INTO ebayShopEnrollmentDiscovery (
@@ -202,7 +203,7 @@ def claim_due_shop_enrollment_discoveries(
     database = _database_path(database)
     initialize_ebay_account_tables(database)
     current_time = int(time.time()) if now is None else int(now)
-    with sqlite3.connect(database, timeout=30) as conn:
+    with connect_database(database) as conn:
         conn.execute("BEGIN IMMEDIATE")
         rows = conn.execute(
             """
@@ -248,7 +249,7 @@ def finish_shop_enrollment_discovery(
     database = _database_path(database)
     initialize_ebay_account_tables(database)
     current_time = int(time.time()) if now is None else int(now)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             "SELECT attemptCount FROM ebayShopEnrollmentDiscovery WHERE shopId = ?",
             (shop_id,),
@@ -289,7 +290,7 @@ def get_shop_enrollment_discovery(
 ) -> EbayEnrollmentDiscoveryState:
     database = _database_path(database)
     initialize_ebay_account_tables(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT shopId, status, attemptCount, nextAttemptAt, lastStartedAt,
@@ -350,7 +351,7 @@ def create_oauth_state(shop_id: int, raw_state: str, expires_at: int, database: 
     database = _database_path(database)
     initialize_ebay_account_tables(database)
     now = int(time.time())
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute("DELETE FROM ebayOAuthStates WHERE expiresAt < ? OR usedAt IS NOT NULL", (now,))
         conn.execute(
             "INSERT INTO ebayOAuthStates (stateHash, shopId, expiresAt) VALUES (?, ?, ?)",
@@ -362,7 +363,7 @@ def create_connect_grant(shop_id: int, raw_grant: str, expires_at: int, database
     database = _database_path(database)
     initialize_ebay_account_tables(database)
     now = int(time.time())
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute("DELETE FROM ebayConnectGrants WHERE expiresAt < ? OR usedAt IS NOT NULL", (now,))
         conn.execute(
             "INSERT INTO ebayConnectGrants (grantHash, shopId, expiresAt) VALUES (?, ?, ?)",
@@ -375,7 +376,7 @@ def consume_connect_grant(raw_grant: str, database: str | None = None) -> int | 
     initialize_ebay_account_tables(database)
     now = int(time.time())
     grant_hash = hash_identifier(raw_grant)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         cursor = conn.execute(
             """
             UPDATE ebayConnectGrants
@@ -394,7 +395,7 @@ def consume_oauth_state(raw_state: str, database: str | None = None) -> int | No
     database = _database_path(database)
     initialize_ebay_account_tables(database)
     now = int(time.time())
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         cursor = conn.execute(
             """
             UPDATE ebayOAuthStates
@@ -438,7 +439,7 @@ def save_oauth_connection(
     refresh_expires_at = now + int(refresh_expires_in) if refresh_expires_in is not None else None
     scope_text = " ".join(scopes)
 
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         existing = conn.execute(
             "SELECT id FROM ebayAccounts WHERE environment = ? AND identityHash = ?",
             (environment, identity_hash),
@@ -514,7 +515,7 @@ def save_oauth_connection(
 def get_shop_connection(shop_id: int, database: str | None = None) -> EbayAccountConnection | None:
     database = _database_path(database)
     initialize_ebay_account_tables(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT ea.id, sea.shopId, ea.environment, ea.accessTokenEncrypted,
@@ -540,7 +541,7 @@ def get_connected_shop_marketplace(shop_id: int, database: str | None = None) ->
 
     database = _database_path(database)
     initialize_ebay_account_tables(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT sea.marketplaceId
@@ -572,7 +573,7 @@ def configure_shop_api(
         raise EbayConfigurationError("max_updates_per_run must be greater than zero")
     database = _database_path(database)
     initialize_ebay_account_tables(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         cursor = conn.execute(
             """
             UPDATE shopEbayAccounts
@@ -597,7 +598,7 @@ def start_sync_run(
 ) -> int:
     database = _database_path(database)
     initialize_ebay_account_tables(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         cursor = conn.execute(
             """
             INSERT INTO ebaySyncRuns (
@@ -620,7 +621,7 @@ def finish_sync_run(
     database: str | None = None,
 ) -> None:
     database = _database_path(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             UPDATE ebaySyncRuns
@@ -685,7 +686,7 @@ def get_valid_access_token(shop_id: int, force_refresh: bool = False, session=No
         )
         raise EbayApiError(f"Unable to refresh eBay access token for shop {shop_id}") from exc
 
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             UPDATE ebayAccounts
@@ -703,7 +704,7 @@ def _mark_reconnect_required(account_id: int, error: str, database: str) -> None
 
 
 def _record_account_error(account_id: int, error: str, database: str, reconnect_required: bool = False) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             UPDATE ebayAccounts
@@ -720,7 +721,7 @@ def delete_account_for_notification(eias_token: str | None, database: str | None
     if not eias_token:
         return 0
     initialize_ebay_account_tables(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         account_rows = conn.execute(
             "SELECT id FROM ebayAccounts WHERE eiasTokenHash = ?",
             (hash_identifier(eias_token),),

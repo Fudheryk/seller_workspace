@@ -12,6 +12,7 @@ from projects.seller_workspace.services.ebay.listing.schema import (
     initialize_source_capture_ownership_schema,
     initialize_source_capture_schema,
 )
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 def product() -> CanonicalProduct:
@@ -28,6 +29,7 @@ def product() -> CanonicalProduct:
 
 def test_source_and_canonical_product_are_persisted_atomically(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 2, 11))
     initialize_source_capture_schema(database=database, backup_dir=tmp_path / "backups")
 
     stored = create_product_source({"html_sha256": "abc", "title": "Portable fan"}, product(), database=database)
@@ -53,6 +55,7 @@ def test_source_persistence_requires_schema_and_payload(tmp_path):
 
 def test_shop_capture_strips_query_and_reuses_incomplete_source(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 2, 11))
     backups = tmp_path / "backups"
     initialize_source_capture_schema(database=database, backup_dir=backups)
     initialize_source_capture_ownership_schema(database=database, backup_dir=backups)
@@ -87,6 +90,7 @@ def test_shop_capture_strips_query_and_reuses_incomplete_source(tmp_path):
 
 def test_shop_capture_rejects_source_already_in_review(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 2, 11))
     backups = tmp_path / "backups"
     initialize_source_capture_schema(database=database, backup_dir=backups)
     initialize_source_capture_ownership_schema(database=database, backup_dir=backups)
@@ -168,6 +172,7 @@ def test_shop_capture_rejects_source_already_in_review(tmp_path):
 
 def test_shop_capture_refresh_updates_occupied_source(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 2, 11))
     backups = tmp_path / "backups"
     initialize_source_capture_schema(database=database, backup_dir=backups)
     initialize_source_capture_ownership_schema(database=database, backup_dir=backups)
@@ -209,6 +214,7 @@ def test_shop_capture_refresh_updates_occupied_source(tmp_path):
 
 def test_create_product_source_copies_supplier_layout_into_canonical_payload(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 2, 11))
     initialize_source_capture_schema(database=database, backup_dir=tmp_path / "backups")
     layout = {
         "kind": "vevor_supplier_v1",
@@ -228,6 +234,7 @@ def test_create_product_source_copies_supplier_layout_into_canonical_payload(tmp
 
 def test_canonical_product_merges_supplier_text_into_description(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 2, 11))
     initialize_source_capture_schema(database=database, backup_dir=tmp_path / "backups")
     stored = create_product_source(
         {

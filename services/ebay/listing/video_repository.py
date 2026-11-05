@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -27,7 +28,7 @@ class CachedEbayVideo:
 class EbayVideoRepository:
     def __init__(self, database: str | Path = DATABASE):
         self.database = database
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             conn.executescript(VIDEO_CACHE_SCHEMA)
 
     def get_reusable(self, account_id: int, source_sha256: str, *, now: int) -> CachedEbayVideo | None:
@@ -41,7 +42,7 @@ class EbayVideoRepository:
         return cached
 
     def _get(self, account_id: int, source_sha256: str) -> CachedEbayVideo | None:
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             row = conn.execute(
                 """
                 SELECT ebayAccountId, sourceSha256, sourceUrl, videoId,
@@ -68,7 +69,7 @@ class EbayVideoRepository:
             raise ListingContractError("source video SHA-256 must contain 64 characters")
         current_time = int(datetime.now(timezone.utc).timestamp()) if now is None else int(now)
         expires_at = _expiration_timestamp(media_video.expiration_date, current_time)
-        with sqlite3.connect(self.database) as conn:
+        with connect_database(self.database) as conn:
             conn.execute(
                 """
                 INSERT INTO ebayListingVideoCache (

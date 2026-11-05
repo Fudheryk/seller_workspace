@@ -1,10 +1,11 @@
+from projects.seller_workspace.core.database import connect_database
 from projects.seller_workspace.core.database import DATABASE, sqlite3
 from projects.seller_workspace.core.logging import LogLevel, console
 from projects.seller_workspace.core.retry import retry_operation
 
 
 def fetch_products_operation(shop_id=None):
-    conn = sqlite3.connect(DATABASE)
+    conn = connect_database(DATABASE)
     cursor = conn.cursor()
     try:
         if shop_id is None:

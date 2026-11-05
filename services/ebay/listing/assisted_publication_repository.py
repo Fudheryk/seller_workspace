@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import json
 from dataclasses import dataclass
@@ -40,7 +41,7 @@ class AssistedPublicationRepository:
         last_error: str | None = None,
     ) -> AssistedPublicationWorkflow:
         try:
-            with sqlite3.connect(self.database) as conn:
+            with connect_database(self.database) as conn:
                 conn.execute(
                     """
                     INSERT INTO ebayAssistedPublicationWorkflows (
@@ -80,7 +81,7 @@ class AssistedPublicationRepository:
 
     def get(self, listing_draft_id: int) -> AssistedPublicationWorkflow | None:
         try:
-            with sqlite3.connect(self.database) as conn:
+            with connect_database(self.database) as conn:
                 row = conn.execute(
                     """
                     SELECT listingDraftId, status, feeEstimateJson, offerId,

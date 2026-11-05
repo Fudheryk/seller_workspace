@@ -1,3 +1,4 @@
+from projects.seller_workspace.core.database import connect_database
 import sqlite3
 import threading
 import time
@@ -25,7 +26,7 @@ def memory_to_database(type, data, retry_attempts=10, retry_delay=2):
     with database_lock:
         for attempt in range(retry_attempts):
             try:
-                conn = sqlite3.connect(DATABASE)
+                conn = connect_database(DATABASE)
                 cursor = conn.cursor()
                 console(LogLevel.INFO, f"Attempt {attempt + 1} of {retry_attempts} for type: {type}", False)
                 if type == INSERT_TRACKING_QUERY:

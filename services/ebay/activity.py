@@ -575,7 +575,7 @@ def project_existing_activity(shop_id: int, *, database: str | Path = DATABASE) 
                      AND request.status IN ('retrying', 'failed')""",
                 (shop_id,),
             ).fetchall()
-    projection_conn = sqlite3.connect(database, timeout=15)
+    projection_conn = connect_database(database)
     for row in pending:
         event_type = str(row[2])
         is_error = event_type == "ERROR"
@@ -738,7 +738,7 @@ def _project_crawl_errors(shop_id: int, *, database: str | Path) -> None:
         if not history_database.exists():
             return
         projection_name = f"crawl_errors:{shop_id}"
-        with sqlite3.connect(database, timeout=15) as conn:
+        with connect_database(database) as conn:
             watermark_row = conn.execute(
                 "SELECT projectedThrough FROM ebayActivityProjectionState WHERE name=?",
                 (projection_name,),
@@ -811,7 +811,7 @@ def _project_crawl_errors(shop_id: int, *, database: str | Path) -> None:
                         f"supplier_scrape:{shop_id}:{ebay_id}:{run_id}:{attempt}", int(observed_at),
                     )
                 )
-        with sqlite3.connect(database, timeout=15) as conn:
+        with connect_database(database) as conn:
             conn.executemany(
                 """INSERT OR IGNORE INTO ebayActivityEvents (
                        shopId, category, action, title, subjectType, subjectId,

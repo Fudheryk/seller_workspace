@@ -4,6 +4,7 @@ from decimal import Decimal
 from projects.seller_workspace.services.ebay.listing.publication_linker import link_published_listing
 from projects.seller_workspace.services.ebay.listing.repository import StoredProductSource
 from projects.seller_workspace.services.ebay.activity import list_activity_events
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 def _source():
@@ -23,6 +24,7 @@ def _source():
 
 def test_link_published_listing_creates_product_catalog_and_review_listing(tmp_path):
     database = tmp_path / "link.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     with sqlite3.connect(database) as conn:
         conn.executescript(
             """
@@ -79,6 +81,7 @@ def test_link_published_listing_creates_product_catalog_and_review_listing(tmp_p
 
 def test_link_published_listing_is_idempotent_for_existing_product(tmp_path):
     database = tmp_path / "link.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     with sqlite3.connect(database) as conn:
         conn.executescript(
             """
@@ -121,6 +124,7 @@ def test_link_published_listing_is_idempotent_for_existing_product(tmp_path):
 def test_publication_link_is_not_deleted_by_sheet_sync(tmp_path, monkeypatch):
     monkeypatch.setattr("projects.seller_workspace.sheets.database.console", lambda *args, **kwargs: None)
     database = tmp_path / "protected-link.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     with sqlite3.connect(database) as conn:
         conn.executescript(
             """
@@ -154,6 +158,7 @@ def test_publication_link_is_not_deleted_by_sheet_sync(tmp_path, monkeypatch):
 
 def test_restore_missing_publication_links_reattaches_orphans(tmp_path):
     database = tmp_path / "restore.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     with sqlite3.connect(database) as conn:
         conn.executescript(
             """
@@ -215,6 +220,7 @@ def test_restore_missing_publication_links_reattaches_orphans(tmp_path):
 
 def test_link_immediate_listing_uses_follower_stock_mode(tmp_path):
     database = tmp_path / "live-link.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     with sqlite3.connect(database) as conn:
         conn.executescript(
             """
@@ -251,6 +257,7 @@ def test_link_immediate_listing_uses_follower_stock_mode(tmp_path):
 
 def test_link_published_listing_preserves_previous_item_id_for_same_product(tmp_path):
     database = tmp_path / "replace-link.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     with sqlite3.connect(database) as conn:
         conn.executescript(
             """

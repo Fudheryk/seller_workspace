@@ -5,7 +5,7 @@ import re
 import time
 from pathlib import Path
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 from projects.seller_workspace.services.ebay.accounts import get_shop_connection, get_valid_access_token
 from projects.seller_workspace.services.ebay.client import EbayApiError, EbayClient
 from projects.seller_workspace.services.ebay.config import load_ebay_config
@@ -85,7 +85,7 @@ _ROTATING_SAMPLE_SIZE = 20
 
 
 def _planned_get_item_checks(shop_id: int, remote, *, now: int, database) -> set[str]:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS ebayListingAdministrativeChecks (
                    shopId INTEGER NOT NULL, ebayId TEXT NOT NULL, lastCheckedAt INTEGER NOT NULL,
@@ -104,7 +104,7 @@ def _planned_get_item_checks(shop_id: int, remote, *, now: int, database) -> set
 
 
 def _remember_admin_check(shop_id: int, ebay_id: str, result: str, *, now: int, database) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS ebayListingAdministrativeChecks (
                    shopId INTEGER NOT NULL, ebayId TEXT NOT NULL, lastCheckedAt INTEGER NOT NULL,
@@ -172,7 +172,7 @@ def audit_shop_seller_listings(
     # this, an untracked listing deleted directly in Seller Hub remains locally
     # active forever because it has no durable update route yet.
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             discovered_rows = conn.execute(
                 """
                 SELECT ebayId, ebayAccountId, marketplaceId, apiModel, sku
@@ -196,7 +196,7 @@ def audit_shop_seller_listings(
             ),
         )
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             historical = conn.execute(
                 """
                 SELECT DISTINCT CAST(listing.ebayId AS TEXT),
@@ -229,7 +229,7 @@ def audit_shop_seller_listings(
     # Inventory route.  Already archived terminal listings are excluded to keep
     # subsequent audits idempotent.
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             pending_inventory = conn.execute(
                 """
                 SELECT draft.shopId, CAST(pending.listingId AS TEXT),
@@ -636,7 +636,7 @@ def prune_missing_untracked_listings(
     if not missing_ids:
         return 0
     placeholders = ",".join("?" for _ in missing_ids)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         stale_ids = [
             str(row[0])
             for row in conn.execute(

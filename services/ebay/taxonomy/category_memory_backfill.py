@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,7 +29,7 @@ def backfill_shop_category_memory(
 
     if isinstance(shop_id, bool) or not isinstance(shop_id, int) or shop_id <= 0:
         raise ValueError("shop_id must be a positive integer")
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             """
             SELECT d.marketplaceId, d.categoryId, d.ebayId,

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import json
 import time
@@ -86,7 +87,7 @@ CREATE INDEX IF NOT EXISTS idx_ebayReviewItems_queue
 
 
 def initialize_review_queue(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(REVIEW_QUEUE_SCHEMA)
 
 
@@ -110,7 +111,7 @@ def sync_review_findings(
     initialize_review_queue(database)
     timestamp = int(time.time()) if observed_at is None else int(observed_at)
     active_keys = {(finding.kind, finding.subject_id, finding.marketplace_id) for finding in findings}
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         existing = conn.execute(
             """
             SELECT kind, subjectId, marketplaceId
@@ -209,7 +210,7 @@ def list_review_items(
         clauses.append("severity=?")
         params.append(severity)
     where = " WHERE " + " AND ".join(clauses)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         total = int(conn.execute("SELECT COUNT(*) FROM ebayReviewItems" + where, params).fetchone()[0])
         rows = conn.execute(
             """

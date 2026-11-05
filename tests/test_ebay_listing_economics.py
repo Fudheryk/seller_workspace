@@ -19,6 +19,7 @@ from projects.seller_workspace.services.ebay.listing_economics import (
     save_product_draft_advertising_rate,
     save_shop_profit_settings,
 )
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 
 def test_profit_estimate_includes_advertising_variable_and_fixed_fees():
@@ -40,6 +41,7 @@ def test_profit_estimate_includes_advertising_variable_and_fixed_fees():
 
 def test_profit_settings_and_listing_advertising_override_are_persisted(tmp_path):
     database = tmp_path / "economics.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
 
     settings = save_shop_profit_settings(1, "12,5", "0.35", "2", database=database)
     save_listing_advertising_rate(1, "398339327597", "4.5", database=database)
@@ -93,6 +95,7 @@ def test_calculate_minimum_price_uses_progressive_net_margin():
 
 def test_progressive_margin_coefficients_round_trip_and_change_the_price(tmp_path):
     database = tmp_path / "economics.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     settings = save_shop_profit_settings(
         1,
         "10",
@@ -113,6 +116,7 @@ def test_progressive_margin_coefficients_round_trip_and_change_the_price(tmp_pat
 
 def test_advertising_rate_drift_is_the_shop_setting_mismatch(tmp_path):
     database = tmp_path / "economics.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 11))
     save_shop_profit_settings(1, "10", "0.35", "2", database=database)
     with sqlite3.connect(database) as conn:
         conn.execute("""

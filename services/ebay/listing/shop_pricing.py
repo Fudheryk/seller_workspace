@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import re
 from dataclasses import dataclass
@@ -61,7 +62,7 @@ def normalize_default_amount(value: object) -> Decimal:
 
 
 def ensure_shop_pricing_schema(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(SHOP_PRICING_SCHEMA)
         columns = {
             str(row[1]) for row in conn.execute("PRAGMA table_info(ebayListingShopPricing)")
@@ -124,7 +125,7 @@ def upsert_shop_listing_pricing(
     elif default_amount not in {None, ""}:
         amount = normalize_default_amount(default_amount)
     ensure_shop_pricing_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             INSERT INTO ebayListingShopPricing
@@ -159,7 +160,7 @@ def get_shop_listing_pricing(
 ) -> ShopListingPricing | None:
     try:
         ensure_shop_pricing_schema(database)
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             row = conn.execute(
                 """
                 SELECT shopId, defaultMargin, currencyCode, syncedAt, updated,

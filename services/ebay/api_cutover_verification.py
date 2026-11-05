@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -123,7 +124,7 @@ def verify_api_cutover_pilot(
 def _record_verification(
     result: ApiCutoverVerification, database: str | Path
 ) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             UPDATE ebayApiCutoverPilots

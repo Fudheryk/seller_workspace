@@ -1,3 +1,4 @@
+from projects.seller_workspace.core.database import connect_database
 import csv
 import time
 from collections import defaultdict
@@ -175,7 +176,7 @@ def get_shop_listing_qty_price(shop_id, *, database=None):
         initialize_listing_protection_table(database)
         initialize_initial_scrape_schema(database)
         isolate_missing_listings_after_discovery(shop_id, database=database)
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             cursor = conn.cursor()
             console(LogLevel.INFO, f"Fetching listing products for shop_id: {shop_id}")
             products = retry_operation(fetch_listing_products, cursor, shop_id)
@@ -226,7 +227,7 @@ def get_shop_update_rows_for_products(shop_id, product_ids, *, database=None):
         return []
     placeholders = ",".join("?" for _ in normalized_ids)
     effective_database = DATABASE if database is None else database
-    with sqlite3.connect(effective_database) as conn:
+    with connect_database(effective_database) as conn:
         rows = conn.execute(
             f"""
             SELECT DISTINCT CAST(ebayId AS TEXT)
@@ -278,7 +279,7 @@ def generate_shop_export(shop_id):
     export = f"export-{int(time.time())}.csv"
     try:
         console(LogLevel.INFO, f"Starting generate_shop_export for shop_id: {shop_id}")
-        with sqlite3.connect(DATABASE) as conn:
+        with connect_database(DATABASE) as conn:
             cursor = conn.cursor()
             console(LogLevel.INFO, f"Fetching platform parameters for shop_id: {shop_id}")
             platform_data = retry_operation(fetch_platform_parameters, cursor, shop_id)

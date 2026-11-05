@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 from projects.seller_workspace.services.ebay.listing.models import AspectDefinition, ListingContractError
 
 
@@ -59,7 +59,7 @@ class AspectResolution:
 
 def initialize_aspect_resolution_schema(database: str | Path = DATABASE) -> None:
     aliases = _default_concept_aliases()
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(ASPECT_RESOLUTION_SCHEMA)
         conn.executemany(
             """INSERT OR IGNORE INTO ebayAspectConceptAliases
@@ -85,7 +85,7 @@ def configure_concept_alias(
     marketplace = _required(marketplace_id, "marketplace_id").upper()
     label = _required(alias, "alias")
     initialize_aspect_resolution_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """INSERT INTO ebayAspectConceptAliases
                    (concept, marketplaceId, alias, normalizedAlias, priority, enabled)
@@ -119,7 +119,7 @@ def get_concept_aliases(
             and stored_marketplace in {marketplace, "*"}
         )
     initialize_aspect_resolution_schema(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             """SELECT alias FROM ebayAspectConceptAliases
                WHERE concept=? AND marketplaceId IN (?, '*') AND enabled=1
@@ -226,7 +226,7 @@ def record_aspect_resolution(
     initialize_aspect_resolution_schema(database)
     timestamp = int(time.time()) if now is None else int(now)
     definition = resolution.definition
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """INSERT INTO ebayAspectResolutionEvents (
                    shopId, ebayId, marketplaceId, categoryId, concept, aspectName,
@@ -294,7 +294,7 @@ def aspect_resolution_metrics(
 ) -> tuple[dict, ...]:
     initialize_aspect_resolution_schema(database)
     cutoff = int(time.time()) - max(1, int(days)) * 86400
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         shop_clause = " AND shopId=?" if shop_id is not None else ""
         parameters = (cutoff, int(shop_id)) if shop_id is not None else (cutoff,)
         rows = conn.execute(

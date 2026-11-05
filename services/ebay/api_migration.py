@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import json
 import time
@@ -73,7 +74,7 @@ class ApiMigrationState:
 
 
 def initialize_api_migration_table(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS ebayShopApiMigrations (
@@ -112,7 +113,7 @@ def get_api_migration_state(
     shop_id: int, *, database: str | Path = DATABASE
 ) -> ApiMigrationState:
     initialize_api_migration_table(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT shopId, state, baselineImportedAt, baselineListingCount,
@@ -159,7 +160,7 @@ def start_api_migration(
         raise ApiMigrationError("eBay API updates are already enabled for this shop")
     initialize_discovered_listings_table(database)
     initialize_api_migration_table(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             """
             SELECT COUNT(*), MAX(lastSeenCsvAt)
@@ -208,7 +209,7 @@ def evaluate_api_migration(
     if connection is None:
         raise ApiMigrationError("seller OAuth consent is not connected yet")
     initialize_discovered_listings_table(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             """
             SELECT ebayId, marketplaceId, seenViaCsv, seenViaApi, linkStatus,

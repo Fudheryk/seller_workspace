@@ -12,6 +12,7 @@ from projects.seller_workspace.services.ebay.listing.schema import (
     apply_listing_schema_change,
 )
 from projects.seller_workspace.services.ebay.llm.mock_provider import MockListingLlmProvider
+from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
 SCRIPT = (
     Path(__file__).parents[3]
@@ -37,6 +38,7 @@ class Taxonomy:
 
 def fixtures(tmp_path):
     database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(1,))
     apply_listing_schema_change(
         "cli-pipeline",
         SOURCE_CAPTURE_SCHEMA + DRAFT_REVIEW_SCHEMA + LISTING_PIPELINE_AUDIT_SCHEMA,
