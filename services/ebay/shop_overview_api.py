@@ -1,4 +1,5 @@
 from __future__ import annotations
+from projects.seller_workspace.core.database import connect_database
 
 import json
 import os
@@ -153,6 +154,7 @@ from projects.seller_workspace.services.ebay.listing_association import (
     change_existing_listing_source,
     confirm_existing_product_association,
     list_existing_product_candidates,
+    update_listing_product_source_url,
 )
 from projects.seller_workspace.services.ebay.listing_controls import (
     ignore_untracked_listing,
@@ -190,10 +192,13 @@ from projects.seller_workspace.services.ebay.taxonomy.client import EbayTaxonomy
 from projects.seller_workspace.services.ebay.taxonomy.repository import TaxonomyRepository
 from projects.seller_workspace.services.ebay.taxonomy.resolver import LazyTaxonomyResolver
 from projects.seller_workspace.services.web_auth_api import current_request_web_user
+from projects.seller_workspace.services.system_health import build_system_health
 
 shop_overview_api = Blueprint("shop_overview_api", __name__)
 _ACTIVE_MANUAL_SYNC_JOB_IDS: set[str] = set()
 _ACTIVE_MANUAL_SYNC_LOCK = threading.Lock()
+_ACTIVE_LISTING_REFRESH_JOB_IDS: set[str] = set()
+_ACTIVE_LISTING_REFRESH_LOCK = threading.Lock()
 SUPPLIER_SYNC_CACHE_SECONDS = 60 * 60
 
 MANUAL_LISTING_SYNC_SCHEMA = """
@@ -210,6 +215,20 @@ CREATE TABLE IF NOT EXISTS ebayManualListingSyncJobs (
 );
 CREATE INDEX IF NOT EXISTS idx_ebayManualListingSyncJobs_shop_status
     ON ebayManualListingSyncJobs(shopId, status, updated);
+"""
+
+LISTING_REFRESH_SCHEMA = """
+CREATE TABLE IF NOT EXISTS ebayListingRefreshJobs (
+    jobId TEXT PRIMARY KEY,
+    shopId INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('queued', 'running', 'completed', 'failed')),
+    resultJson TEXT NOT NULL DEFAULT '{}',
+    error TEXT,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ebayListingRefreshJobs_shop_status
+    ON ebayListingRefreshJobs(shopId, status, updated);
 """
 
 
@@ -280,6 +299,11 @@ def shop_listings_remove_preflight():
 
 @shop_overview_api.route("/api/shops/listings/association", methods=["OPTIONS"])
 def shop_listing_association_preflight():
+    return _cors(current_app.response_class(status=204))
+
+
+@shop_overview_api.route("/api/shops/listings/source-url", methods=["OPTIONS"])
+def shop_listing_source_url_preflight():
     return _cors(current_app.response_class(status=204))
 
 
@@ -610,7 +634,7 @@ def shop_settings():
                 payload.get("sellingLimitCurrency"),
                 database=_database(),
             )
-        with sqlite3.connect(_database()) as conn:
+        with connect_database(_database()) as conn:
             if conn.execute("SELECT 1 FROM shopParameters WHERE shopId=?", (shop_id,)).fetchone() is None:
                 raise ListingContractError("shop parameters are missing")
         raw_locations = payload.get("itemLocations")
@@ -832,7 +856,7 @@ def shop_settings():
                 ),
                 database=_database(),
             )
-        with sqlite3.connect(_database()) as conn:
+        with connect_database(_database()) as conn:
             cursor = conn.execute(
                 "UPDATE shopParameters SET name=COALESCE(?, name), defaultQuantity=?, updated=strftime('%s','now') WHERE shopId=?",
                 (shop_name, quantity, shop_id),
@@ -1016,7 +1040,7 @@ def shop_performance():
         return _error("shopId must be a positive integer", 400)
     if not _authorized_shop(shop_id):
         return _error("invalid shop credentials", 401)
-    limit = payload.get("limit", 50)
+    limit = payload.get("limit", 100)
     offset = payload.get("offset", 0)
     if any(isinstance(value, bool) or not isinstance(value, int) for value in (limit, offset)):
         return _error("limit and offset must be integers", 400)
@@ -1554,42 +1578,171 @@ def resolve_shop_listing_identifier_tags():
 
 @shop_overview_api.route(
     "/api/shops/listings/refresh",
-    methods=["POST"],
+    methods=["GET", "POST"],
     provide_automatic_options=False,
 )
 def shop_listings_refresh():
-    """Immediately mirror the seller's active eBay listings into the local view."""
+    """Queue or inspect a read-only refresh of the seller's active listings."""
 
-    payload = request.get_json(silent=True)
-    shop_id = payload.get("shopId") if isinstance(payload, dict) else None
+    payload = request.get_json(silent=True) if request.method == "POST" else None
+    raw_shop_id = (
+        payload.get("shopId") if isinstance(payload, dict) else request.args.get("shopId")
+    )
+    try:
+        shop_id = None if isinstance(raw_shop_id, bool) else int(raw_shop_id)
+    except (TypeError, ValueError):
+        shop_id = None
     if isinstance(shop_id, bool) or not isinstance(shop_id, int) or shop_id <= 0:
         return _error("shopId must be a positive integer", 400)
     if not _authorized_shop(shop_id):
         return _error("invalid shop credentials", 401)
+    if request.method == "GET":
+        job_id = str(request.args.get("jobId") or "").strip()
+        if not job_id:
+            return _error("jobId is required", 400)
+        result = _listing_refresh_status(shop_id, job_id, database=str(_database()))
+        if result is None:
+            return _error("listing refresh job not found", 404)
+        return _cors(jsonify(result))
     if get_shop_connection(shop_id, database=str(_database())) is None:
         return _error("this shop has no connected eBay account", 409)
-    try:
-        observed_at = int(time.time())
-        audit = audit_shop_seller_listings(shop_id, database=_database())
-        persist_seller_listing_audit(audit, observed_at=observed_at, database=_database())
-        removed = prune_missing_untracked_listings(audit, database=_database())
-        reconcile_discovered_listing_links(shop_id, database=_database())
-    except (EbayApiError, EbayConfigurationError, ListingContractError) as exc:
-        return _error(str(exc), 502)
-    summary = audit.to_dict()
-    return _cors(
-        jsonify(
-            {
-                "ok": True,
-                "shopId": shop_id,
-                "activeListings": summary["remoteActiveCount"],
-                "removedStaleListings": removed,
-                "counts": summary["counts"],
-                "refreshedAt": observed_at,
-                "ebayWritePerformed": False,
-            }
+
+    result, status = _queue_listing_refresh(shop_id, database=str(_database()))
+    return _cors(jsonify(result)), status
+
+
+def _queue_listing_refresh(shop_id: int, *, database: str) -> tuple[dict, int]:
+    now = int(time.time())
+    with connect_database(database) as connection:
+        connection.executescript(LISTING_REFRESH_SCHEMA)
+        active = connection.execute(
+            """SELECT jobId, status FROM ebayListingRefreshJobs
+               WHERE shopId=? AND status IN ('queued', 'running')
+               ORDER BY created DESC LIMIT 1""",
+            (shop_id,),
+        ).fetchone()
+        if active:
+            with _ACTIVE_LISTING_REFRESH_LOCK:
+                active_here = str(active[0]) in _ACTIVE_LISTING_REFRESH_JOB_IDS
+            if active_here:
+                return {
+                    "ok": True,
+                    "shopId": shop_id,
+                    "jobId": str(active[0]),
+                    "status": str(active[1]),
+                    "alreadyRunning": True,
+                }, 202
+            connection.execute(
+                """UPDATE ebayListingRefreshJobs
+                   SET status='failed', error=?, updated=? WHERE jobId=?""",
+                ("Refresh interrupted by an application restart", now, active[0]),
+            )
+        job_id = secrets.token_urlsafe(18)
+        connection.execute(
+            """INSERT INTO ebayListingRefreshJobs
+                   (jobId, shopId, status, created, updated)
+               VALUES (?, ?, 'queued', ?, ?)""",
+            (job_id, shop_id, now, now),
         )
+    with _ACTIVE_LISTING_REFRESH_LOCK:
+        _ACTIVE_LISTING_REFRESH_JOB_IDS.add(job_id)
+    worker = threading.Thread(
+        target=_run_listing_refresh,
+        args=(job_id, shop_id, database),
+        name=f"ebay-listing-refresh-{shop_id}",
+        daemon=True,
     )
+    worker.start()
+    return {
+        "ok": True,
+        "shopId": shop_id,
+        "jobId": job_id,
+        "status": "queued",
+        "alreadyRunning": False,
+    }, 202
+
+
+def _run_listing_refresh(job_id: str, shop_id: int, database: str) -> None:
+    try:
+        with connect_database(database) as connection:
+            connection.execute(
+                """UPDATE ebayListingRefreshJobs
+                   SET status='running', updated=? WHERE jobId=?""",
+                (int(time.time()), job_id),
+            )
+        observed_at = int(time.time())
+        audit = audit_shop_seller_listings(shop_id, database=database)
+        persist_seller_listing_audit(audit, observed_at=observed_at, database=database)
+        removed = prune_missing_untracked_listings(audit, database=database)
+        reconcile_discovered_listing_links(shop_id, database=database)
+        summary = audit.to_dict()
+        result = {
+            "activeListings": summary["remoteActiveCount"],
+            "removedStaleListings": removed,
+            "counts": summary["counts"],
+            "refreshedAt": observed_at,
+            "ebayWritePerformed": False,
+        }
+        with connect_database(database) as connection:
+            connection.execute(
+                """UPDATE ebayListingRefreshJobs
+                   SET status='completed', resultJson=?, error=NULL, updated=?
+                   WHERE jobId=?""",
+                (json.dumps(result), int(time.time()), job_id),
+            )
+    except Exception as exc:
+        with connect_database(database) as connection:
+            connection.execute(
+                """UPDATE ebayListingRefreshJobs
+                   SET status='failed', error=?, updated=? WHERE jobId=?""",
+                (str(exc)[:2000], int(time.time()), job_id),
+            )
+    finally:
+        with _ACTIVE_LISTING_REFRESH_LOCK:
+            _ACTIVE_LISTING_REFRESH_JOB_IDS.discard(job_id)
+
+
+def _listing_refresh_status(
+    shop_id: int,
+    job_id: str,
+    *,
+    database: str,
+) -> dict | None:
+    with connect_database(database) as connection:
+        connection.executescript(LISTING_REFRESH_SCHEMA)
+        row = connection.execute(
+            """SELECT status, resultJson, error, created, updated
+               FROM ebayListingRefreshJobs WHERE jobId=? AND shopId=?""",
+            (job_id, shop_id),
+        ).fetchone()
+        if row and str(row[0]) in {"queued", "running"}:
+            with _ACTIVE_LISTING_REFRESH_LOCK:
+                active_here = job_id in _ACTIVE_LISTING_REFRESH_JOB_IDS
+            if not active_here:
+                interrupted = "Refresh interrupted by an application restart"
+                now = int(time.time())
+                connection.execute(
+                    """UPDATE ebayListingRefreshJobs
+                       SET status='failed', error=?, updated=?
+                       WHERE jobId=? AND shopId=?""",
+                    (interrupted, now, job_id, shop_id),
+                )
+                row = ("failed", row[1], interrupted, row[3], now)
+    if row is None:
+        return None
+    status = str(row[0])
+    result = _json_object(row[1])
+    return {
+        "ok": status != "failed",
+        "shopId": shop_id,
+        "jobId": job_id,
+        "status": status,
+        "inProgress": status in {"queued", "running"},
+        "error": str(row[2]) if row[2] else None,
+        "created": int(row[3]),
+        "updated": int(row[4]),
+        **result,
+    }
 
 
 @shop_overview_api.route(
@@ -1646,7 +1799,7 @@ def _queue_manual_listing_sync(
     force_scrape: bool = False,
 ) -> tuple[dict, int]:
     now = int(time.time())
-    with sqlite3.connect(database) as connection:
+    with connect_database(database) as connection:
         connection.executescript(MANUAL_LISTING_SYNC_SCHEMA)
         connection.execute(
             """UPDATE ebayManualListingSyncJobs
@@ -1716,7 +1869,7 @@ def shop_sync_status(shop_id: int):
 
 def _shop_sync_status_payload(shop_id: int, database: str | Path) -> dict:
     now = int(time.time())
-    with sqlite3.connect(database) as connection:
+    with connect_database(database) as connection:
         connection.executescript(MANUAL_LISTING_SYNC_SCHEMA)
         row = connection.execute(
             """SELECT jobId, scope, status, resultJson, error, created, updated
@@ -1830,7 +1983,7 @@ def _manual_listing_sync_status():
         return _error("shopId and jobId are required", 400)
     if not _authorized_shop(shop_id):
         return _error("invalid shop credentials", 401)
-    with sqlite3.connect(_database()) as connection:
+    with connect_database(_database()) as connection:
         connection.executescript(MANUAL_LISTING_SYNC_SCHEMA)
         row = connection.execute(
             """SELECT status, resultJson, error FROM ebayManualListingSyncJobs
@@ -1844,7 +1997,7 @@ def _manual_listing_sync_status():
             active_in_this_process = job_id in _ACTIVE_MANUAL_SYNC_JOB_IDS
         if not active_in_this_process:
             interrupted = "Synchronization interrupted by an application restart"
-            with sqlite3.connect(_database()) as connection:
+            with connect_database(_database()) as connection:
                 connection.execute(
                     """UPDATE ebayManualListingSyncJobs
                        SET status='failed', error=?, updated=? WHERE jobId=? AND shopId=?""",
@@ -1867,14 +2020,14 @@ def _run_manual_listing_sync(
     force_scrape: bool = False,
 ) -> None:
     now = int(time.time())
-    with sqlite3.connect(database) as connection:
+    with connect_database(database) as connection:
         connection.execute(
             "UPDATE ebayManualListingSyncJobs SET status='running', updated=? WHERE jobId=?",
             (now, job_id),
         )
     try:
         observed_at = int(time.time())
-        with sqlite3.connect(database) as connection:
+        with connect_database(database) as connection:
             linked_rows = connection.execute(
                 """SELECT DISTINCT CAST(ebayId AS TEXT), productId FROM listings
                    WHERE shopId=? AND productId IS NOT NULL AND ebayId IS NOT NULL
@@ -1932,6 +2085,7 @@ def _run_manual_listing_sync(
             database=database,
             progress_callback=persist_api_progress,
             audit_source="manual_sync",
+            sync_intent="manual_all" if sync_all else "manual_selected",
         )
         sync_warnings = list(update_result.warnings)
         selling_limit_refresh = None
@@ -2013,14 +2167,14 @@ def _run_manual_listing_sync(
             "sellingLimitRefresh": selling_limit_refresh,
             "progress": {"done": len(target_ids), "total": len(target_ids)},
         }
-        with sqlite3.connect(database) as connection:
+        with connect_database(database) as connection:
             connection.execute(
                 """UPDATE ebayManualListingSyncJobs
                    SET status='completed', resultJson=?, error=NULL, updated=? WHERE jobId=?""",
                 (json.dumps(result), int(time.time()), job_id),
             )
     except Exception as exc:
-        with sqlite3.connect(database) as connection:
+        with connect_database(database) as connection:
             connection.execute(
                 """UPDATE ebayManualListingSyncJobs
                    SET status='failed', error=?, updated=? WHERE jobId=?""",
@@ -2041,7 +2195,7 @@ def _supplier_products_requiring_refresh(
     if not ids:
         return []
     placeholders = ",".join("?" for _ in ids)
-    with sqlite3.connect(database) as connection:
+    with connect_database(database) as connection:
         return [
             int(row[0])
             for row in connection.execute(
@@ -2062,7 +2216,7 @@ def _update_manual_sync_progress(
     total: int,
     extra: dict | None = None,
 ) -> None:
-    with sqlite3.connect(database) as connection:
+    with connect_database(database) as connection:
         row = connection.execute(
             "SELECT resultJson FROM ebayManualListingSyncJobs WHERE jobId=?",
             (job_id,),
@@ -2125,6 +2279,7 @@ def shop_listings_remove():
             shop_id,
             item_ids,
             str(payload.get("reason") or ""),
+            operator_comment=str(payload.get("operatorComment") or ""),
             database=_database(),
         )
     except (EbayApiError, EbayConfigurationError, ListingContractError) as exc:
@@ -2198,6 +2353,36 @@ def shop_listing_association():
     except ListingContractError as exc:
         return _error(str(exc), 409)
     return _cors(jsonify({"ok": True, "association": association.to_dict()}))
+
+
+@shop_overview_api.route(
+    "/api/shops/listings/source-url",
+    methods=["PUT"],
+    provide_automatic_options=False,
+)
+def shop_listing_source_url():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _error("a JSON object is required", 400)
+    shop_id = payload.get("shopId")
+    ebay_id = str(payload.get("ebayId") or "").strip()
+    source_url = str(payload.get("sourceUrl") or "").strip()
+    if isinstance(shop_id, bool) or not isinstance(shop_id, int) or shop_id <= 0:
+        return _error("shopId must be a positive integer", 400)
+    if not _authorized_shop(shop_id):
+        return _error("invalid shop credentials", 401)
+    if payload.get("confirm") is not True:
+        return _error("confirm must be true", 400)
+    try:
+        result = update_listing_product_source_url(
+            shop_id,
+            ebay_id,
+            source_url,
+            database=_database(),
+        )
+    except ListingContractError as exc:
+        return _error(str(exc), 409)
+    return _cors(jsonify({"ok": True, "source": result.to_dict()}))
 
 
 @shop_overview_api.route(
@@ -2623,6 +2808,16 @@ def shop_overview():
     return _cors(response)
 
 
+@shop_overview_api.get("/api/system/health")
+@shop_overview_api.get("/api/shops/system/health")
+def system_health():
+    """Return the same system-wide health report to every authenticated user."""
+
+    if current_request_web_user(database=_database()) is None:
+        return _error("authentication required", 401)
+    return _cors(jsonify({"ok": True, **build_system_health(database=_database())}))
+
+
 def _available_marketplace_ids(shop_id: int, database: str | Path) -> set[str]:
     enrollment = get_shop_enrollment_discovery(shop_id, database=str(database))
     marketplace_ids = {
@@ -2630,7 +2825,7 @@ def _available_marketplace_ids(shop_id: int, database: str | Path) -> set[str]:
         for value in enrollment.marketplaces
         if isinstance(value, dict)
     }
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         if _table_exists(conn, "ebayDiscoveredListings"):
             marketplace_ids.update(
                 str(row[0]).strip().upper()
@@ -2680,7 +2875,7 @@ def _onboarding_status_payload(shop_id: int, database: str | Path) -> dict:
         marketplace_ids.append(marketplace_id)
         marketplace_ids.sort()
 
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         active_access = conn.execute(
             """
             SELECT 1
@@ -2925,7 +3120,7 @@ def _onboarding_status_payload(shop_id: int, database: str | Path) -> dict:
 
 
 def _shop_products(shop_id: int, database: str | Path) -> list[dict]:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         has_routes = _table_exists(conn, "ebayListingRoutes")
         has_discovered_catalog = _has_discovered_catalog(conn, shop_id)
         route_join = (
@@ -2993,7 +3188,7 @@ def _shop_products(shop_id: int, database: str | Path) -> list[dict]:
 def _shop_supplier_availability(shop_id: int, database: str | Path) -> list[dict]:
     """Aggregate supplier availability for the shop's current eBay catalogue."""
 
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         if _has_discovered_catalog(conn, shop_id):
             try:
                 rows = conn.execute(
@@ -3051,7 +3246,7 @@ def _listing_attention_counts(shop_id: int, database: str | Path) -> dict[str, i
     """Return stable shop-wide badges independently from the active filters."""
 
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             row = conn.execute(
                 """
                 SELECT
@@ -3095,7 +3290,7 @@ def _supplier_storefront(source_url: str) -> str:
 
 
 def _shop_extension_drafts(shop_id: int, database: str | Path) -> list[dict]:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         required = {"ebayProductDraftOwners", "ebayProductDrafts"}
         if not all(_table_exists(conn, table) for table in required):
             return []
@@ -3206,7 +3401,7 @@ def _serialize_discovered_listings(shop_id: int, listings, database: str | Path)
             WHERE product.id IN ({placeholders})
             """,
         )
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             for query in queries:
                 try:
                     source_rows = conn.execute(query, product_ids).fetchall()
@@ -3366,16 +3561,20 @@ def _serialize_discovered_listings(shop_id: int, listings, database: str | Path)
             value["targetPrice"] = format(markup.target_price, "f")
         else:
             value["targetPrice"] = value.get("currentPrice")
+        keeps_listing_sellable = (
+            value["autoStockPredicted"] or value["stockMode"] == "Toujours"
+        )
         if (
-            value["autoStockPredicted"]
+            keeps_listing_sellable
             and (not markup or markup.target_price is None)
             and managed_price is not None
         ):
             # The current eBay price can still be the 9.99 out-of-stock
-            # sentinel.  Once Auto predicts stock, expose the managed price
-            # calculated from the persisted last known supplier cost.
+            # sentinel.  Auto prediction and Toujours both keep the listing
+            # sellable, so expose the managed price calculated from the
+            # persisted last known supplier cost.
             value["targetPrice"] = format(managed_price, "f")
-        if value["supplierAvailable"] is False and not value["autoStockPredicted"]:
+        if value["supplierAvailable"] is False and not keeps_listing_sellable:
             value["targetPrice"] = format(UNAVAILABLE_LISTING_PRICE, "f")
         profit_price = value.get("targetPrice") or value.get("currentPrice")
         price_eur_equivalent = eur_equivalent(
@@ -3388,12 +3587,12 @@ def _serialize_discovered_listings(shop_id: int, listings, database: str | Path)
         )
         if current_price_eur_equivalent is not None:
             value["currentPriceEurEquivalent"] = current_price_eur_equivalent
-        # An Auto prediction deliberately keeps the listing sellable while the
-        # supplier is temporarily out of stock.  In that case the persisted
-        # supplier price is the last known cost and remains the basis for the
-        # managed price/profit.  The 9.99 sentinel and hidden economics only
-        # apply when the listing is actually kept unavailable.
-        if value["supplierAvailable"] is False and not value["autoStockPredicted"]:
+        # Auto prediction and Toujours deliberately keep the listing sellable
+        # while the supplier is temporarily out of stock.  The persisted
+        # supplier price remains the basis for managed price/profit.  The 9.99
+        # sentinel and hidden economics only apply when the listing is actually
+        # kept unavailable.
+        if value["supplierAvailable"] is False and not keeps_listing_sellable:
             value["profitEstimate"] = {
                 "available": False,
                 "reason": "supplier_unavailable",
@@ -3448,7 +3647,7 @@ def _serialize_discovered_listings(shop_id: int, listings, database: str | Path)
 
 def _listing_provider_label(shop_id: int, ebay_id: str, database: str | Path) -> str:
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             row = conn.execute(
                 """SELECT COALESCE(provider.label, ''), COALESCE(product.url, '')
                    FROM listings listing
@@ -3508,7 +3707,7 @@ def _unavailability_states_by_product(product_ids: list[int], database: str | Pa
         return {}
     placeholders = ",".join("?" for _ in ids)
     now = int(time.time())
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         try:
             rows = conn.execute(
                 f"""
@@ -3557,7 +3756,7 @@ def _availability_states_by_product(product_ids: list[int], database: str | Path
     placeholders = ",".join("?" for _ in ids)
     now = int(time.time())
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             rows = conn.execute(
                 f"""SELECT t.productId, t.created
                     FROM trackings t
@@ -3591,7 +3790,7 @@ def _unavailability_history_by_product(
         return {}
     placeholders = ",".join("?" for _ in ids)
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             columns = {
                 str(row[1])
                 for row in conn.execute(
@@ -3646,7 +3845,7 @@ def _listing_fallback_images(
     by_product_id: dict[int, str] = {}
     item_ids = sorted({str(item_id) for item_id in ebay_ids if str(item_id)})
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             if item_ids:
                 placeholders = ",".join("?" for _ in item_ids)
                 try:
@@ -3728,7 +3927,7 @@ def _listing_regeneration_times(shop_id: int, ebay_ids, database: str | Path) ->
         return {}
     placeholders = ",".join("?" for _ in item_ids)
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             rows = conn.execute(
                 f"""
                 SELECT ebayId, regeneratedAt
@@ -3750,7 +3949,7 @@ def _listing_sync_states(shop_id: int, ebay_ids, database: str | Path) -> dict[s
         return {}
     placeholders = ",".join("?" for _ in item_ids)
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             rows = conn.execute(
                 f"""
                 SELECT ebayId, quantity, price, lastSyncedAt
@@ -3773,7 +3972,7 @@ def _listing_stock_modes(shop_id: int, ebay_ids, database: str | Path) -> dict[s
         return {}
     placeholders = ",".join("?" for _ in item_ids)
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             rows = conn.execute(
                 f"""
                 SELECT CAST(listing.ebayId AS TEXT), quantity.label
@@ -3790,7 +3989,7 @@ def _listing_stock_modes(shop_id: int, ebay_ids, database: str | Path) -> dict[s
 
 
 def _initialize_editable_shop_settings(database: str | Path) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(
             SHOP_PUBLICATION_SETTINGS_SCHEMA
             + SHOP_PRICING_SCHEMA
@@ -3806,7 +4005,7 @@ def _shop_settings_payload(shop_id: int, database: str | Path) -> dict:
     marketplace_stock = list_marketplace_stock_settings(shop_id, database=database)
     integration = get_shop_integration_settings(shop_id, database=database)
     connection = get_shop_connection(shop_id, database=str(database))
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             "SELECT name, defaultQuantity FROM shopParameters WHERE shopId=?",
             (shop_id,),

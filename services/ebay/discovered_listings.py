@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3
 
 MARKETPLACES = {
     "EBAY_AU",
@@ -155,7 +155,7 @@ CREATE INDEX IF NOT EXISTS idx_ebayDiscoveredListings_product
 
 
 def initialize_discovered_listings_table(database: str | Path = DATABASE) -> None:
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         conn.executescript(DISCOVERED_LISTINGS_SCHEMA)
         columns = {
             str(row[1])
@@ -166,6 +166,74 @@ def initialize_discovered_listings_table(database: str | Path = DATABASE) -> Non
                 "ALTER TABLE ebayDiscoveredListings "
                 "ADD COLUMN imageUrl TEXT NOT NULL DEFAULT ''"
             )
+
+
+def _published_workflow_category_id(conn, shop_id: int, ebay_id: str) -> str:
+    """Return the validated category for a listing published by this application.
+
+    Inventory discovery does not expose a category.  The durable listing draft is
+    therefore the authoritative local fallback, but only after its pending offer
+    has acquired the matching live eBay listing ID.
+    """
+
+    try:
+        row = conn.execute(
+            """
+            SELECT draft.currentSnapshotJson
+            FROM ebayPendingReviewOffers AS pending
+            JOIN ebayListingDrafts AS draft ON draft.id=pending.listingDraftId
+            WHERE draft.shopId=?
+              AND CAST(pending.listingId AS TEXT)=?
+              AND pending.status IN ('PENDING_REVIEW', 'PUBLISHED_LIVE')
+            ORDER BY pending.updated DESC
+            LIMIT 1
+            """,
+            (int(shop_id), str(ebay_id)),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return ""
+    if row is None:
+        return ""
+    try:
+        snapshot = json.loads(row[0]) if row[0] else {}
+    except (TypeError, json.JSONDecodeError):
+        return ""
+    if not isinstance(snapshot, dict):
+        return ""
+    category = snapshot.get("category")
+    if not isinstance(category, dict):
+        return ""
+    return str(category.get("selected_category_id") or "").strip()
+
+
+def resolve_discovered_listing_category_id(
+    shop_id: int,
+    ebay_id: str,
+    *,
+    database: str | Path = DATABASE,
+) -> str:
+    """Resolve and persist a missing discovery category without calling eBay."""
+
+    initialize_discovered_listings_table(database)
+    with connect_database(database) as conn:
+        row = conn.execute(
+            "SELECT categoryId FROM ebayDiscoveredListings WHERE shopId=? AND ebayId=?",
+            (int(shop_id), str(ebay_id)),
+        ).fetchone()
+        discovered = str(row[0] or "").strip() if row else ""
+        if discovered:
+            return discovered
+        category_id = _published_workflow_category_id(conn, shop_id, ebay_id)
+        if category_id and row is not None:
+            conn.execute(
+                """
+                UPDATE ebayDiscoveredListings
+                SET categoryId=?, updated=strftime('%s', 'now')
+                WHERE shopId=? AND ebayId=? AND trim(COALESCE(categoryId, ''))=''
+                """,
+                (category_id, int(shop_id), str(ebay_id)),
+            )
+        return category_id
 
 
 def purge_ended_listing_references(
@@ -182,7 +250,7 @@ def purge_ended_listing_references(
         raise DiscoveredListingError("shop_id and numeric ebay_id are required")
     deleted: dict[str, int] = {}
     product_ids: list[int] = []
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "listings" in tables:
             product_ids = [
@@ -274,7 +342,7 @@ def reconcile_discovered_listing_links(
     initialize_discovered_listings_table(database)
     timestamp = int(time.time()) if reconciled_at is None else int(reconciled_at)
     counts = {"linked": 0, "untracked": 0, "conflicts": 0, "unchanged": 0}
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         mappings: dict[str, set[int]] = {}
         try:
             rows = conn.execute(
@@ -362,7 +430,7 @@ def get_custom_label_candidates(
         return {}
     placeholders = ",".join("?" for _ in labels)
     try:
-        with sqlite3.connect(database) as conn:
+        with connect_database(database) as conn:
             rows = conn.execute(
                 f"""
                 SELECT product.reference, product.id, product.title, product.url
@@ -410,7 +478,7 @@ def upsert_discovered_listing(
     initialize_discovered_listings_table(database)
     timestamp = int(time.time()) if observed_at is None else int(observed_at)
     price = _price_text(observation.current_price)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         existing = conn.execute(
             """
             SELECT marketplaceId, ebayAccountId, title, sku, availableQuantity,
@@ -448,6 +516,14 @@ def upsert_discovered_listing(
             else observed_marketplace
         )
         existing_values = existing or (None,) * 15
+        workflow_category_id = ""
+        if (
+            not str(observation.category_id or "").strip()
+            and not str(existing_values[9] or "").strip()
+        ):
+            workflow_category_id = _published_workflow_category_id(
+                conn, observation.shop_id, observation.ebay_id
+            )
         values = {
             "account": observation.ebay_account_id or existing_values[1],
             "title": observation.title or existing_values[2] or "",
@@ -459,7 +535,7 @@ def upsert_discovered_listing(
             "currency": observation.currency or existing_values[6] or "",
             "price": price if price is not None else existing_values[7],
             "category_name": observation.category_name or existing_values[8] or "",
-            "category_id": observation.category_id or existing_values[9] or "",
+            "category_id": observation.category_id or existing_values[9] or workflow_category_id,
             "image_url": observation.image_url or existing_values[14] or "",
             "api_model": (
                 observation.api_model if observation.api_model != "unknown" else existing_values[10] or "unknown"
@@ -554,7 +630,7 @@ def upsert_discovered_listing(
 
 def get_discovered_listing(shop_id: int, ebay_id: str, *, database: str | Path = DATABASE) -> DiscoveredListing | None:
     initialize_discovered_listings_table(database)
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         row = conn.execute(
             _SELECT + " WHERE shopId=? AND ebayId=?",
             (shop_id, str(ebay_id)),
@@ -603,7 +679,7 @@ def list_discovered_listings(
         supplier_host=supplier_host,
         ebay_ids=ebay_ids,
     )
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         total = int(conn.execute("SELECT COUNT(*) FROM ebayDiscoveredListings" + where, params).fetchone()[0])
         rows = conn.execute(
             _SELECT + where + " ORDER BY updated DESC, ebayId DESC LIMIT ? OFFSET ?",
@@ -642,7 +718,7 @@ def list_discovered_listing_ids(
         supplier_host=supplier_host,
         ebay_ids=ebay_ids,
     )
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         rows = conn.execute(
             "SELECT ebayId FROM ebayDiscoveredListings"
             + where
@@ -811,7 +887,7 @@ def backfill_legacy_discovered_listings(
         raise DiscoveredListingError("shop_id must be greater than zero")
     initialize_discovered_listings_table(database)
     counts = {"sellerHubCsv": 0, "apiAudit": 0}
-    with sqlite3.connect(database) as conn:
+    with connect_database(database) as conn:
         manual_rows = []
         if _table_exists(conn, "ebayManualListings"):
             manual_rows = conn.execute(

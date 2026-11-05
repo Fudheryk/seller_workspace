@@ -241,12 +241,96 @@ def test_user_can_refresh_current_ebay_listings_without_a_write(tmp_path, monkey
         headers={"Authorization": "Bearer secret"},
     )
 
-    assert response.status_code == 200
-    payload = response.get_json()
+    assert response.status_code == 202
+    queued = response.get_json()
+    deadline = time.time() + 2
+    payload = None
+    while time.time() < deadline:
+        status_response = app.test_client().get(
+            "/api/shops/listings/refresh",
+            query_string={"shopId": 1, "jobId": queued["jobId"]},
+            headers={"Authorization": "Bearer secret"},
+        )
+        payload = status_response.get_json()
+        if payload["status"] not in {"queued", "running"}:
+            break
+        time.sleep(0.01)
+    assert payload["status"] == "completed"
     assert payload["activeListings"] == 146
     assert payload["removedStaleListings"] == 1
     assert payload["ebayWritePerformed"] is False
     assert [call[0] for call in calls] == ["audit", "persist", "prune", "reconcile"]
+
+
+def test_listing_refresh_reuses_the_active_background_job(tmp_path, monkeypatch):
+    app = _app(tmp_path)
+    monkeypatch.setattr(
+        shop_overview_api_module,
+        "get_shop_connection",
+        lambda *args, **kwargs: SimpleNamespace(account_id=7),
+    )
+
+    class DeferredThread:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def start(self):
+            return None
+
+    monkeypatch.setattr(shop_overview_api_module.threading, "Thread", DeferredThread)
+    client = app.test_client()
+    headers = {"Authorization": "Bearer secret"}
+    first = client.post(
+        "/api/shops/listings/refresh", json={"shopId": 1}, headers=headers
+    )
+    second = client.post(
+        "/api/shops/listings/refresh", json={"shopId": 1}, headers=headers
+    )
+
+    assert first.status_code == 202
+    assert second.status_code == 202
+    assert second.get_json()["jobId"] == first.get_json()["jobId"]
+    assert second.get_json()["alreadyRunning"] is True
+    with sqlite3.connect(app.config["EBAY_LISTING_DATABASE"]) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM ebayListingRefreshJobs"
+        ).fetchone() == (1,)
+    with shop_overview_api_module._ACTIVE_LISTING_REFRESH_LOCK:
+        shop_overview_api_module._ACTIVE_LISTING_REFRESH_JOB_IDS.clear()
+
+
+def test_listing_refresh_exposes_the_actual_background_error(tmp_path, monkeypatch):
+    app = _app(tmp_path)
+    monkeypatch.setattr(
+        shop_overview_api_module,
+        "get_shop_connection",
+        lambda *args, **kwargs: SimpleNamespace(account_id=7),
+    )
+    monkeypatch.setattr(
+        shop_overview_api_module,
+        "audit_shop_seller_listings",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("eBay read timed out")),
+    )
+    client = app.test_client()
+    headers = {"Authorization": "Bearer secret"}
+    queued = client.post(
+        "/api/shops/listings/refresh", json={"shopId": 1}, headers=headers
+    ).get_json()
+    deadline = time.time() + 2
+    payload = None
+    while time.time() < deadline:
+        payload = client.get(
+            "/api/shops/listings/refresh",
+            query_string={"shopId": 1, "jobId": queued["jobId"]},
+            headers=headers,
+        ).get_json()
+        if payload["status"] == "failed":
+            break
+        time.sleep(0.01)
+
+    assert payload["status"] == "failed"
+    assert payload["ok"] is False
+    assert payload["error"] == "eBay read timed out"
 
 
 def test_user_can_sync_price_and_stock_for_selected_listings(tmp_path, monkeypatch):
@@ -285,8 +369,8 @@ def test_user_can_sync_price_and_stock_for_selected_listings(tmp_path, monkeypat
     monkeypatch.setattr(
         ebay_service,
         "update_changed_shop_listings",
-        lambda shop_id, rows, database, progress_callback=None, audit_source=None: (
-            calls.append(("update", list(rows))) or update_result
+        lambda shop_id, rows, database, progress_callback=None, audit_source=None, sync_intent=None: (
+            calls.append(("update", list(rows), sync_intent)) or update_result
         ),
     )
 
@@ -327,7 +411,11 @@ def test_user_can_sync_price_and_stock_for_selected_listings(tmp_path, monkeypat
     assert status_payload["startedAt"].endswith("Z")
     assert status_payload["lastCompletedAt"].endswith("Z")
     assert calls[0] == ("scrape", [42])
-    assert calls[-1] == ("update", [("Revise", "123456789012", 1, 19.99)])
+    assert calls[-1] == (
+        "update",
+        [("Revise", "123456789012", 1, 19.99)],
+        "manual_selected",
+    )
 
 
 def test_manual_sync_reuses_supplier_data_checked_less_than_one_hour_ago(tmp_path):
@@ -601,8 +689,8 @@ def test_bulk_listing_removal_requires_explicit_confirmation_and_returns_item_re
     monkeypatch.setattr(
         shop_overview_api_module,
         "remove_shop_listings",
-        lambda shop_id, item_ids, reason, database: calls.append(
-            (shop_id, item_ids, reason)
+        lambda shop_id, item_ids, reason, operator_comment, database: calls.append(
+            (shop_id, item_ids, reason, operator_comment)
         ) or result,
     )
     client = app.test_client()
@@ -619,6 +707,7 @@ def test_bulk_listing_removal_requires_explicit_confirmation_and_returns_item_re
             "shopId": 1,
             "itemIds": ["111", "222"],
             "reason": "OtherListingError",
+            "operatorComment": "Duplicate listing created by mistake",
             "confirmation": "DELETE",
         },
         headers=headers,
@@ -628,7 +717,7 @@ def test_bulk_listing_removal_requires_explicit_confirmation_and_returns_item_re
     assert response.status_code == 200
     assert response.get_json()["ok"] is False
     assert response.get_json()["endedItemIds"] == ["111"]
-    assert calls == [(1, ["111", "222"], "OtherListingError")]
+    assert calls == [(1, ["111", "222"], "OtherListingError", "Duplicate listing created by mistake")]
 
 
 def test_listing_identifier_resolution_is_scoped_to_the_authorized_shop(tmp_path, monkeypatch):
@@ -909,6 +998,45 @@ def test_web_session_can_access_only_an_authorized_shop(tmp_path):
 
     assert allowed.status_code == 200
     assert denied.status_code == 401
+
+
+def test_system_health_api_is_authenticated_and_not_scoped_to_a_shop(tmp_path, monkeypatch):
+    app = _app(tmp_path)
+    database = app.config["EBAY_LISTING_DATABASE"]
+    create_web_user(
+        "seller@example.com",
+        "a-long-test-password",
+        [1],
+        database=database,
+    )
+    session = authenticate_web_user(
+        "seller@example.com",
+        "a-long-test-password",
+        database=database,
+    )
+    expected = {
+        "scope": "system",
+        "score": 90,
+        "status": "warning",
+        "issueCount": 1,
+        "issues": [],
+        "metrics": {},
+        "scoring": {},
+        "generatedAt": "2026-11-03T00:00:00Z",
+    }
+    monkeypatch.setattr(
+        shop_overview_api_module,
+        "build_system_health",
+        lambda database: expected,
+    )
+    anonymous = app.test_client().get("/api/shops/system/health")
+    client = app.test_client()
+    client.set_cookie("w3line_web_session", session.token, domain="localhost")
+    response = client.get("/api/shops/system/health")
+
+    assert anonymous.status_code == 401
+    assert response.status_code == 200
+    assert response.get_json() == {"ok": True, **expected}
 
 
 def test_review_endpoint_includes_internal_drafts_awaiting_human_review(tmp_path):
@@ -1648,6 +1776,7 @@ def test_listings_availability_filter_uses_supplier_stock_and_unavailable_days(t
     ).get_json()["listings"]
     assert {item["ebayId"] for item in unavailable} == {"222222222222"}
     assert unavailable[0]["supplierAvailable"] is False
+    assert unavailable[0]["sourceCost"]["value"] == "8.0"
     assert unavailable[0]["availableDays"] is None
     assert unavailable[0]["availableAverageDays"] == 9
     assert unavailable[0]["autoStockPredicted"] is False
@@ -1691,6 +1820,22 @@ def test_listings_availability_filter_uses_supplier_stock_and_unavailable_days(t
         "available": False,
         "reason": "supplier_unavailable",
     }
+
+    with sqlite3.connect(database) as conn:
+        conn.execute("INSERT INTO quantities VALUES (4, 'Toujours')")
+        conn.execute("UPDATE listings SET quantityId=4 WHERE productId=43")
+    always_available = client.post(
+        "/api/shops/listings",
+        json={"shopId": 1, "availability": "unavailable"},
+        headers=headers,
+    ).get_json()["listings"][0]
+    assert always_available["stockMode"] == "Toujours"
+    assert always_available["supplierAvailable"] is False
+    assert always_available["autoStockPredicted"] is False
+    assert always_available["targetPrice"] != "9.99"
+    assert always_available["targetPrice"] != always_available["currentPrice"]
+    assert always_available["sourceCost"]["value"] == "8.0"
+    assert always_available["profitEstimate"]["available"] is True
 
     invalid = client.post(
         "/api/shops/listings",

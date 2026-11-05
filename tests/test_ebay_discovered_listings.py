@@ -14,6 +14,7 @@ from projects.seller_workspace.services.ebay.discovered_listings import (
     purge_ended_listing_references,
     backfill_legacy_discovered_listings,
     reconcile_discovered_listing_links,
+    resolve_discovered_listing_category_id,
     upsert_discovered_listing,
 )
 from projects.seller_workspace.services.ebay.listing_protection import POLICY_VIOLATION, protect_listing
@@ -147,6 +148,76 @@ def test_csv_and_api_observations_converge_on_one_listing(tmp_path):
     assert csv_result.created_at > 0
     assert api_result.created_at == csv_result.created_at
     assert csv_result.to_dict()["createdAt"] == csv_result.created_at
+
+
+def _insert_published_workflow_category(database, *, category_id="79657"):
+    with sqlite3.connect(database) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE ebayListingDrafts (
+                id INTEGER PRIMARY KEY, shopId INTEGER NOT NULL,
+                currentSnapshotJson TEXT NOT NULL
+            );
+            CREATE TABLE ebayPendingReviewOffers (
+                listingDraftId INTEGER PRIMARY KEY, listingId TEXT,
+                status TEXT NOT NULL, updated INTEGER NOT NULL
+            );
+            """
+        )
+        conn.execute(
+            "INSERT INTO ebayListingDrafts VALUES (7, 1, ?)",
+            (json.dumps({"category": {"selected_category_id": category_id}}),),
+        )
+        conn.execute(
+            "INSERT INTO ebayPendingReviewOffers VALUES (7, '222', 'PUBLISHED_LIVE', 10)"
+        )
+
+
+def test_inventory_discovery_inherits_category_from_published_workflow(tmp_path):
+    database = _database(tmp_path)
+    _insert_published_workflow_category(database)
+
+    listing = upsert_discovered_listing(
+        DiscoveredListingObservation(
+            1, "EBAY_GB", "222", "api", sku="SKU-UK", api_model="inventory"
+        ),
+        database=database,
+    )
+
+    assert listing.category_id == "79657"
+    with sqlite3.connect(database) as conn:
+        assert conn.execute(
+            "SELECT categoryId FROM ebayDiscoveredListings WHERE shopId=1 AND ebayId='222'"
+        ).fetchone() == ("79657",)
+
+
+def test_missing_discovery_category_is_repaired_from_published_workflow(tmp_path):
+    database = _database(tmp_path)
+    upsert_discovered_listing(
+        DiscoveredListingObservation(1, "EBAY_GB", "222", "api", api_model="inventory"),
+        database=database,
+    )
+    _insert_published_workflow_category(database, category_id="184212")
+
+    assert resolve_discovered_listing_category_id(1, "222", database=database) == "184212"
+    with sqlite3.connect(database) as conn:
+        assert conn.execute(
+            "SELECT categoryId FROM ebayDiscoveredListings WHERE shopId=1 AND ebayId='222'"
+        ).fetchone() == ("184212",)
+
+
+def test_remote_category_remains_authoritative_over_published_workflow(tmp_path):
+    database = _database(tmp_path)
+    _insert_published_workflow_category(database, category_id="79657")
+
+    listing = upsert_discovered_listing(
+        DiscoveredListingObservation(
+            1, "EBAY_GB", "222", "api", category_id="99999", api_model="inventory"
+        ),
+        database=database,
+    )
+
+    assert listing.category_id == "99999"
 
 
 def test_listing_filter_accepts_an_exact_set_of_ebay_ids(tmp_path):
