@@ -50,6 +50,42 @@ def test_performance_period_matches_the_180_day_score_window():
         _period_bounds("2026-05-04", "2026-10-31")
 
 
+def test_current_remote_active_listing_wins_over_an_old_manual_end(tmp_path):
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        _current_active_listing_ids,
+    )
+
+    database = _database(tmp_path)
+    upsert_discovered_listing(
+        _observation(ebay_id="111", remote_state="active"),
+        observed_at=100,
+        database=database,
+    )
+    upsert_discovered_listing(
+        _observation(ebay_id="222", remote_state="active"),
+        observed_at=100,
+        database=database,
+    )
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "CREATE TABLE ebayListingHistory "
+            "(shopId INTEGER, ebayId TEXT, title TEXT, marketplaceId TEXT, "
+            "state TEXT, occurredAt INTEGER)"
+        )
+        conn.executemany(
+            "INSERT INTO ebayListingHistory VALUES (1, ?, '', 'EBAY_GB', 'manual_ended', 200)",
+            (("111",), ("222",)),
+        )
+        conn.execute(
+            "CREATE TABLE ebayListingStartTimes "
+            "(shopId INTEGER, ebayId TEXT, startTime INTEGER, marketplaceId TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO ebayListingStartTimes VALUES (1, '111', 300, 'EBAY_GB')"
+        )
+        assert _current_active_listing_ids(conn, 1) == {"111"}
+
+
 def _observation(**overrides):
     values = dict(
         shop_id=1,

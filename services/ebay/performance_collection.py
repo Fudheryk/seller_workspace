@@ -1137,6 +1137,78 @@ ONLINE_PROVEN = "ONLINE_PROVEN"
 NOT_ONLINE = "NOT_ONLINE"
 EXISTENCE_UNPROVEN = "EXISTENCE_UNPROVEN"
 
+EXISTENCE_REASON_STARTED = "START_TIME_PROVES_ONLINE"
+EXISTENCE_REASON_BEFORE_START = "BEFORE_START_TIME"
+EXISTENCE_REASON_AFTER_CONFIRMED_END = "AFTER_CONFIRMED_END"
+EXISTENCE_REASON_TRAFFIC = "TRAFFIC_PROVES_ONLINE"
+EXISTENCE_REASON_NO_DATED_EVIDENCE = "NO_DATED_EXISTENCE_EVIDENCE"
+
+TRAFFIC_QUALIFICATION_RULE_VERSION = "h2-v1"
+TRAFFIC_UNKNOWN = "unknown"
+TRAFFIC_INFERRED_ZERO = "inferred_zero"
+# G-H2 is deliberately closed: eBay does not document that an omitted listing
+# row means zero activity. Keeping this switch false makes the safe default
+# visible and testable without allowing a collection path to opt in by accident.
+TRAFFIC_INFERRED_ZERO_ENABLED = False
+INFERABLE_TRAFFIC_METRICS = frozenset(TRAFFIC_METRICS.values())
+
+
+def listing_existence_evidence_on_day(
+    day: str,
+    marketplace_id: str,
+    *,
+    published_at: datetime | None,
+    ended_at: datetime | None,
+    end_confirmed: bool = True,
+    end_source: str = "",
+    first_observed_traffic_day: str | None = None,
+) -> dict:
+    """Return a dated existence decision together with its provenance.
+
+    ``ended_at`` only bounds the lifecycle when its source is confirmed. A
+    local detection timestamp or a restriction observation is evidence about
+    what we saw, not an eBay ``EndTime`` and therefore cannot manufacture an
+    exact end of life.
+    """
+
+    zone_name = marketplace_time_zone(marketplace_id)
+    if not zone_name:
+        return {
+            "state": EXISTENCE_UNPROVEN,
+            "reason": EXISTENCE_REASON_NO_DATED_EVIDENCE,
+            "source": "marketplace_timezone_missing",
+        }
+    day_start, day_end = local_day_bounds(date.fromisoformat(day), zone_name)
+    if ended_at is not None and end_confirmed and ended_at < day_start:
+        return {
+            "state": NOT_ONLINE,
+            "reason": EXISTENCE_REASON_AFTER_CONFIRMED_END,
+            "source": str(end_source or "confirmed_end"),
+        }
+    if published_at is not None:
+        if published_at < day_end:
+            return {
+                "state": ONLINE_PROVEN,
+                "reason": EXISTENCE_REASON_STARTED,
+                "source": "start_time",
+            }
+        return {
+            "state": NOT_ONLINE,
+            "reason": EXISTENCE_REASON_BEFORE_START,
+            "source": "start_time",
+        }
+    if first_observed_traffic_day and first_observed_traffic_day <= day:
+        return {
+            "state": ONLINE_PROVEN,
+            "reason": EXISTENCE_REASON_TRAFFIC,
+            "source": "observed_traffic",
+        }
+    return {
+        "state": EXISTENCE_UNPROVEN,
+        "reason": EXISTENCE_REASON_NO_DATED_EVIDENCE,
+        "source": "",
+    }
+
 
 def listing_existence_on_day(
     day: str,
@@ -1144,6 +1216,8 @@ def listing_existence_on_day(
     *,
     published_at: datetime | None,
     ended_at: datetime | None,
+    end_confirmed: bool = True,
+    end_source: str = "",
     first_observed_traffic_day: str | None = None,
 ) -> str:
     """Return the sole dated existence decision used by Performance.
@@ -1153,17 +1227,76 @@ def listing_existence_on_day(
     by that day, but it does not manufacture a publication date for `NOUVEAU`.
     """
 
-    zone_name = marketplace_time_zone(marketplace_id)
-    if not zone_name:
-        return EXISTENCE_UNPROVEN
-    day_start, day_end = local_day_bounds(date.fromisoformat(day), zone_name)
-    if ended_at is not None and ended_at < day_start:
-        return NOT_ONLINE
-    if published_at is not None:
-        return ONLINE_PROVEN if published_at < day_end else NOT_ONLINE
-    if first_observed_traffic_day and first_observed_traffic_day <= day:
-        return ONLINE_PROVEN
-    return EXISTENCE_UNPROVEN
+    return listing_existence_evidence_on_day(
+        day,
+        marketplace_id,
+        published_at=published_at,
+        ended_at=ended_at,
+        end_confirmed=end_confirmed,
+        end_source=end_source,
+        first_observed_traffic_day=first_observed_traffic_day,
+    )["state"]
+
+
+def qualify_traffic_metric(
+    metric: str,
+    *,
+    value,
+    stored_quality: str,
+    listing_present_in_report: bool,
+    civil_day_complete: bool,
+    report_final: bool,
+    all_batches_succeeded: bool,
+    existence_state: str,
+    collection_error: bool = False,
+    rate_limited: bool = False,
+    allow_inferred_zero: bool = TRAFFIC_INFERRED_ZERO_ENABLED,
+) -> dict:
+    """Classify one traffic value without persisting or inventing activity.
+
+    This is the H2 contract. The current gate keeps inferred zeros disabled;
+    callers can still explain why an absence is unknown. The explicit opt-in
+    exists for tests and a later, separately validated activation.
+    """
+
+    base = {
+        "source": "ebay_traffic_report",
+        "ruleVersion": TRAFFIC_QUALIFICATION_RULE_VERSION,
+    }
+    if str(stored_quality or "") == OBSERVED and value is not None:
+        return {**base, "quality": OBSERVED, "value": value, "reason": "explicit_value"}
+    if metric not in INFERABLE_TRAFFIC_METRICS:
+        return {**base, "quality": TRAFFIC_UNKNOWN, "value": None, "reason": "metric_not_inferable"}
+    if listing_present_in_report:
+        return {**base, "quality": TRAFFIC_UNKNOWN, "value": None, "reason": "field_missing"}
+    if not allow_inferred_zero:
+        return {**base, "quality": TRAFFIC_UNKNOWN, "value": None, "reason": "zero_inference_disabled"}
+    requirements = (
+        civil_day_complete,
+        report_final,
+        all_batches_succeeded,
+        existence_state == ONLINE_PROVEN,
+        not collection_error,
+        not rate_limited,
+    )
+    if not all(requirements):
+        return {**base, "quality": TRAFFIC_UNKNOWN, "value": None, "reason": "proof_incomplete"}
+    return {
+        **base,
+        "quality": TRAFFIC_INFERRED_ZERO,
+        "value": 0,
+        "reason": "complete_report_omission",
+    }
+
+
+def traffic_qualification_may_replace(existing_quality: str, new_quality: str) -> bool:
+    """Observed data is immutable with respect to weaker qualifications."""
+
+    if str(existing_quality or "") == OBSERVED:
+        return str(new_quality or "") == OBSERVED
+    if str(existing_quality or "") == TRAFFIC_INFERRED_ZERO:
+        return str(new_quality or "") in {OBSERVED, TRAFFIC_INFERRED_ZERO}
+    return str(new_quality or "") in {OBSERVED, TRAFFIC_INFERRED_ZERO, TRAFFIC_UNKNOWN}
 
 
 def _listing_presence(conn, shop_id: int, ebay_id: str, marketplace_id: str, *, active: bool):
@@ -1771,7 +1904,9 @@ def _listing_eligibility_context(conn, shop_id: int) -> tuple[dict, dict, dict]:
     ):
         moment = _utc_moment(occurred)
         key = str(ebay_id)
-        if moment is not None and str(state or "") in {"manual_ended", "restricted"}:
+        # A restriction is not an eBay EndTime. Only the explicit application
+        # end workflow is a confirmed lifecycle bound here.
+        if moment is not None and str(state or "") == "manual_ended":
             previous = ends.get(key)
             if previous is None or moment < previous:
                 ends[key] = moment
@@ -1808,6 +1943,26 @@ def _listing_eligibility_context(conn, shop_id: int) -> tuple[dict, dict, dict]:
         if previous is None or moment < previous:
             ends[key] = moment
     starts: dict[str, datetime] = {}
+
+    def keep_lifecycle_start(item_id: str, moment: datetime) -> None:
+        """Keep the start of the lifecycle that is relevant to the projection.
+
+        Without a known end, the earliest trustworthy start describes the
+        listing. After a confirmed end, an active projection requires a new
+        start strictly after that end; older publication evidence belongs to
+        the completed lifecycle.
+        """
+
+        item = catalog.get(item_id)
+        if item is None:
+            return
+        confirmed_end = ends.get(item_id)
+        if item.get("active") and confirmed_end is not None and moment <= confirmed_end:
+            return
+        previous = starts.get(item_id)
+        if previous is None or moment < previous:
+            starts[item_id] = moment
+
     for ebay_id, start_time, marketplace_id in _optional_rows(
         conn,
         "SELECT ebayId, startTime, marketplaceId FROM ebayListingStartTimes WHERE shopId=?",
@@ -1817,7 +1972,7 @@ def _listing_eligibility_context(conn, shop_id: int) -> tuple[dict, dict, dict]:
         item = catalog.get(str(ebay_id))
         if moment is None or item is None or str(marketplace_id or "") != item["marketplaceId"]:
             continue
-        starts[str(ebay_id)] = moment
+        keep_lifecycle_start(str(ebay_id), moment)
     for created, marketplace_id, details in _optional_rows(
         conn,
         """
@@ -1834,9 +1989,7 @@ def _listing_eligibility_context(conn, shop_id: int) -> tuple[dict, dict, dict]:
         moment = _utc_moment(created)
         if item is None or moment is None or str(marketplace_id or "") != item["marketplaceId"]:
             continue
-        previous = starts.get(item_id)
-        if previous is None or moment < previous:
-            starts[item_id] = moment
+        keep_lifecycle_start(item_id, moment)
     for ebay_id, marketplace_id, published_at in _optional_rows(
         conn,
         """
@@ -1851,14 +2004,17 @@ def _listing_eligibility_context(conn, shop_id: int) -> tuple[dict, dict, dict]:
         moment = _utc_moment(published_at)
         if item is None or moment is None or str(marketplace_id or "") != item["marketplaceId"]:
             continue
-        previous = starts.get(str(ebay_id))
-        if previous is None or moment < previous:
-            starts[str(ebay_id)] = moment
+        keep_lifecycle_start(str(ebay_id), moment)
     return catalog, ends, starts
 
 
 def _current_active_listing_ids(conn, shop_id: int) -> set[str]:
-    """Current Performance scope: remotely active and never manually ended."""
+    """Current Performance scope follows the current remote projection.
+
+    A prior manual end belongs to an earlier lifecycle. If eBay reports the
+    same item active again, that current evidence wins and avoids excluding a
+    legitimate relist forever.
+    """
 
     active = {
         str(row[0])
@@ -1869,26 +2025,80 @@ def _current_active_listing_ids(conn, shop_id: int) -> set[str]:
             (int(shop_id),),
         )
     }
-    manually_ended = {
-        str(row[0])
-        for row in _optional_rows(
-            conn,
-            """SELECT ebayId FROM ebayListingHistory
-               WHERE shopId=? AND state='manual_ended'""",
-            (int(shop_id),),
+    confirmed_ends: dict[str, datetime] = {}
+
+    def keep_latest_end(item_id: object, raw_moment: object) -> None:
+        key = str(item_id or "")
+        moment = _utc_moment(raw_moment)
+        if not key or moment is None:
+            return
+        previous = confirmed_ends.get(key)
+        if previous is None or moment > previous:
+            confirmed_ends[key] = moment
+
+    for item_id, raw_moment in _optional_rows(
+        conn,
+        """SELECT ebayId, occurredAt FROM ebayListingHistory
+           WHERE shopId=? AND state='manual_ended'""",
+        (int(shop_id),),
+    ):
+        keep_latest_end(item_id, raw_moment)
+    for item_id, raw_moment in _optional_rows(
+        conn,
+        """SELECT subjectId, created FROM ebayActivityEvents
+           WHERE shopId=? AND action='listing_ended_by_seller'""",
+        (int(shop_id),),
+    ):
+        keep_latest_end(item_id, raw_moment)
+
+    lifecycle_starts: dict[str, datetime] = {}
+
+    def keep_latest_start(item_id: object, raw_moment: object) -> None:
+        key = str(item_id or "")
+        moment = _utc_moment(raw_moment)
+        if key not in active or moment is None:
+            return
+        previous = lifecycle_starts.get(key)
+        if previous is None or moment > previous:
+            lifecycle_starts[key] = moment
+
+    for item_id, raw_moment in _optional_rows(
+        conn,
+        "SELECT ebayId, startTime FROM ebayListingStartTimes WHERE shopId=?",
+        (int(shop_id),),
+    ):
+        keep_latest_start(item_id, raw_moment)
+    for raw_moment, details in _optional_rows(
+        conn,
+        """SELECT created, detailsJson FROM ebayActivityEvents
+           WHERE shopId=? AND action IN ('published_live', 'published_out_of_stock')""",
+        (int(shop_id),),
+    ):
+        try:
+            item_id = json.loads(details or "{}").get("listingId")
+        except json.JSONDecodeError:
+            continue
+        keep_latest_start(item_id, raw_moment)
+    for item_id, raw_moment in _optional_rows(
+        conn,
+        """SELECT offer.listingId, offer.publishedAt
+           FROM ebayPendingReviewOffers AS offer
+           JOIN shopEbayAccounts AS account
+             ON account.ebayAccountId=offer.ebayAccountId
+           WHERE account.shopId=? AND offer.listingId!=''""",
+        (int(shop_id),),
+    ):
+        keep_latest_start(item_id, raw_moment)
+
+    return {
+        item_id
+        for item_id in active
+        if item_id not in confirmed_ends
+        or (
+            item_id in lifecycle_starts
+            and lifecycle_starts[item_id] > confirmed_ends[item_id]
         )
     }
-    manually_ended.update(
-        str(row[0])
-        for row in _optional_rows(
-            conn,
-            """SELECT DISTINCT subjectId FROM ebayActivityEvents
-               WHERE shopId=? AND action='listing_ended_by_seller'""",
-            (int(shop_id),),
-        )
-        if row[0]
-    )
-    return active - manually_ended
 
 
 def _listing_day_signals(conn, shop_id: int, days: list[str]) -> tuple[dict, dict, dict]:

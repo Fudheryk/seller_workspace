@@ -404,6 +404,120 @@ def test_listing_existence_uses_only_reliable_dated_evidence():
     ) == ONLINE_PROVEN
 
 
+def test_listing_existence_keeps_midday_boundaries_and_ignores_unconfirmed_end():
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        EXISTENCE_REASON_AFTER_CONFIRMED_END,
+        EXISTENCE_REASON_STARTED,
+        NOT_ONLINE,
+        ONLINE_PROVEN,
+        listing_existence_evidence_on_day,
+    )
+
+    published = datetime(2026, 10, 9, 18, tzinfo=timezone.utc)
+    ended = datetime(2026, 10, 10, 10, tzinfo=timezone.utc)
+    publication_day = listing_existence_evidence_on_day(
+        "2026-10-09", "EBAY_DE", published_at=published, ended_at=None
+    )
+    end_day = listing_existence_evidence_on_day(
+        "2026-10-10", "EBAY_DE", published_at=published, ended_at=ended,
+        end_source="application_end",
+    )
+    after_end = listing_existence_evidence_on_day(
+        "2026-10-11", "EBAY_DE", published_at=published, ended_at=ended,
+        end_source="application_end",
+    )
+    local_detection_only = listing_existence_evidence_on_day(
+        "2026-10-11", "EBAY_DE", published_at=published, ended_at=ended,
+        end_confirmed=False, end_source="local_detection",
+    )
+
+    assert publication_day["state"] == ONLINE_PROVEN
+    assert publication_day["reason"] == EXISTENCE_REASON_STARTED
+    assert end_day["state"] == ONLINE_PROVEN
+    assert after_end == {
+        "state": NOT_ONLINE,
+        "reason": EXISTENCE_REASON_AFTER_CONFIRMED_END,
+        "source": "application_end",
+    }
+    assert local_detection_only["state"] == ONLINE_PROVEN
+
+
+def test_h2_traffic_qualification_is_safe_by_default_and_versioned():
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        IMPRESSIONS,
+        OBSERVED,
+        ONLINE_PROVEN,
+        TRAFFIC_INFERRED_ZERO,
+        TRAFFIC_QUALIFICATION_RULE_VERSION,
+        TRAFFIC_UNKNOWN,
+        UNITS_SOLD,
+        qualify_traffic_metric,
+        traffic_qualification_may_replace,
+    )
+
+    common = dict(
+        value=None,
+        stored_quality="missing",
+        listing_present_in_report=False,
+        civil_day_complete=True,
+        report_final=True,
+        all_batches_succeeded=True,
+        existence_state=ONLINE_PROVEN,
+    )
+    disabled = qualify_traffic_metric(IMPRESSIONS, **common)
+    explicitly_proven = qualify_traffic_metric(
+        IMPRESSIONS, **common, allow_inferred_zero=True
+    )
+    sale = qualify_traffic_metric(
+        UNITS_SOLD, **common, allow_inferred_zero=True
+    )
+    partial_field = qualify_traffic_metric(
+        IMPRESSIONS,
+        **{**common, "listing_present_in_report": True},
+        allow_inferred_zero=True,
+    )
+    observed = qualify_traffic_metric(
+        IMPRESSIONS,
+        **{**common, "value": 0, "stored_quality": OBSERVED},
+    )
+
+    assert disabled["quality"] == TRAFFIC_UNKNOWN
+    assert disabled["reason"] == "zero_inference_disabled"
+    assert disabled["ruleVersion"] == TRAFFIC_QUALIFICATION_RULE_VERSION
+    assert explicitly_proven["quality"] == TRAFFIC_INFERRED_ZERO
+    assert explicitly_proven["value"] == 0
+    assert sale["quality"] == TRAFFIC_UNKNOWN
+    assert sale["reason"] == "metric_not_inferable"
+    assert partial_field["reason"] == "field_missing"
+    assert observed["quality"] == OBSERVED
+    assert observed["value"] == 0
+    assert not traffic_qualification_may_replace(OBSERVED, TRAFFIC_INFERRED_ZERO)
+    assert traffic_qualification_may_replace(TRAFFIC_INFERRED_ZERO, OBSERVED)
+
+
+def test_h2_traffic_qualification_requires_every_proof_for_inference():
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        IMPRESSIONS,
+        ONLINE_PROVEN,
+        TRAFFIC_UNKNOWN,
+        qualify_traffic_metric,
+    )
+
+    result = qualify_traffic_metric(
+        IMPRESSIONS,
+        value=None,
+        stored_quality="missing",
+        listing_present_in_report=False,
+        civil_day_complete=True,
+        report_final=True,
+        all_batches_succeeded=False,
+        existence_state=ONLINE_PROVEN,
+        allow_inferred_zero=True,
+    )
+    assert result["quality"] == TRAFFIC_UNKNOWN
+    assert result["reason"] == "proof_incomplete"
+
+
 def test_new_status_uses_listing_age_not_measurement_window_length():
     old_listing = _record(20, activeDays=180, windowDaysUsed=7)
     recent_listing = _record(21, activeDays=20, windowDaysUsed=20)
