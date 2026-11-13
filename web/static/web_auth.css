@@ -820,6 +820,48 @@ summary.performance-quality { cursor: pointer; }
 .aspects-page .page-heading .secondary-button { width: auto; min-height: 44px; margin: 0; }
 .performance-heading-actions { display: flex; gap: 8px; align-items: center; }
 .performance-heading-actions .secondary-button:disabled { opacity: .55; cursor: default; }
+.sales-main { display: grid; align-content: start; gap: 20px; }
+.sales-main .page-heading { margin-bottom: 0; }
+.sales-main .page-heading .secondary-button { width: auto; min-height: 44px; margin: 0; }
+.sales-filter-card {
+  display: grid;
+  grid-template-columns: minmax(210px, 1.2fr) minmax(190px, 1fr) minmax(150px, .7fr) minmax(130px, .6fr);
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid #dce3f0;
+  border-radius: 12px;
+  background: #fff;
+}
+.sales-filter-card label { display: grid; gap: 7px; margin: 0; color: #5f6d87; font-size: .76rem; font-weight: 750; }
+.sales-filter-card select { width: 100%; min-width: 0; min-height: 44px; padding: 0 36px 0 12px; border: 1px solid #ccd6e7; border-radius: 8px; color: #101936; background: #fff; }
+.sales-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.sales-summary-grid article { display: grid; gap: 7px; min-height: 112px; padding: 18px 20px; border: 1px solid #dce3f0; border-radius: 11px; background: #fff; }
+.sales-summary-grid span { color: #64708c; font-size: .82rem; }
+.sales-summary-grid strong { color: #10182f; font-size: 1.55rem; font-variant-numeric: tabular-nums; }
+.sales-summary-grid small { color: #748099; font-size: .72rem; line-height: 1.4; }
+.sales-table-card { overflow: hidden; border: 1px solid #dce3f0; border-radius: 12px; background: #fff; }
+.sales-table-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; padding: 19px 20px 10px; }
+.sales-table-heading h2 { margin: 0; font-size: 1.1rem; }
+.sales-table-heading p { margin: 5px 0 0; font-size: .82rem; }
+.sales-table-card .table-scroll { max-height: calc(100vh - 440px); min-height: 240px; overflow: auto; }
+.sales-table { width: 100%; min-width: 1650px; border-collapse: collapse; }
+.sales-table th { position: sticky; z-index: 2; top: 0; padding: 11px 12px; border-bottom: 1px solid #dce3f0; color: #56617a; background: #f7f9fd; font-size: .74rem; text-align: left; white-space: nowrap; }
+.sales-table td { padding: 12px; border-bottom: 1px solid #e7ebf3; color: #24314d; font-size: .8rem; vertical-align: top; }
+.sales-table tbody tr:hover td { background: #f7faff; }
+.sales-table td small { display: block; margin-top: 3px; color: #768199; font-size: .68rem; }
+.sales-product-link { display: flex; align-items: flex-start; gap: 10px; max-width: 360px; color: #10182f; text-decoration: none; }
+.sales-product-link img { width: 48px; height: 48px; flex: 0 0 auto; object-fit: contain; border: 1px solid #e0e6ef; border-radius: 7px; background: #fff; }
+.sales-product-link span { min-width: 0; }
+.sales-product-link strong { display: -webkit-box; overflow: hidden; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.sales-product-link:hover strong, .sales-product-link:focus-visible strong { color: #1457e6; text-decoration: underline; }
+.sales-shop-cell { white-space: pre-line; }
+.sales-number { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sales-state { display: inline-flex; padding: 4px 8px; border-radius: 999px; color: #52607a; background: #edf1f6; font-size: .68rem; font-weight: 800; white-space: nowrap; }
+.sales-state.fulfilled, .sales-state.paid { color: #087443; background: #e4f8ed; }
+.sales-state.refunded { color: #8a5a00; background: #fff4d6; }
+.sales-state.cancelled { color: #a42620; background: #ffebe9; }
+.sales-table-card > .pagination { margin: 0; padding: 14px 20px; }
+.sales-table-card > .empty-state { margin: 0; }
 .aspects-page .aspect-metrics { margin-top: 26px; }
 .activity-tools input, .activity-tools select { min-height: 48px; padding: 0 14px; border: 1px solid #ccd6e7; border-radius: 8px; background: #fff; }
 .activity-tools .secondary-button { width: auto; min-height: 48px; margin: 0; padding: 0 13px; white-space: nowrap; }
@@ -1121,6 +1163,11 @@ a.is-loading::after,
   .overview-secondary-grid { grid-template-columns: 1fr; }
   .onboarding-columns { grid-template-columns: 1fr; }
   .onboarding-checklist-panel { position: static; }
+  .sales-filter-card { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 620px) {
+  .sales-filter-card { grid-template-columns: 1fr; }
 }
 .settings-page { max-width: 1180px; }
 .settings-grid { align-items: start; }

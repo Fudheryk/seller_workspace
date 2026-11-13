@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import os
 import re
 import time
 from pathlib import Path
@@ -81,10 +82,28 @@ _RISK_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _ADMIN_CHECK_SECONDS = 86400
-_ROTATING_SAMPLE_SIZE = 20
+_DEFAULT_ADMIN_CHECK_DAILY_LIMIT = 100
 
 
-def _planned_get_item_checks(shop_id: int, remote, *, now: int, database) -> set[str]:
+def _admin_check_daily_limit() -> int:
+    try:
+        configured = int(os.environ.get(
+            "EBAY_LISTING_ADMIN_CHECK_DAILY_LIMIT",
+            str(_DEFAULT_ADMIN_CHECK_DAILY_LIMIT),
+        ))
+    except ValueError:
+        configured = _DEFAULT_ADMIN_CHECK_DAILY_LIMIT
+    return min(max(configured, 0), 1000)
+
+
+def _planned_get_item_checks(
+    shop_id: int,
+    remote,
+    *,
+    missing_item_ids=(),
+    now: int,
+    database,
+) -> set[str]:
     with connect_database(database) as conn:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS ebayListingAdministrativeChecks (
@@ -94,13 +113,42 @@ def _planned_get_item_checks(shop_id: int, remote, *, now: int, database) -> set
         checked = {str(row[0]): int(row[1]) for row in conn.execute(
             "SELECT ebayId, lastCheckedAt FROM ebayListingAdministrativeChecks WHERE shopId=?", (int(shop_id),)
         )}
-    due = [item for item in remote if now - checked.get(str(item.item_id), 0) >= _ADMIN_CHECK_SECONDS]
-    risky = [item for item in due if _RISK_PATTERN.search(str(item.title or ""))]
+    remote_by_id = {str(item.item_id): item for item in remote}
+    missing_ids = sorted({str(item_id) for item_id in missing_item_ids} - set(remote_by_id))
+    due_missing = [
+        item_id
+        for item_id in missing_ids
+        if now - checked.get(item_id, 0) >= _ADMIN_CHECK_SECONDS
+    ]
+    due = [
+        item
+        for item in remote_by_id.values()
+        if now - checked.get(str(item.item_id), 0) >= _ADMIN_CHECK_SECONDS
+    ]
+    checked_during_window = sum(
+        1 for last_checked in checked.values()
+        if now - last_checked < _ADMIN_CHECK_SECONDS
+    )
+    available = max(0, _admin_check_daily_limit() - checked_during_window)
+    if available <= 0:
+        return set()
+    ordering = lambda item: (checked.get(str(item.item_id), 0), str(item.item_id))
+    risky = sorted(
+        (item for item in due if _RISK_PATTERN.search(str(item.title or ""))),
+        key=ordering,
+    )
+    risky_ids = {str(item.item_id) for item in risky}
     remainder = sorted(
-        (item for item in due if item not in risky),
-        key=lambda item: (checked.get(str(item.item_id), 0), str(item.item_id)),
-    )[:_ROTATING_SAMPLE_SIZE]
-    return {str(item.item_id) for item in (*risky, *remainder)}
+        (item for item in due if str(item.item_id) not in risky_ids),
+        key=ordering,
+    )
+    # Confirm disappearances before rotating ordinary active-list checks.  A
+    # missing Item ID otherwise cannot enter the active-only candidate set and
+    # would remain ``missing_unconfirmed`` indefinitely.
+    selected_missing = due_missing[:available]
+    remaining = available - len(selected_missing)
+    selected_active = [str(item.item_id) for item in (*risky, *remainder)[:remaining]]
+    return set((*selected_missing, *selected_active))
 
 
 def _remember_admin_check(shop_id: int, ebay_id: str, result: str, *, now: int, database) -> None:
@@ -160,10 +208,6 @@ def audit_shop_seller_listings(
         else trading.get_active_listings()
     )
     audit_now = int(time.time())
-    planned_checks = (
-        _planned_get_item_checks(shop_id, remote, now=audit_now, database=database)
-        if callable(seller_hub_reader) else set()
-    )
     local = {
         route.ebay_id: route
         for route in get_shop_listing_routes(shop_id, database=database)
@@ -273,10 +317,19 @@ def audit_shop_seller_listings(
                 sku=str(sku),
             ),
         )
+    remote_ids = {listing.item_id for listing in remote}
+    planned_checks = (
+        _planned_get_item_checks(
+            shop_id,
+            remote,
+            missing_item_ids=(ebay_id for ebay_id in local if ebay_id not in remote_ids),
+            now=audit_now,
+            database=database,
+        )
+        if callable(seller_hub_reader) else set()
+    )
     entries = []
-    remote_ids = set()
     for listing in remote:
-        remote_ids.add(listing.item_id)
         route = local.get(listing.item_id)
         state = "new" if route is None else "known"
         api_model = "unknown" if route is None else route.api_model
@@ -309,6 +362,8 @@ def audit_shop_seller_listings(
         direct_restriction = bool(
             getattr(listing, "admin_ended", False)
             or getattr(listing, "listing_on_hold", False)
+            or str(getattr(listing, "policy_id", "") or "").strip()
+            or str(getattr(listing, "policy_text", "") or "").strip()
             or str(getattr(listing, "listing_status", "")).strip().casefold() in {"ended", "completed"}
         )
         if direct_restriction:

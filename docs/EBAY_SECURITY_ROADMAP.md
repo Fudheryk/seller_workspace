@@ -232,8 +232,8 @@ E-mail : date, objet, texte intégral
   - **Terminé quand :** livré. Backfill local de 12 retirées et 2 corrigeables.
 - [x] **S1-03 [P0]** Exclusion des restrictions actives du score de performance
   - **Terminé quand :** livré. Aucun score, percentile, goulot ni `REVIEW_CANDIDATE` sur une restriction active.
-- [ ] **S1-04 [P0]** Plafond de rotation `GetItem` configurable, défaut 100 par jour
-  - **Terminé quand :** constante documentée, délai de couverture complète du catalogue chiffré (907 annonces ≈ 9 jours à 100 par jour, plus 53 à risque chaque jour), coût en appels Trading rapporté au plafond de 5 000 par jour.
+- [x] **S1-04 [P0]** Plafond de rotation `GetItem` configurable, défaut 100 par fenêtre glissante de 24 heures
+  - **Terminé quand :** livré dans `listing_audit.py`. Variable `EBAY_LISTING_ADMIN_CHECK_DAILY_LIMIT` (défaut 100, bornée de 0 à 1 000), annonces à risque prioritaires dans le même budget, puis annonces les plus anciennes. À 100 appels par jour, 907 annonces sont couvertes en environ 10 jours au premier cycle, soit au plus 2 % du plafond Trading de 5 000 appels par jour. Test de non-dépassement du budget sur deux audits rapprochés.
 - [ ] **S1-05 [P0]** Population à risque calculée à l'exécution
   - **Terminé quand :** les familles viennent des restrictions connues (titres, catégories), pas d'une liste en dur. Une nouvelle restriction élargit la population au passage suivant. Test à l'appui.
 - [ ] **S1-06 [P1]** Couverture de détection visible : date du dernier `GetItem` par annonce

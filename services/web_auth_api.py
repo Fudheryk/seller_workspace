@@ -192,6 +192,25 @@ def performance_page(shop_id: int):
     return render_template("web_performance.html", user=user, shop_id=shop_id, shop_name=_display_shop_name(shop_id))
 
 
+@web_auth_api.get("/shops/<int:shop_id>/sales")
+def sales_page(shop_id: int):
+    user = current_request_web_user()
+    if user is None:
+        return redirect(url_for("web_auth_api.login_page"), code=302)
+    if shop_id not in user.shop_ids:
+        return render_template("web_forbidden.html", user=user), 403
+    return render_template(
+        "web_sales.html",
+        user=user,
+        shop_id=shop_id,
+        shop_name=_display_shop_name(shop_id),
+        shops=[
+            {"shop_id": allowed_shop_id, "name": _display_shop_name(allowed_shop_id)}
+            for allowed_shop_id in user.shop_ids
+        ],
+    )
+
+
 @web_auth_api.get("/shops/<int:shop_id>/alerts")
 def alerts_page(shop_id: int):
     user = current_request_web_user()

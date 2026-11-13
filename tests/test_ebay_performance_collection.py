@@ -729,21 +729,21 @@ def test_cancelled_order_is_kept_and_does_not_count_as_a_sale(tmp_path):
         net = conn.execute(
             "SELECT value, quality FROM ebayListingDailyMetricsVertical WHERE metric='units_net'"
         ).fetchone()
-        fees = conn.execute(
-            "SELECT COUNT(*) FROM ebayListingDailyMetricsVertical WHERE metric='selling_fee'"
-        ).fetchone()[0]
+        fee = conn.execute(
+            "SELECT value, quality FROM ebayListingDailyMetricsVertical WHERE metric='selling_fee'"
+        ).fetchone()
     assert line[:3] == ("2026-10-09T21:30:00.000Z", "EBAY_DE", "CANCELED")
     assert str(line[3]) == "0"
     assert line[4] == 11
     assert units == ("1", "observed")
     assert net == ("0", "observed")
-    assert fees == 0
+    assert fee == (None, "missing")
 
 
 def _sale(
     order_id, day, ebay_id, amount, *,
     quantity=1, payment="PAID", fulfillment="FULFILLED", cancel="NONE_REQUESTED",
-    refunds=None, currency="EUR", line_id="L1",
+    refunds=None, currency="EUR", line_id="L1", marketplace_fee=None,
 ):
     item = {
         "lineItemId": line_id,
@@ -753,7 +753,7 @@ def _sale(
     }
     if refunds is not None:
         item["refunds"] = refunds
-    return {
+    order = {
         "orderId": order_id,
         "creationDate": f"{day}T21:30:00.000Z",
         "orderPaymentStatus": payment,
@@ -761,6 +761,36 @@ def _sale(
         "cancelStatus": {"cancelState": cancel},
         "lineItems": [item],
     }
+    if marketplace_fee is not None:
+        order["totalMarketplaceFee"] = {"value": marketplace_fee, "currency": currency}
+    return order
+
+
+def test_coupon_keeps_gross_and_stores_discounted_net_once(tmp_path):
+    database = _database(tmp_path)
+    sale = _sale("coupon-order", "2026-11-04", "111", "100.00", currency="GBP")
+    sale["lineItems"][0].update({
+        "discountedLineItemCost": {"value": "95.00", "currency": "GBP"},
+        "appliedPromotions": [{
+            "promotionId": "coupon-5",
+            "description": "5% off with coupon",
+            "discountAmount": {"value": "5.00", "currency": "GBP"},
+        }],
+    })
+
+    store_orders(11, "2026-11-04", [sale], updated=1, database=database)
+    store_orders(11, "2026-11-04", [sale], updated=2, database=database)
+
+    with sqlite3.connect(database) as conn:
+        line = conn.execute(
+            "SELECT amount, discountAmount, promotionCount, effectiveAmount FROM ebayOrderLines"
+        ).fetchone()
+        metrics = dict(conn.execute(
+            "SELECT metric, value FROM ebayListingDailyMetricsVertical"
+        ).fetchall())
+    assert line == ("100.00", "5.00", 1, "95.00")
+    assert metrics["sales_amount"] == "100.00"
+    assert metrics["sales_net"] == "95.00"
 
 
 def test_late_refund_keeps_the_sale_on_its_original_day(tmp_path):
@@ -785,6 +815,7 @@ def test_late_refund_keeps_the_sale_on_its_original_day(tmp_path):
     assert metrics["sales_amount"] == "87.58"
     assert metrics["units_net"] == "1"
     assert metrics["sales_net"] == "0.00"
+    assert metrics["refund_amount"] == "87.58"
     assert later == 0
     assert lines == 1
     assert refund == ("R-29", "2026-10-29T08:15:00.000Z", "87.58")
@@ -815,6 +846,7 @@ def test_partial_then_complementary_refund_is_not_counted_twice(tmp_path):
     assert metrics["sales_amount"] == "87.58"
     assert metrics["units_net"] == "1"
     assert metrics["sales_net"] == "57.58"
+    assert metrics["refund_amount"] == "30.00"
 
 
 def test_full_money_refund_does_not_invent_a_returned_quantity(tmp_path):
@@ -845,9 +877,13 @@ def test_full_money_refund_does_not_invent_a_returned_quantity(tmp_path):
     assert rows["111"]["units_net"] == "1"
     assert rows["111"]["sales_amount"] == "87.58"
     assert rows["111"]["sales_net"] == "0.00"
+    assert rows["111"]["refund_amount"] == "87.58"
+    assert rows["111"]["units_refunded"] is None
     assert rows["222"]["units_sold"] == "1"
     assert rows["222"]["units_net"] == "0"
     assert rows["222"]["sales_net"] == "0.00"
+    assert rows["222"]["units_refunded"] == "1"
+    assert rows["222"]["refund_amount"] == "87.58"
 
 
 def test_fulfilled_order_older_than_thirteen_days_is_still_reread(tmp_path):
@@ -955,6 +991,7 @@ def test_proven_capabilities_name_an_absence_without_calling_ebay(tmp_path):
     from projects.seller_workspace.services.ebay.performance_collection import (
         describe_proven_capabilities,
         initialize_performance_collection,
+        store_orders,
     )
 
     database = _database(tmp_path)
@@ -981,6 +1018,42 @@ def test_proven_capabilities_name_an_absence_without_calling_ebay(tmp_path):
     assert "CP08" in filled["ads"]["explanation"]
     assert filled["fees"]["state"] == "unverified"
     assert "Non collecté" in filled["fees"]["explanation"]
+
+    store_orders(
+        1,
+        "2026-11-06",
+        [{
+            "orderId": "order-refund",
+            "creationDate": "2026-11-06T10:00:00Z",
+            "orderPaymentStatus": "FULLY_REFUNDED",
+            "orderFulfillmentStatus": "FULFILLED",
+            "cancelStatus": {"cancelState": "NONE_REQUESTED"},
+            "totalMarketplaceFee": {"value": "3.20", "currency": "EUR"},
+            "paymentSummary": {
+                "refunds": [{
+                    "refundId": "refund-1",
+                    "refundDate": "2026-11-07T10:00:00Z",
+                    "amount": {"value": "19.99", "currency": "EUR"},
+                }],
+            },
+            "lineItems": [{
+                "lineItemId": "line-1",
+                "legacyItemId": "111",
+                "quantity": 1,
+                "lineItemCost": {"value": "19.99", "currency": "EUR"},
+            }],
+        }],
+        updated=1,
+        database=database,
+    )
+    financial = {
+        item["id"]: item
+        for item in describe_proven_capabilities(1, database=database)["items"]
+    }
+    assert financial["refunds"]["state"] == "proven"
+    assert "projetée(s) dans Performance" in financial["refunds"]["explanation"]
+    assert financial["fees"]["state"] == "proven"
+    assert "selling_fee" in financial["fees"]["explanation"]
 
 
 def test_day_denominator_counts_listings_eligible_on_the_displayed_day(tmp_path):
@@ -1110,15 +1183,17 @@ def test_refund_columns_stay_missing_and_cancellation_stays_separate(tmp_path):
 
     from projects.seller_workspace.services.ebay.performance_collection import (
         list_shop_day_performance,
+        list_shop_period_performance,
         listing_month_performance,
     )
 
     database = _database(tmp_path)
+    discovered_at = int(datetime(2026, 10, 1, tzinfo=timezone.utc).timestamp())
     upsert_discovered_listing(
-        _observation(ebay_id="111", marketplace_id="EBAY_DE", currency="EUR"), observed_at=1, database=database
+        _observation(ebay_id="111", marketplace_id="EBAY_DE", currency="EUR"), observed_at=discovered_at, database=database
     )
     upsert_discovered_listing(
-        _observation(ebay_id="222", marketplace_id="EBAY_US", title="US", currency="USD"), observed_at=1, database=database
+        _observation(ebay_id="222", marketplace_id="EBAY_DE", title="Autre", currency="EUR"), observed_at=discovered_at, database=database
     )
     store_orders(
         1, "2026-10-09",
@@ -1128,11 +1203,20 @@ def test_refund_columns_stay_missing_and_cancellation_stays_separate(tmp_path):
     store_orders(
         1, "2026-10-09",
         [_sale(
-            "09-00002-00002", "2026-10-09", "222", "20.00", currency="USD", line_id="L2",
-            refunds=[{"refundId": "R1", "amount": {"value": "5.00", "currency": "USD"}}],
+            "09-00002-00002", "2026-10-09", "222", "20.00", currency="EUR", line_id="L2",
+            marketplace_fee="2.50",
+            refunds=[{"refundId": "R1", "amount": {"value": "5.00", "currency": "EUR"}}],
         )],
         updated=12, database=database,
     )
+    with sqlite3.connect(database) as conn:
+        for ebay_id in ("111", "222"):
+            _metric(conn, ebay_id, "2026-10-09", "impressions", "0", source="ebay_analytics")
+        conn.execute(
+            """INSERT INTO ebayListingTrafficDays
+               (shopId, marketplaceId, day, timeZone, periodStart, periodEnd, status, updated)
+               VALUES (1, 'EBAY_DE', '2026-10-09', 'Europe/Berlin', '', '', 'validated', 12)"""
+        )
     moment = datetime(2026, 10, 11, 8, 0, tzinfo=timezone.utc)
     page = list_shop_day_performance(1, day="2026-10-09", database=database, now=moment)
     by_id = {row["ebayId"]: row for row in page["rows"]}
@@ -1140,13 +1224,22 @@ def test_refund_columns_stay_missing_and_cancellation_stays_separate(tmp_path):
     assert by_id["111"]["unitsNet"]["label"] == "0"
     assert by_id["111"]["unitsCancelled"]["state"] == "observed"
     assert by_id["111"]["unitsCancelled"]["label"] == "1"
-    assert by_id["111"]["unitsRefunded"]["label"] == "Remboursements non synchronisés"
-    assert by_id["111"]["refundAmount"]["label"] == "Remboursements non synchronisés"
+    assert by_id["111"]["unitsRefunded"]["label"] == "0"
+    assert by_id["111"]["refundAmount"]["label"] == "0.00"
     assert by_id["222"]["unitsCancelled"]["label"] == "0"
     assert by_id["222"]["unitsNet"]["label"] == "1"
     assert by_id["222"]["unitsRefunded"]["state"] == "not_synced"
-    assert page["refunds"]["validated"] is False
+    assert by_id["222"]["refundAmount"]["label"] == "5.00"
+    assert by_id["222"]["sellingFee"]["label"] == "2.50"
+    assert page["refunds"]["validated"] is True
     assert page["refunds"]["amount"] is None
+    period = list_shop_period_performance(
+        1, start_day="2026-10-09", end_day="2026-10-09", database=database, now=moment,
+    )
+    period_by_id = {row["ebayId"]: row for row in period["rows"]}
+    assert period_by_id["222"]["sellingFee"]["label"] == "2.50"
+    assert period_by_id["222"]["refundAmount"]["label"] == "5.00"
+    assert period_by_id["222"]["unitsRefunded"]["state"] == "missing"
     financial = list_shop_day_performance(
         1, day="2026-10-09", database=database, now=moment, refund_attachment="refund",
     )
@@ -1155,7 +1248,7 @@ def test_refund_columns_stay_missing_and_cancellation_stays_separate(tmp_path):
     assert {row["ebayId"]: row["unitsSold"]["label"] for row in financial["rows"]} == {
         row["ebayId"]: row["unitsSold"]["label"] for row in page["rows"]
     }
-    assert "disponible après synchronisation" in financial["refunds"]["label"]
+    assert "montants Fulfillment observés" in financial["refunds"]["label"]
     waiting = list_shop_day_performance(
         1, day="2026-10-11", marketplace_id="EBAY_DE", database=database,
         now=datetime(2026, 10, 11, 5, 30, tzinfo=timezone.utc),
@@ -1164,14 +1257,14 @@ def test_refund_columns_stay_missing_and_cancellation_stays_separate(tmp_path):
     assert waiting["rows"][0]["refundAmount"]["label"] == "Remboursements non synchronisés"
     month = listing_month_performance(1, "111", "2026-10", today="2026-10-11", database=database)
     by_day = {row["day"]: row for row in month["rows"]}
-    assert by_day["2026-10-09"]["unitsRefunded"]["label"] == "Remboursements non synchronisés"
-    assert by_day["2026-10-09"]["refundAmount"]["label"] == "Remboursements non synchronisés"
+    assert by_day["2026-10-09"]["unitsRefunded"]["label"] == "0"
+    assert by_day["2026-10-09"]["refundAmount"]["label"] == "0.00"
     assert by_day["2026-10-09"]["lastRefund"]["label"] == "—"
     assert by_day["2026-10-11"]["unitsRefunded"]["label"] == "Remboursements non synchronisés"
     assert by_day["2026-10-11"]["refundAmount"]["label"] == "Remboursements non synchronisés"
     assert by_day["2026-10-11"]["lastRefund"]["label"] == "—"
     assert by_day["2026-10-12"]["refundAmount"]["label"] == "—"
-    assert month["refunds"]["validated"] is False
+    assert month["refunds"]["validated"] is True
     assert month["refunds"]["syncedAt"] == 11
 
 

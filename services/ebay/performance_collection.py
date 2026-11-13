@@ -68,6 +68,8 @@ SALES_AMOUNT = "sales_amount"
 SALES_NET = "sales_net"
 AD_SPEND = "ad_spend"
 SELLING_FEE = "selling_fee"
+UNITS_REFUNDED = "units_refunded"
+REFUND_AMOUNT = "refund_amount"
 SALE_PRICE = "sale_price"
 OBSERVED = "observed"
 MISSING = "missing"
@@ -211,7 +213,10 @@ CREATE TABLE IF NOT EXISTS ebayOrderLines (
     orderPaymentStatus TEXT NOT NULL DEFAULT '',
     cancelState TEXT NOT NULL DEFAULT '',
     refundAmount TEXT NOT NULL DEFAULT '',
+    refundedQuantity TEXT NOT NULL DEFAULT '',
     marketplaceFee TEXT NOT NULL DEFAULT '',
+    discountAmount TEXT NOT NULL DEFAULT '',
+    promotionCount INTEGER NOT NULL DEFAULT 0,
     effectiveQuantity TEXT NOT NULL,
     effectiveAmount TEXT NOT NULL,
     syncedAt INTEGER NOT NULL,
@@ -277,6 +282,13 @@ def initialize_performance_collection(database: str | Path = DATABASE) -> None:
         traffic_columns = {row[1] for row in conn.execute("PRAGMA table_info(ebayListingTrafficDays)")}
         if "priorStatus" not in traffic_columns:
             conn.execute("ALTER TABLE ebayListingTrafficDays ADD COLUMN priorStatus TEXT NOT NULL DEFAULT ''")
+        order_columns = {row[1] for row in conn.execute("PRAGMA table_info(ebayOrderLines)")}
+        if "refundedQuantity" not in order_columns:
+            conn.execute("ALTER TABLE ebayOrderLines ADD COLUMN refundedQuantity TEXT NOT NULL DEFAULT ''")
+        if "discountAmount" not in order_columns:
+            conn.execute("ALTER TABLE ebayOrderLines ADD COLUMN discountAmount TEXT NOT NULL DEFAULT ''")
+        if "promotionCount" not in order_columns:
+            conn.execute("ALTER TABLE ebayOrderLines ADD COLUMN promotionCount INTEGER NOT NULL DEFAULT 0")
 
 
 def day_from_timestamp(timestamp: int) -> str:
@@ -581,8 +593,10 @@ def store_orders(
             INSERT INTO ebayOrderLines (
                 shopId, orderId, lineItemId, ebayId, marketplaceId, creationDate, utcDay,
                 quantity, amount, currency, orderFulfillmentStatus, orderPaymentStatus,
-                cancelState, refundAmount, marketplaceFee, effectiveQuantity, effectiveAmount, syncedAt
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                cancelState, refundAmount, refundedQuantity, marketplaceFee,
+                discountAmount, promotionCount,
+                effectiveQuantity, effectiveAmount, syncedAt
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(shopId, orderId, lineItemId) DO UPDATE SET
                 ebayId=excluded.ebayId,
                 marketplaceId=excluded.marketplaceId,
@@ -595,7 +609,10 @@ def store_orders(
                 orderPaymentStatus=excluded.orderPaymentStatus,
                 cancelState=excluded.cancelState,
                 refundAmount=excluded.refundAmount,
+                refundedQuantity=excluded.refundedQuantity,
                 marketplaceFee=excluded.marketplaceFee,
+                discountAmount=excluded.discountAmount,
+                promotionCount=excluded.promotionCount,
                 effectiveQuantity=excluded.effectiveQuantity,
                 effectiveAmount=excluded.effectiveAmount,
                 syncedAt=excluded.syncedAt
@@ -616,7 +633,10 @@ def store_orders(
                     line["payment_status"],
                     line["cancel_state"],
                     line["refund_amount"],
+                    line["refunded_quantity"],
                     line["marketplace_fee"],
+                    line["discount_amount"],
+                    line["promotion_count"],
                     line["quantity"],
                     f"{line['amount']:.2f}",
                     int(updated),
@@ -656,27 +676,61 @@ def store_orders(
             )
         stored = conn.execute(
             """
-            SELECT ebayId, quantity, amount, effectiveQuantity, effectiveAmount
+            SELECT ebayId, quantity, amount, effectiveQuantity, effectiveAmount,
+                   refundAmount, refundedQuantity, marketplaceFee
             FROM ebayOrderLines
             WHERE shopId=? AND utcDay=?
             """,
             (int(shop_id), day),
         ).fetchall()
     totals: dict[str, list] = {}
-    for ebay_id, gross_quantity, gross_amount, net_quantity, net_amount in stored:
-        bucket = totals.setdefault(str(ebay_id), [0, Decimal("0"), 0, Decimal("0")])
+    empty_totals = lambda: [
+        0, Decimal("0"), 0, Decimal("0"), Decimal("0"), 0, True, Decimal("0"), True,
+    ]
+    for (
+        ebay_id, gross_quantity, gross_amount, net_quantity, net_amount,
+        refund_amount, refunded_quantity, marketplace_fee,
+    ) in stored:
+        bucket = totals.setdefault(str(ebay_id), empty_totals())
         bucket[0] += int(gross_quantity or 0)
         bucket[1] += Decimal(str(gross_amount or "0"))
         bucket[2] += int(net_quantity or 0)
         bucket[3] += Decimal(str(net_amount or "0"))
+        refund_text = str(refund_amount or "").strip()
+        refunded_text = str(refunded_quantity or "").strip()
+        fee_text = str(marketplace_fee or "").strip()
+        bucket[4] += Decimal(refund_text or "0")
+        if refund_text and not refunded_text:
+            bucket[6] = False
+        elif refunded_text:
+            bucket[5] += int(refunded_text)
+        if not fee_text:
+            bucket[8] = False
+        else:
+            bucket[7] += Decimal(fee_text)
     for ebay_id in listing_ids or []:
-        totals.setdefault(str(ebay_id), [0, Decimal("0"), 0, Decimal("0")])
+        totals.setdefault(str(ebay_id), empty_totals())
     rows = []
-    for ebay_id, (gross_quantity, gross_amount, net_quantity, net_amount) in totals.items():
+    for ebay_id, (
+        gross_quantity, gross_amount, net_quantity, net_amount,
+        refund_amount, refunded_quantity, refund_quantity_known,
+        marketplace_fee, marketplace_fee_known,
+    ) in totals.items():
         rows.append((int(shop_id), ebay_id, day, UNITS_SOLD, str(gross_quantity), OBSERVED, source, int(updated)))
         rows.append((int(shop_id), ebay_id, day, SALES_AMOUNT, f"{gross_amount:.2f}", OBSERVED, source, int(updated)))
         rows.append((int(shop_id), ebay_id, day, UNITS_NET, str(net_quantity), OBSERVED, source, int(updated)))
         rows.append((int(shop_id), ebay_id, day, SALES_NET, f"{net_amount:.2f}", OBSERVED, source, int(updated)))
+        rows.append((int(shop_id), ebay_id, day, REFUND_AMOUNT, f"{refund_amount:.2f}", OBSERVED, source, int(updated)))
+        rows.append((
+            int(shop_id), ebay_id, day, UNITS_REFUNDED,
+            str(refunded_quantity) if refund_quantity_known else None,
+            OBSERVED if refund_quantity_known else MISSING, source, int(updated),
+        ))
+        rows.append((
+            int(shop_id), ebay_id, day, SELLING_FEE,
+            f"{marketplace_fee:.2f}" if marketplace_fee_known else None,
+            OBSERVED if marketplace_fee_known else MISSING, source, int(updated),
+        ))
     _store_metric_rows(rows, database)
     return len(totals)
 
@@ -811,6 +865,31 @@ def parse_order_lines(order: dict, fallback_day: str = "") -> list[dict]:
             continue
         cost = item.get("lineItemCost") if isinstance(item.get("lineItemCost"), dict) else {}
         gross = _amount_value(cost) or Decimal("0")
+        discounted_node = (
+            item.get("discountedLineItemCost")
+            if isinstance(item.get("discountedLineItemCost"), dict)
+            else None
+        )
+        discounted = _amount_value(discounted_node)
+        promotions = [
+            promotion for promotion in (item.get("appliedPromotions") or [])
+            if isinstance(promotion, dict)
+        ]
+        promotion_discount = sum(
+            (
+                _amount_value(promotion.get("discountAmount")) or Decimal("0")
+                for promotion in promotions
+                if isinstance(promotion.get("discountAmount"), dict)
+            ),
+            Decimal("0"),
+        )
+        discount_known = discounted is not None or bool(promotions)
+        discount = (
+            max(Decimal("0"), gross - discounted)
+            if discounted is not None
+            else min(gross, promotion_discount)
+        )
+        charged = discounted if discounted is not None else max(Decimal("0"), gross - discount)
         gross_quantity = int(item.get("quantity") or 0)
         events = _refund_events(item.get("refunds"))
         if not events and len(items) == 1:
@@ -832,9 +911,9 @@ def parse_order_lines(order: dict, fallback_day: str = "") -> list[dict]:
             if payment == "FULLY_REFUNDED":
                 effective = Decimal("0")
             elif line_refund is not None:
-                effective = max(Decimal("0"), gross - line_refund)
+                effective = max(Decimal("0"), charged - line_refund)
             else:
-                effective = gross
+                effective = charged
         line_id = str(item.get("lineItemId") or "").strip() or f"{ebay_id}:{index}"
         lines.append({
             "order_id": order_id or f"unknown:{ebay_id}:{index}",
@@ -850,8 +929,11 @@ def parse_order_lines(order: dict, fallback_day: str = "") -> list[dict]:
             "payment_status": payment,
             "cancel_state": cancel_state,
             "refund_amount": "" if line_refund is None else f"{line_refund:.2f}",
+            "refunded_quantity": "" if confirmed_units is None else str(confirmed_units),
             "refunds": events,
             "marketplace_fee": "" if order_fee is None or len(items) != 1 else f"{order_fee:.2f}",
+            "discount_amount": "" if not discount_known else f"{discount:.2f}",
+            "promotion_count": len(promotions),
             "quantity": net_quantity,
             "amount": effective,
         })
@@ -1348,21 +1430,20 @@ def _refund_attachment(value: str) -> str:
     return "sale"
 
 
-def _refund_notice(attachment: str) -> dict:
-    """Refund amounts stay unpublished until their collection is validated.
-
-    Amounts in different currencies are never added together.
-    """
+def _refund_notice(attachment: str, *, validated: bool = False) -> dict:
+    """Describe the observed Fulfillment refund projection without mixing currencies."""
 
     return {
-        "validated": False,
+        "validated": bool(validated),
         "attachment": attachment,
         "refundDateAttachment": REFUND_DATE_ATTACHMENT_AVAILABLE,
         "amount": None,
         "label": (
-            "Par date de vente — analyse de performance. Le rattachement par date de remboursement "
-            "est disponible après synchronisation des remboursements. Les montants restent manquants "
-            "tant que la collecte n’est pas validée. Les devises ne sont pas additionnées."
+            "Par date de vente — montants Fulfillment observés. Les quantités restent manquantes "
+            "quand eBay ne les précise pas. Les devises ne sont jamais additionnées."
+            if validated else
+            "Par date de vente — aucune lecture Fulfillment exploitable sur cette sélection. "
+            "Une absence reste manquante, jamais zéro."
         ),
     }
 
@@ -1421,6 +1502,12 @@ def _day_row(
     units_quality: object,
     net_units: object,
     net_quality: object,
+    refunded_units: object,
+    refunded_quality: object,
+    refund_amount: object,
+    refund_quality: object,
+    selling_fee: object,
+    selling_fee_quality: object,
     cancelled_units: int | None,
     now: datetime,
     retry_status: str,
@@ -1467,7 +1554,15 @@ def _day_row(
     )
     unit_cell = resolve_metric(family="sales", value=units, quality=units_quality, **shared)
     net_cell = resolve_metric(family="sales", value=net_units, quality=net_quality, **shared)
-    refund_cell = resolve_metric(family="refund", value=None, quality=None, **shared)
+    refunded_cell = resolve_metric(
+        family="refund", value=refunded_units, quality=refunded_quality, **shared
+    )
+    refund_amount_cell = resolve_metric(
+        family="refund", value=refund_amount, quality=refund_quality, **shared
+    )
+    fee_cell = resolve_metric(
+        family="fee", value=selling_fee, quality=selling_fee_quality, **shared
+    )
     sales_state = unit_cell["state"] if unit_cell["state"] in {"pending", "error"} else "collected"
     return {
         "ebayId": str(ebay_id),
@@ -1484,8 +1579,9 @@ def _day_row(
         "unitsSold": unit_cell,
         "unitsNet": net_cell,
         "unitsCancelled": _cancelled_metric(cancelled_units, sales_state),
-        "unitsRefunded": refund_cell,
-        "refundAmount": refund_cell,
+        "sellingFee": fee_cell,
+        "unitsRefunded": refunded_cell,
+        "refundAmount": refund_amount_cell,
         "clickRate": _ratio_metric(
             view_cell, impression_cell, comparable=traffic_reading != "bounded",
         ),
@@ -1955,7 +2051,10 @@ def list_shop_day_performance(
         ]
         total = len(visible)
         page_items = visible[start:start + page_size]
-        metric_names = ("impressions", "total_impressions", "views", "units_sold", "units_net")
+        metric_names = (
+            IMPRESSIONS, TOTAL_IMPRESSIONS, VIEWS, UNITS_SOLD, UNITS_NET,
+            UNITS_REFUNDED, REFUND_AMOUNT, SELLING_FEE,
+        )
         stored_metrics: dict[tuple[str, str], tuple] = {}
         if eligible:
             placeholders = ",".join("?" * len(eligible))
@@ -1999,10 +2098,15 @@ def list_shop_day_performance(
             views, views_quality = stored_metrics.get((item["ebayId"], "views"), (None, None))
             units, units_quality = stored_metrics.get((item["ebayId"], "units_sold"), (None, None))
             net_units, net_quality = stored_metrics.get((item["ebayId"], "units_net"), (None, None))
+            refunded_units, refunded_quality = stored_metrics.get((item["ebayId"], UNITS_REFUNDED), (None, None))
+            refund_amount, refund_quality = stored_metrics.get((item["ebayId"], REFUND_AMOUNT), (None, None))
+            selling_fee, selling_fee_quality = stored_metrics.get((item["ebayId"], SELLING_FEE), (None, None))
             fetched.append((
                 item["ebayId"], item["title"], item["marketplaceId"],
                 impressions, impressions_quality, total_impressions, total_quality,
                 views, views_quality, units, units_quality, net_units, net_quality,
+                refunded_units, refunded_quality, refund_amount, refund_quality,
+                selling_fee, selling_fee_quality,
                 item.get("existenceState", EXISTENCE_UNPROVEN),
                 item.get("imageUrl", ""),
                 item.get("supplierPrice"), item.get("supplierCurrency", ""),
@@ -2152,6 +2256,10 @@ def list_shop_day_performance(
     listed = sum(card["listings"] for card in cards)
     absent_listings = sum(card["impressionsMissing"] for card in cards)
     coverage_partial = any(card["coveragePartial"] for card in cards)
+    refund_validated = any(
+        str(row[16] or "") == OBSERVED or str(row[14] or "") == OBSERVED
+        for row in fetched
+    )
     return {
         "day": selected,
         "days": days,
@@ -2170,7 +2278,7 @@ def list_shop_day_performance(
             "marketsShown": len(cards),
         },
         "refundAttachment": attachment,
-        "refunds": _refund_notice(attachment),
+        "refunds": _refund_notice(attachment, validated=refund_validated),
         "rows": _with_traffic_reconciliation([
             _day_row(
                 selected,
@@ -2179,6 +2287,9 @@ def list_shop_day_performance(
                 views, views_quality,
                 units, units_quality,
                 net_units, net_quality,
+                refunded_units, refunded_quality,
+                refund_amount, refund_quality,
+                selling_fee, selling_fee_quality,
                 _cancelled_quantity(cancelled_by_listing.get(str(ebay_id)), units_quality, units),
                 moment,
                 "" if retry is None else str(retry[0] or ""),
@@ -2201,6 +2312,9 @@ def list_shop_day_performance(
                 views, views_quality,
                 units, units_quality,
                 net_units, net_quality,
+                refunded_units, refunded_quality,
+                refund_amount, refund_quality,
+                selling_fee, selling_fee_quality,
                 existence_state,
                 image_url,
                 supplier_price, supplier_currency,
@@ -2233,7 +2347,9 @@ def _period_bounds(start_day: str, end_day: str) -> tuple[date, date, list[str]]
     return first, last, days
 
 
-def _period_metric(total: Decimal, observed: int, eligible: int, label: str) -> dict:
+def _period_metric(
+    total: Decimal, observed: int, eligible: int, label: str, *, monetary: bool = False,
+) -> dict:
     if observed <= 0:
         return {
             "state": "missing",
@@ -2246,7 +2362,7 @@ def _period_metric(total: Decimal, observed: int, eligible: int, label: str) -> 
     return {
         "state": "observed",
         "quality": "observed",
-        "label": _format_observed_total(total),
+        "label": f"{total:.2f}" if monetary else _format_observed_total(total),
         "title": f"{label} : somme de {observed} journée(s) observée(s) sur {eligible} éligible(s). Les absences ne sont pas des zéros.",
         "observedDays": observed,
         "eligibleDays": eligible,
@@ -2259,7 +2375,7 @@ _PERFORMANCE_SORT_FIELDS = {
     "supplierPrice", "ebayPrice",
     "visibility", "attractiveness", "conversion", "availabilityRate",
     "impressions", "totalImpressions", "views", "unitsSold", "unitsNet",
-    "unitsCancelled", "unitsRefunded", "refundAmount", "clickRate", "conversionRate",
+    "sellingFee", "unitsCancelled", "unitsRefunded", "refundAmount", "clickRate", "conversionRate",
 }
 
 
@@ -2874,6 +2990,7 @@ def list_shop_period_performance(
                WHERE shopId=? AND day>=? AND day<=?
                  AND metric IN (
                     'impressions','total_impressions','views','units_sold','units_net',
+                    'units_refunded','refund_amount','selling_fee',
                     'impressions_search','impressions_store','views_direct','views_off_ebay',
                     'views_other_ebay','views_search','views_store'
                  )""",
@@ -2914,13 +3031,19 @@ def list_shop_period_performance(
                 details = {}
             restrictions[str(ebay_id)] = details
     rows = []
-    metric_names = (IMPRESSIONS, TOTAL_IMPRESSIONS, VIEWS, UNITS_SOLD, UNITS_NET)
+    metric_names = (
+        IMPRESSIONS, TOTAL_IMPRESSIONS, VIEWS, UNITS_SOLD, UNITS_NET,
+        UNITS_REFUNDED, REFUND_AMOUNT, SELLING_FEE,
+    )
     labels = {
         IMPRESSIONS: "Impressions recherche + boutique",
         TOTAL_IMPRESSIONS: "Impressions totales",
         VIEWS: "Vues",
         UNITS_SOLD: "Unités commandées",
         UNITS_NET: "Unités nettes",
+        UNITS_REFUNDED: "Unités remboursées",
+        REFUND_AMOUNT: "Montant remboursé",
+        SELLING_FEE: "Frais de vente eBay",
     }
     for entry in catalog.values():
         eligible = int(entry["eligibleDays"])
@@ -2948,7 +3071,10 @@ def list_shop_period_performance(
                         continue
                     observed[name] += 1
         cells = {
-            name: _period_metric(totals[name], observed[name], eligible, labels[name])
+            name: _period_metric(
+                totals[name], observed[name], eligible, labels[name],
+                monetary=name in {REFUND_AMOUNT, SELLING_FEE},
+            )
             for name in metric_names
         }
         coverage = {
@@ -2972,9 +3098,10 @@ def list_shop_period_performance(
             "views": cells[VIEWS],
             "unitsSold": cells[UNITS_SOLD],
             "unitsNet": cells[UNITS_NET],
+            "sellingFee": cells[SELLING_FEE],
             "unitsCancelled": {"state": "not_collected", "label": "Non collecté"},
-            "unitsRefunded": {"state": "not_synced", "label": "Manquant"},
-            "refundAmount": {"state": "not_synced", "label": "Manquant"},
+            "unitsRefunded": cells[UNITS_REFUNDED],
+            "refundAmount": cells[REFUND_AMOUNT],
             "clickRate": _ratio_metric(cells[VIEWS], cells[IMPRESSIONS], comparable=True),
             "conversionRate": _ratio_metric(cells[UNITS_SOLD], cells[VIEWS], comparable=False),
             "availabilityRate": availability_rate,
@@ -3062,7 +3189,14 @@ def list_shop_period_performance(
             "marketsShown": len(cards),
         },
         "refundAttachment": attachment,
-        "refunds": _refund_notice(attachment),
+        "refunds": _refund_notice(
+            attachment,
+            validated=any(
+                row["refundAmount"].get("state") == "observed"
+                or row["unitsRefunded"].get("state") == "observed"
+                for row in score_rows
+            ),
+        ),
         "allRows": score_rows,
     }
     _period_cache_put(cache_key, snapshot)
@@ -3113,10 +3247,16 @@ def describe_proven_capabilities(shop_id: int, *, database: str | Path = DATABAS
                WHERE shopId=? AND metric='ad_spend' AND quality='observed'""",
             (shop,),
         )
-        fees = _local_count(
+        selling_fee_cells = _local_count(
             conn,
             """SELECT COUNT(*) FROM ebayListingDailyMetricsVertical
                WHERE shopId=? AND metric='selling_fee' AND quality='observed'""",
+            (shop,),
+        )
+        order_fee_lines = _local_count(
+            conn,
+            """SELECT COUNT(*) FROM ebayOrderLines
+               WHERE shopId=? AND TRIM(COALESCE(marketplaceFee, ''))<>''""",
             (shop,),
         )
         try:
@@ -3160,9 +3300,11 @@ def describe_proven_capabilities(shop_id: int, *, database: str | Path = DATABAS
     if refunds is None:
         refund_text = "La série des remboursements n’est pas lisible. Ce n’est pas un zéro."
     elif refunds:
+        refund_state = "proven"
         refund_text = (
-            "Des lignes de remboursement existent. Elles ne sont pas la source affichée. "
-            "La colonne reste Remboursements non synchronisés."
+            f"{refunds} opération(s) de remboursement renvoyée(s) par Fulfillment "
+            "sont enregistrée(s) et projetée(s) dans Performance à la date de vente. "
+            "Une quantité non fournie par eBay reste manquante."
         )
     else:
         refund_text = (
@@ -3172,16 +3314,19 @@ def describe_proven_capabilities(shop_id: int, *, database: str | Path = DATABAS
     if ad_spend:
         ad_state = "proven"
         ad_text = (
-            "Un premier montant publicitaire eBay est enregistré. "
-            "Un jour sans rapport reste Non collecté, pas zéro euro. CP08 reste ouvert."
+            "Des montants publicitaires eBay observés sont enregistrés. "
+            "Un jour sans rapport reste Non collecté, pas zéro euro. CP08 est prouvé."
         )
     else:
         ad_state = "unverified"
         ad_text = "Aucun montant publicitaire observé. Ce n’est pas zéro euro. CP08 reste ouvert."
+    fee_observed = bool(selling_fee_cells or order_fee_lines)
     fee_text = (
         "Les frais de vente ne sont pas collectés. L’écran dit Non collecté, pas zéro."
-        if not fees else
-        "Des frais de vente observés existent. Leur collecte générale n’est pas close."
+        if not fee_observed else
+        f"Des frais de vente observés existent sur {order_fee_lines or 0} ligne(s) de commande. "
+        "Ils alimentent quotidiennement selling_fee, sans estimation. La marge nette reste "
+        "indisponible si toutes ses composantes ne sont pas comparables."
     )
     if quota is None:
         quota_state = "unverified"
@@ -3218,7 +3363,7 @@ def describe_proven_capabilities(shop_id: int, *, database: str | Path = DATABAS
         ("orders", "Fulfillment", "Commandes et annulations", order_state, order_text, ""),
         ("refunds", "Fulfillment", "Remboursements", refund_state, refund_text, ""),
         ("ads", "Marketing", "Dépense publicitaire", ad_state, ad_text, ""),
-        ("fees", "Finances", "Frais de vente", "unverified" if not fees else "proven", fee_text, ""),
+        ("fees", "Fulfillment / Finances", "Frais de vente", "proven" if fee_observed else "unverified", fee_text, ""),
         ("competition", "Recherche", "Prix et ventes concurrents", "deferred",
          "Reportée à CP13. Aucune matrice n’est affichée comme une donnée disponible.", ""),
         ("quota", "getRateLimits", "Quota traffic_report", quota_state, quota_text, "429"),
@@ -3613,6 +3758,19 @@ def listing_month_performance(
             ).fetchone()
         except sqlite3.OperationalError:
             synced = None
+        refund_dates = {
+            str(sale_day): str(last_refund or "")
+            for sale_day, last_refund in _optional_rows(
+                conn,
+                """SELECT l.utcDay, MAX(r.refundDate)
+                   FROM ebayOrderLines l
+                   JOIN ebayOrderRefunds r
+                     ON r.shopId=l.shopId AND r.orderId=l.orderId AND r.lineItemId=l.lineItemId
+                   WHERE l.shopId=? AND l.ebayId=? AND l.utcDay>=? AND l.utcDay<?
+                   GROUP BY l.utcDay""",
+                (shop, listing_id, start, end),
+            )
+        }
         retries = {}
         try:
             for retry_day, status, error in conn.execute(
@@ -3653,7 +3811,10 @@ def listing_month_performance(
         )
     order_synced_at = None if synced is None or synced[0] is None else int(synced[0])
     moment = datetime.now(timezone.utc) if today is None else datetime.fromisoformat(today).replace(tzinfo=timezone.utc) + timedelta(hours=12)
-    metric_names = (IMPRESSIONS, TOTAL_IMPRESSIONS, VIEWS, SALES_AMOUNT, UNITS_SOLD, SELLING_FEE, AD_SPEND)
+    metric_names = (
+        IMPRESSIONS, TOTAL_IMPRESSIONS, VIEWS, SALES_AMOUNT, UNITS_SOLD,
+        SELLING_FEE, AD_SPEND, UNITS_REFUNDED, REFUND_AMOUNT,
+    )
     rows = []
     totals = {name: Decimal("0") for name in metric_names}
     observed_counts = {name: 0 for name in (
@@ -3669,6 +3830,8 @@ def listing_month_performance(
         UNITS_NET: "sales",
         SELLING_FEE: "fee",
         AD_SPEND: "ad",
+        UNITS_REFUNDED: "refund",
+        REFUND_AMOUNT: "refund",
     }
     observed_days = 0
     elapsed = 0
@@ -3817,18 +3980,11 @@ def listing_month_performance(
             "unitsSold": cells[UNITS_SOLD],
             "unitsNet": cells[UNITS_NET],
             "sellingFee": cells[SELLING_FEE],
-            "unitsRefunded": resolve_metric(
-                family="refund", value=None, quality=None, day=day, marketplace_id=str(found[2]),
-                now=moment, day_complete=situation["day_complete"], utc_closed=situation["utc_closed"], future=future,
-            ),
-            "refundAmount": resolve_metric(
-                family="refund", value=None, quality=None, day=day, marketplace_id=str(found[2]),
-                now=moment, day_complete=situation["day_complete"], utc_closed=situation["utc_closed"], future=future,
-            ),
-            "lastRefund": _status_cell("upcoming") if future else _status_cell(
-                "not_synced",
-                label="—",
-                title="Date de remboursement inconnue tant que les événements financiers ne sont pas validés.",
+            "unitsRefunded": cells[UNITS_REFUNDED],
+            "refundAmount": cells[REFUND_AMOUNT],
+            "lastRefund": _status_cell("upcoming") if future else (
+                {"state": "observed", "label": refund_dates[day], "source": "ebay_fulfillment"}
+                if refund_dates.get(day) else _status_cell("not_applicable", label="—")
             ),
             "adSpend": cells[AD_SPEND],
             "clickRate": click_rate,
@@ -3874,17 +4030,22 @@ def listing_month_performance(
         },
         "changes": changes,
         "refunds": {
-            "validated": False,
+            "validated": observed_counts[REFUND_AMOUNT] > 0 or observed_counts[UNITS_REFUNDED] > 0,
             "attachment": "sale",
             "syncedAt": order_synced_at,
             "label": (
-                "Remboursements non synchronisés. Ils restent rattachés à la date de vente. "
-                "Aucun montant n’est affiché tant que la collecte n’est pas validée."
+                "Remboursements Fulfillment observés, rattachés à la date de vente. "
+                "Une quantité reste manquante lorsque eBay ne la fournit pas."
+                if observed_counts[REFUND_AMOUNT] > 0 or observed_counts[UNITS_REFUNDED] > 0 else
+                "Aucune lecture Fulfillment exploitable sur cette période. Une absence n’est pas zéro."
             ),
         },
         "limits": {
             "netMargin": "indisponible",
-            "reason": "CP08 et CP09 ne fournissent pas encore de frais eBay observés",
+            "reason": (
+                "La marge nette n’est calculée que lorsque coût fournisseur, frais eBay, publicité "
+                "et remboursement sont comparables dans la même devise."
+            ),
             "listingStatusHistory": False,
         },
         "listing": {
@@ -5538,8 +5699,10 @@ def plan_daily_traffic(
 ) -> dict:
     """Decide one daily traffic run. An unauthorized marketplace makes no call.
 
-    The reserve stays available for later daily runs. A short quota skips the
-    call. HTTP 200 is not enough later: the report still has to be final.
+    The reserve is a shared pool for the day's daily runs. The current run may
+    consume its own call cost from that pool; the returned ``reserveAfter`` is
+    passed to the next marketplace. A short quota defers the call. HTTP 200 is
+    not enough later: the report still has to be final.
     """
 
     from projects.seller_workspace.services.ebay.ebay_api_quota import evaluate_backfill
@@ -5563,10 +5726,12 @@ def plan_daily_traffic(
             "action": "skip", "reason": "no active listings",
             "calls": 0, "day": due.isoformat(), "marketplace": market,
         }
-    decision = evaluate_backfill(quota, calls, reserve=reserve)
+    reserve_after = max(0, int(reserve) - calls)
+    decision = evaluate_backfill(quota, calls, reserve=reserve_after)
     return {
         **decision,
         "calls": calls,
+        "reserveAfter": reserve_after,
         "day": due.isoformat(),
         "marketplace": market,
         "dateRange": traffic_date_range(market, due.isoformat()),
@@ -5699,7 +5864,7 @@ def collect_shop_day(
                 _mark_traffic_day(
                     shop_id, market, day, payload, status="partial", updated=updated, database=database,
                 )
-                _schedule_daily_traffic_retry(
+                schedule_daily_traffic_retry(
                     shop_id, market, day, updated=updated, database=database,
                 )
                 record_traffic_audit(
@@ -7239,7 +7404,7 @@ def _daily_retry_delay(attempt: int) -> int:
     return DAILY_TRAFFIC_RETRY_DELAYS_SECONDS[index]
 
 
-def _schedule_daily_traffic_retry(
+def schedule_daily_traffic_retry(
     shop_id: int,
     marketplace_id: str,
     day: str,
@@ -7333,13 +7498,14 @@ def run_due_daily_traffic_retry(now: int | None = None, database: str | Path = D
         quota = read_traffic_quota()
     except Exception as exc:
         quota = TrafficQuota(state="UNKNOWN", reason=str(exc)[:200])
-    decision = evaluate_backfill(quota, calls or 1, reserve=analytics_call_reserve(database))
-    run_id = f"daily-retry:{shop_id}:{market}:{day}:{current}"
     reserve = analytics_call_reserve(database)
+    reserve_after = max(0, reserve - (calls or 1))
+    decision = evaluate_backfill(quota, calls or 1, reserve=reserve_after)
+    run_id = f"daily-retry:{shop_id}:{market}:{day}:{current}"
     save_quota_observation(
         quota, decision, calls_for_one_day=calls, pending_days=0, now=current,
         database=database, run_id=run_id, shop_id=shop_id, phase="before",
-        trigger="automatic_retry", reserve=reserve,
+        trigger="automatic_retry", reserve=reserve_after,
     )
     if decision["action"] != "allow":
         _finish_daily_traffic_retry(
@@ -7377,7 +7543,7 @@ def run_due_daily_traffic_retry(now: int | None = None, database: str | Path = D
         after_quota, {"action": "observed", "reason": "after daily retry"},
         calls_for_one_day=calls, pending_days=0, now=current, database=database,
         run_id=run_id, shop_id=shop_id, phase="after", trigger="automatic_retry",
-        actual_calls=made, reserve=reserve,
+        actual_calls=made, reserve=reserve_after,
     )
     if summary.get("rateLimited"):
         _finish_daily_traffic_retry(

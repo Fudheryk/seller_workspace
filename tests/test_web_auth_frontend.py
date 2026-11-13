@@ -19,6 +19,7 @@ def test_workspace_ui_adds_loaders_from_login_through_navigation():
         "web_aspects.html",
         "web_shop_overview.html",
         "web_health.html",
+        "web_sales.html",
         "web_settings.html",
         "web_onboarding.html",
         "web_forbidden.html",
@@ -130,6 +131,26 @@ def test_performance_essential_view_distinguishes_ebay_total_impressions():
     assert "compact ? 13 : 19" in javascript
 
 
+def test_sales_page_uses_month_shop_marketplace_filters_and_persistent_preferences():
+    html = (ROOT / "templates" / "web_sales.html").read_text(encoding="utf-8")
+    javascript = (ROOT / "static" / "web_sales.js").read_text(encoding="utf-8")
+
+    assert 'id="salesShop"' in html
+    assert 'id="salesMarketplace"' in html
+    assert 'id="salesMonth"' in html
+    assert 'id="salesYear"' in html
+    assert "Tous les shops" not in html
+    assert "ROUTE_SHOP_ID" in javascript
+    assert "window.location.assign" in javascript
+    assert "Toutes les plateformes" in html
+    assert 'fetch("/api/shops/sales"' in javascript
+    assert 'const SALES_COOKIE = "salesFilters"' in javascript
+    assert "document.cookie" in javascript
+    assert "now.getMonth() + 1" in javascript
+    assert "now.getFullYear()" in javascript
+    assert "from=sales" in javascript
+
+
 def test_dashboard_frontend_exposes_logout_and_shop_overview_navigation():
     html = (ROOT / "templates" / "web_dashboard.html").read_text(encoding="utf-8")
     javascript = (ROOT / "static" / "web_dashboard.js").read_text(encoding="utf-8")
@@ -202,6 +223,10 @@ def test_listings_frontend_uses_the_authenticated_listings_contract():
     assert "Synchronisation en cours" in javascript
     assert "WorkspaceSyncStatus.trackStarted" in javascript
     assert "WorkspaceSyncStatus.waitForCompletion" in javascript
+    assert "result.requestedCount" in javascript
+    assert "result.excludedCount" in javascript
+    assert "éligible(s)" in javascript
+    assert "exclue(s)" in javascript
     assert "workspace:sync-status" in javascript
     assert 'payload.remoteState = "active"' in javascript
     assert 'id="availabilityFilter"' in html

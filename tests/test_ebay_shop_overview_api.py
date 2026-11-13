@@ -397,6 +397,7 @@ def test_user_can_sync_price_and_stock_for_selected_listings(tmp_path, monkeypat
     assert payload["scope"] == "selected"
     assert payload["requestedCount"] == 1
     assert payload["eligibleCount"] == 1
+    assert payload["excludedCount"] == 0
     assert payload["scrapedProductCount"] == 1
     assert payload["updatedCount"] == 1
     status_payload = client.get(
@@ -408,6 +409,9 @@ def test_user_can_sync_price_and_stock_for_selected_listings(tmp_path, monkeypat
     assert status_payload["type"] == "price_stock"
     assert status_payload["progress"] == {"done": 1, "total": 1}
     assert status_payload["updatedCount"] == 1
+    assert status_payload["requestedCount"] == 1
+    assert status_payload["eligibleCount"] == 1
+    assert status_payload["excludedCount"] == 0
     assert status_payload["startedAt"].endswith("Z")
     assert status_payload["lastCompletedAt"].endswith("Z")
     assert calls[0] == ("scrape", [42])
@@ -648,7 +652,34 @@ def test_global_sync_status_exposes_persisted_failure(tmp_path):
     assert payload["inProgress"] is False
     assert payload["status"] == "failed"
     assert payload["progress"] == {"done": 12, "total": 30}
+    assert payload["requestedCount"] == 30
+    assert payload["excludedCount"] == 0
     assert payload["error"] == "eBay HTTP 504"
+
+
+def test_global_sync_status_distinguishes_checked_eligible_and_excluded(tmp_path):
+    app = _app(tmp_path)
+    database = app.config["EBAY_LISTING_DATABASE"]
+    with sqlite3.connect(database) as connection:
+        connection.executescript(shop_overview_api_module.MANUAL_LISTING_SYNC_SCHEMA)
+        connection.execute(
+            """INSERT INTO ebayManualListingSyncJobs
+                   (jobId, shopId, scope, status, resultJson, created, updated)
+               VALUES ('completed-job', 1, 'all', 'completed', ?, 1000, 1010)""",
+            ('{"progress":{"done":1005,"total":1005},'
+             '"requestedCount":1005,"eligibleCount":999,"updatedCount":999}',),
+        )
+
+    payload = app.test_client().get(
+        "/api/shops/1/sync/status",
+        headers={"Authorization": "Bearer secret"},
+    ).get_json()
+
+    assert payload["progress"] == {"done": 1005, "total": 1005}
+    assert payload["requestedCount"] == 1005
+    assert payload["eligibleCount"] == 999
+    assert payload["excludedCount"] == 6
+    assert payload["updatedCount"] == 999
 
 
 def test_global_sync_status_includes_automatic_sync_runs(tmp_path):

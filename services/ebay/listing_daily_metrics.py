@@ -38,6 +38,9 @@ METRICS = {
     "sale_price": ("salePrice", "real"),
     "ad_rate": ("adRate", "real"),
     "ad_spend": ("adSpend", "real"),
+    "selling_fee": ("sellingFee", "real"),
+    "units_refunded": ("unitsRefunded", "integer"),
+    "refund_amount": ("refundAmount", "real"),
 }
 
 _VALUE_COLUMNS = ",\n    ".join(
@@ -62,7 +65,10 @@ ON ebayListingDailyMetrics(shopId, day, ebayId);
 
 
 def _vertical_select(metric: str, prefix: str) -> str:
-    if metric in {"sales_amount", "sales_net", "sale_price", "ad_spend"}:
+    if metric in {
+        "sales_amount", "sales_net", "sale_price", "ad_spend",
+        "selling_fee", "refund_amount",
+    }:
         value_expression = f"printf('%.2f', {prefix}Value)"
     elif METRICS[metric][1] == "integer":
         value_expression = f"CAST({prefix}Value AS TEXT)"

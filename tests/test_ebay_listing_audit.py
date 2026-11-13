@@ -156,6 +156,104 @@ def test_active_list_administrative_signal_overrides_active_membership(monkeypat
     assert entry.restriction_substatus == "correctable"
 
 
+def test_active_list_policy_note_alone_marks_listing_restricted(monkeypatch):
+    monkeypatch.setattr(audit, "get_shop_connection", lambda *args, **kwargs: SimpleNamespace(account_id=7))
+    monkeypatch.setattr(
+        audit, "get_shop_listing_routes",
+        lambda *args, **kwargs: (EbayListingRoute(1, "123", 7, "EBAY_DE", "trading"),),
+    )
+
+    class Client:
+        def get_my_ebay_active_listings(self):
+            return (EbaySellerListing(
+                "123", "sku", "EBAY_DE", "Waffle iron", 1,
+                listing_status="Active", policy_text="Product safety policy violation",
+            ),)
+
+        def get_administratively_ended_listings(self):
+            return ()
+
+    entry = audit.audit_shop_seller_listings(1, database=":memory:", client=Client()).entries[0]
+
+    assert entry.state == "EBAY_RESTRICTION_ACTIVE"
+    assert entry.restriction_substatus == "correctable"
+    assert entry.policy_text == "Product safety policy violation"
+
+
+def test_rotating_admin_checks_obey_one_rolling_daily_budget(monkeypatch, tmp_path):
+    monkeypatch.delenv("EBAY_LISTING_ADMIN_CHECK_DAILY_LIMIT", raising=False)
+    database = tmp_path / "admin-checks.db"
+    remote = tuple(
+        SimpleNamespace(item_id=str(100000 + index), title=f"Ordinary product {index}")
+        for index in range(130)
+    )
+    now = 1_800_000_000
+
+    first = audit._planned_get_item_checks(1, remote, now=now, database=database)
+    assert len(first) == 100
+    with sqlite3.connect(database) as conn:
+        conn.executemany(
+            "INSERT INTO ebayListingAdministrativeChecks VALUES (1, ?, ?, 'ok')",
+            [(item_id, now) for item_id in first],
+        )
+
+    assert audit._planned_get_item_checks(1, remote, now=now + 60, database=database) == set()
+
+
+def test_admin_checks_prioritize_listing_missing_from_seller_hub(monkeypatch, tmp_path):
+    monkeypatch.setenv("EBAY_LISTING_ADMIN_CHECK_DAILY_LIMIT", "1")
+    database = tmp_path / "missing-admin-check.db"
+    remote = (
+        SimpleNamespace(item_id="111", title="Ordinary active product"),
+    )
+
+    planned = audit._planned_get_item_checks(
+        1,
+        remote,
+        missing_item_ids=("999",),
+        now=1_800_000_000,
+        database=database,
+    )
+
+    assert planned == {"999"}
+
+
+def test_seller_hub_missing_listing_is_confirmed_by_get_item(monkeypatch):
+    monkeypatch.setattr(
+        audit, "get_shop_connection", lambda *args, **kwargs: SimpleNamespace(account_id=7)
+    )
+    monkeypatch.setattr(
+        audit,
+        "get_shop_listing_routes",
+        lambda *args, **kwargs: (EbayListingRoute(1, "999", 7, "EBAY_FR", "trading"),),
+    )
+
+    class Client:
+        def get_my_ebay_active_listings(self):
+            return ()
+
+        def get_administratively_ended_listings(self):
+            return ()
+
+        def get_listing_administrative_status(self, ebay_id):
+            assert ebay_id == "999"
+            return SimpleNamespace(
+                admin_ended=False,
+                listing_on_hold=False,
+                listing_status="Completed",
+                policy_id="",
+                policy_text="",
+                marketplace_id="EBAY_FR",
+                sku="SKU-999",
+            )
+
+    result = audit.audit_shop_seller_listings(1, database=":memory:", client=Client())
+
+    assert [(entry.ebay_id, entry.state) for entry in result.entries] == [
+        ("999", "ended_or_missing")
+    ]
+
+
 def test_api_audit_is_persisted_in_unified_repository(monkeypatch, tmp_path):
     database = tmp_path / "audit.db"
     with sqlite3.connect(database) as conn:

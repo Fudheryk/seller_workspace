@@ -367,9 +367,9 @@ def test_collecting_a_day_twice_does_not_duplicate_rows(tmp_path):
         impressions = conn.execute(
             "SELECT value, quality FROM ebayListingDailyMetricsVertical WHERE metric='impressions'"
         ).fetchone()
-    # Four Fulfillment cells plus ten Analytics cells (the three totals and
+    # Seven Fulfillment cells (sales, net, refunds and fees) plus ten Analytics cells (the three totals and
     # seven source-level metrics). A second collection updates, never duplicates.
-    assert count == 14
+    assert count == 17
     assert impressions == ("4", "observed")
     total = conn.execute(
         "SELECT value, quality FROM ebayListingDailyMetricsVertical WHERE metric='total_impressions'"

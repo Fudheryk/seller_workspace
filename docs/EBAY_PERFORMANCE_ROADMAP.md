@@ -33,9 +33,13 @@ Les durées sont indicatives.
 - Le trafic par annonce et par jour est accessible. La série n’est pas encore complète : le quota quotidien bloque le rattrapage.
 - V1 : observation jusqu’à 180 jours glissants, alignée sur la fenêtre du score. Le relevé quotidien est en place, sa réussite du matin reste à confirmer après la réinitialisation du quota.
 
-## Avancement au 10 octobre 2026
+## Avancement au 8 novembre 2026
 
-Cinq checkpoints sont tenus. Le contrôle de quota est écrit et le quota réel a été lu. Il n’est pas validé tant qu’une journée réelle n’a pas réussi après la réinitialisation du 11 octobre à 9 h 00. Le diagnostic d’observation peut commencer sans les frais publicitaires. La marge nette et les propositions de retrait attendent ces frais et un contrôle économique distinct.
+La collecte réelle couvre désormais le trafic, les commandes, les remboursements
+Fulfillment, les frais eBay présents sur les commandes et les dépenses
+publicitaires Marketing. Les remboursements et les frais de vente observés
+sont désormais projetés par annonce et par date de vente dans Performance,
+sans estimation. La marge nette CP09 reste distincte et n'est pas validée.
 
 **Tenus**
 
@@ -44,6 +48,10 @@ Cinq checkpoints sont tenus. Le contrôle de quota est écrit et le quota réel 
 - CP03 — Impressions, vues et ventes par annonce et par jour. Les appels suivent les annonces du shop. Seul le shop 1 a un compte eBay actif : Allemagne, France et États-Unis, soit 6 appels. Le shop 11 n’a ni compte eBay ni annonce, donc 0 appel. Une absence Analytics reste absente.
 - CP04 — Prix, titre et catégorie historisés. Coûts et livraison fournisseur suivis. La disponibilité reste dans `trackings`.
 - CP05 — Taux du shop à 2 %. Les 15 annonces à 13,2 % et les 53 sans taux ont été réalignées. L’extension ne choisit plus le taux.
+- [x] CP08 — Dépenses publicitaires eBay observées : 14 cellules `ad_spend`
+  du 11 octobre au 5 novembre 2026, 20,13 EUR sur EBAY_DE et 5,36 EUR sur
+  EBAY_FR, soit 25,49 EUR. Un jour sans rapport reste `Non collecté`, jamais
+  zéro par défaut.
 
 **En cours**
 
@@ -57,8 +65,12 @@ Cinq checkpoints sont tenus. Le contrôle de quota est écrit et le quota réel 
 
 **Après des montants eBay observés**
 
-- CP08 — Aucun montant publicitaire renvoyé par eBay. Le taux de 2 % n’est pas une dépense.
-- CP09 — Marge nette par vente, seulement avec les frais réellement renvoyés.
+- CP09 — Marge nette par vente, seulement avec des composantes comparables.
+  Treize lignes de commande portent 152,20 de `marketplaceFee` observés
+  (55,91 EUR, 37,18 GBP et 59,11 USD). Ils sont projetés par annonce/jour vers
+  `selling_fee`. La marge nette reste indisponible lorsque coût fournisseur,
+  frais, publicité et remboursement ne sont pas tous comparables dans la même
+  devise.
 - CP11b — Diagnostic économique complet, distinct de CP11a.
 
 **Avant toute proposition de retrait**
@@ -83,7 +95,7 @@ L’ordre est : confirmer CP10 après 9 h 00 le 11 octobre, puis la supervision 
 | Jalon | Horizon | Dépendance | Livrable | Interface, dans le même jalon | État au 10 oct. 2026 |
 |---|---|---|---|---|---|
 | J00 — Cadrage et demarrage collecte | Semaine 1 | Aucune | Lancer un premier relevé sans attendre la finalisation de l architecture | Navigation, shop, statuts visuels | Données tenues. Interface non livrée |
-| J01 — Audit API et faisabilite | Semaines 1-2 | J00 démarré | Valider les dimensions reellement accessibles avant tout modele de trafic | Journal Activité, page Audit. Pas d’écran Intégrations | 12 oct. Clos. Trafic, commandes et premier montant publicitaire prouvés. Retours, frais de vente et CP08 restent ouverts. Recherche concurrentielle reportée |
+| J01 — Audit API et faisabilite | Semaines 1-2 | J00 démarré | Valider les dimensions reellement accessibles avant tout modele de trafic | Journal Activité, page Audit. Pas d’écran Intégrations | Clos. Au 8 nov., trafic, commandes, remboursement Fulfillment, frais de vente sur commande et dépenses publicitaires sont prouvés. Frais et remboursements sont projetés ; la marge nette CP09 reste ouverte. Recherche concurrentielle reportée |
 | J02 — SQLite et collecte industrialisee | Semaines 2-6 | J01 partiellement validé | Produire une base historique fiable et un collecteur idempotent | Tableau Performance et journal Activité | 12 oct. Non clos. Quotidien FR et DE sur la journée civile. Couverture partielle. US et GB hors quotidien |
 | J03 — V1 diagnostic explicable | Semaines 5-10 | Séries déjà collectées pour CP11a. CP11b attend les frais observés | D’abord l’observation, ensuite le diagnostic économique | Liste du jour et fiche du mois, en lecture. Diagnostics non livrés | 12 oct. Non clos. Observation parcourable. Diagnostics et marge nette non commencés |
 | J04 — Evaluation economique du retrait | Apres 30-90 jours de collecte | J03 + coût de maintien | `REVIEW_CANDIDATE`, puis `REMOVE_CANDIDATE` après validation humaine | File de décisions et dossier de retrait | 12 oct. Non clos. Pas commencé |
@@ -97,7 +109,12 @@ Il n’y a pas de jalon UI séparé. Un jalon n’est clos que si son contrat UI
 
 J02 à J04 restent ouverts. J01 est clos le 12 octobre 2026. L’audit cité par les contrats est le journal Activité, page `/shops/<id>/activity`. Ce n’est pas un nouvel écran.
 
-- J01. Clos. Le trafic par annonce et par jour, les commandes et un premier montant publicitaire sont prouvés. Le journal d’audit dit ce qui est prouvé, non vérifié ou reporté. Les retours restent non synchronisés. Les frais de vente ne sont pas collectés. CP08 reste ouvert. La recherche concurrentielle est reportée à CP13.
+- J01. Clos. Le trafic par annonce et par jour, les commandes, une opération de
+  remboursement Fulfillment, les frais eBay présents sur dix commandes et les
+  dépenses publicitaires Marketing sont prouvés. La page Activité distingue
+  désormais cette collecte prouvée et sa projection dans les colonnes
+  Performance. CP08 est clos ; CP09 reste ouvert uniquement pour la marge nette. La recherche
+  concurrentielle est reportée à CP13.
 - J02. Le quotidien France et Allemagne lit la journée civile déjà terminée. Une absence reste `missing`. Un zéro eBay reste observé. Les États-Unis et le Royaume-Uni restent hors de ce quotidien. Le rattrapage historique reste fermé. La couverture est connue et partielle.
 - J03. La liste du jour et la fiche mensuelle sont parcourables, avec export CSV. Le dénominateur du jour est l’ensemble éligible à la date affichée. Les diagnostics CP11a et la marge nette ne sont pas commencés.
 - J04. Pas commencé. Aucun `REVIEW_CANDIDATE` ni `REMOVE_CANDIDATE`.
@@ -106,8 +123,8 @@ Prochaines tâches, dans l’ordre :
 
 1. J02-08. Confirmer une collecte automatique de 6 h 20 pour la veille civile France et Allemagne. Ne pas ouvrir les États-Unis, le Royaume-Uni ni le rattrapage historique.
 2. J03-01. Ouvrir CP11a : jours observés, impressions, vues, ventes et qualité, sans frais publicitaires et sans proposition de retrait.
-3. CP08. Étendre la dépense publicitaire observée. Les montants du 11 octobre ne suffisent pas.
-4. Retours financiers. Ils restent hors de J01-04. Un remboursement non synchronisé n’est pas un zéro.
+3. CP09. Définir puis valider la marge nette uniquement sur les ventes dont
+   toutes les composantes observées sont comparables dans la même devise.
 
 ## Découpage pragmatique
 **Livraison 1 (prioritaire) :** J00 à J03, puis collecte en continu. CP11a peut démarrer avec les séries déjà en base. Les 5 à 10 semaines sont une estimation de développement, pas un critère de clôture. Un jalon se ferme sur un résultat mesurable : collecte quotidienne réussie, couverture connue, marge dont le statut est explicite, diagnostic lisible, aucun retrait automatique.
@@ -374,8 +391,21 @@ L’écran reste en place. Pas de refonte graphique. À faire seulement pour ren
 - [x] **J01-04 [P0]** Tester Fulfillment pour commandes, annulations et retours
   - **Terminé quand :** Les commandes alimentent `units_sold` et `sales_amount`. Annulations et retours restent à rapprocher
   - **Preuve du 12 octobre 2026.** Relecture Fulfillment des 9 journées qui ont des commandes : 15 lignes, toutes `PAID` et `NONE_REQUESTED`. Chaque ligne alimente `units_sold` et `sales_amount`. Aucune annulation, aucun remboursement dans la réponse. Un jour de vente déjà synchronisé sans commande affiche 0 annulation. Un jour non lu reste `Manquant`. Les retours restent `Remboursements non synchronisés` : Fulfillment n’est pas la source financière, et une absence n’est pas un zéro.
+  - **Preuve complémentaire du 8 novembre 2026.** Une opération de
+    remboursement de 52,94 EUR est enregistrée dans `ebayOrderRefunds`, avec
+    `refundId=5209283712` et une date eBay du 6 novembre à 11:48:35 UTC. La
+    capacité de collecte est donc prouvée dans Activité. Le 8 novembre, cette
+    opération est projetée à la date de vente dans `refundAmount`. Comme eBay
+    ne fournit pas de quantité, `unitsRefunded` reste `missing` ; aucune unité
+    n'est inventée.
 - [x] **J01-05 [P1]** Tester rapports Marketing CPS : ventes attribuees, ad_fees, statut, impressions si disponibles
-  - **Terminé quand :** Un premier montant eBay observé. Le 12 octobre, des `ad_fees` du 11 octobre sont enregistrés. CP08 reste ouvert : ce premier montant ne couvre pas la collecte.
+  - **Terminé quand :** Un premier montant eBay observé. Le 12 octobre, des
+    `ad_fees` du 11 octobre sont enregistrés. Cette preuve initiale seule ne
+    couvrait pas CP08 ; la preuve multi-date du 8 novembre le clôt.
+  - **Preuve complémentaire du 8 novembre 2026.** Quatorze cellules observées
+    couvrent plusieurs dates jusqu'au 5 novembre, pour 25,49 EUR au total.
+    CP08 est clos. Le taux configuré de 2 % reste une configuration, jamais une
+    dépense observée.
 - [x] **J01-06 [P0]** Definir plan B si trafic journalier par annonce indisponible
   - **Terminé quand :** Plan B non requis. Le relevé journalier par annonce fonctionne. Une absence reste `missing`
 - [x] **J01-07 [P1]** Verifier possibilites et restrictions de recherche concurrentielle et de ventes observees
@@ -406,12 +436,20 @@ L’écran reste en place. Pas de refonte graphique. À faire seulement pour ren
 - **Événements audités :** OAuth, scope insuffisant, HTTP 401, 403 et 429, réponse inexploitable, granularité non supportée. Une capacité non prouvée n’est pas une erreur.
 - **Parcours d’investigation :** depuis la page Audit vers l’événement, puis retour vers la boutique et la ressource.
 - **Tests d’audit :** un 401 et une capacité non vérifiée ne portent pas le même classement. Aucun secret dans le détail.
-- **Dépendances :** trafic, commandes et premier montant publicitaire prouvés. Les retours financiers et la collecte publicitaire CP08 restent ouverts.
+- **Dépendances :** trafic, commandes, remboursement Fulfillment, frais eBay
+  sur commande et collecte publicitaire CP08 prouvés. La projection financière
+  quotidienne est raccordée ; seule la marge nette CP09 reste ouverte.
 
 ## Notes / décisions
-- Date de validation : 12 octobre 2026. Le trafic, les commandes et un premier montant publicitaire sont prouvés. Le journal d’audit porte les capacités.
-- Décision : jalon clos. Poursuivre la collecte. La recherche concurrentielle reste reportée à CP13. CP08 reste ouvert.
-- Risques ouverts : les retours financiers ne sont pas synchronisés. Les frais de vente ne sont pas collectés. La dernière lecture de quota stockée n’est pas une lecture du jour.
+- Date de validation initiale : 12 octobre 2026. Mise à jour le 8 novembre :
+  remboursements Fulfillment, frais eBay de commande et dépenses publicitaires
+  multi-dates sont également prouvés dans le journal Activité.
+- Décision : jalon clos. Poursuivre la collecte. La recherche concurrentielle
+  reste reportée à CP13. CP08 est clos sur plusieurs montants Marketing
+  observés.
+- Risques ouverts : la projection n'autorise pas encore une marge nette lorsque
+  les composantes ne sont pas comparables dans une même devise. CP09 reste
+  ouvert sur ce calcul. La dernière lecture de quota stockée doit rester datée.
 
 ## J02 — SQLite et collecte industrialisee
 
@@ -586,7 +624,16 @@ condition pour obtenir A et un score complet.
   - **Terminé quand :** CP11a, en lecture seule dans Flask. Filtres shop, marketplace et période. Impressions, vues, ventes, jours observés, disponibilité et qualité. Une absence n’est pas un zéro. Le dénominateur est l’ensemble éligible à la date affichée, pas les annonces actives au moment de la lecture. Le défilement reste utilisable sur plusieurs centaines de lignes. Aucun retrait
   - **Dénominateur, 12 octobre 2026.** Le tableau compte les annonces qui pouvaient être en ligne le jour affiché. Une publication prouvée après ce jour sort du décompte. Une fin prouvée avant ce jour aussi, sauf si l’annonce est encore active. L’insertion locale ne sert pas de date de publication. Cela ne coche pas la tâche : CP11a, la disponibilité et les diagnostics restent ouverts.
   - L’écran Performance actuel est la première version de ce tableau. Il ne valide pas J00-06.
-  - **Complément J03-08 — fiche mensuelle.** Une ligne par jour UTC d’une annonce. Titre, prix et taux CPS affichent « Première observation », « Inchangé » ou « Modifié » seulement entre deux observations stockées. Un jour sans relevé reste « Manquant » : la dernière valeur n’est pas reconduite. Un événement d’audit `price_updated` rattaché à l’annonce est une observation de prix ce jour-là. La vue essentielle du journal masque ces événements tant que la catégorie Prix ou la recherche de l’annonce n’est pas ouverte. L’adresse conserve `day` pour le tableau, `month` et `ebayId` pour la fiche. Le taux configuré, y compris un repli à 2 %, n’est pas une dépense. Les frais réels viennent uniquement d’`ad_spend`. La couverture est comptée par métrique. La chronologie montre les changements observés sans en déduire la cause des performances. La marge nette et les frais eBay restent indisponibles tant que CP08 et CP09 ne sont pas fiables. Le statut courant de l’annonce est affiché sans historique quotidien, car cet historique n’existe pas. Le relevé local enregistre désormais aussi le titre du jour, comme le prix ; les jours déjà passés sans ce relevé ne sont pas reconstitués. La colonne Jour Semaine donne la lettre de la date stockée (L, M, Me, J, V, S, D) : gras le week-end, gras et couleur un jour férié national de la marketplace. Elle ne déplace pas la journée. Le fuseau marketplace est affiché, avec la mention que la convention de journée n’est pas confirmée. Les totaux ne mélangent pas deux référentiels, parce que la collecte n’a pas changé de référentiel.
+  - **Complément J03-08 — fiche mensuelle.** Une ligne par jour UTC d’une annonce. Titre, prix et taux CPS affichent « Première observation », « Inchangé » ou « Modifié » seulement entre deux observations stockées. Un jour sans relevé reste « Manquant » : la dernière valeur n’est pas reconduite. Un événement d’audit `price_updated` rattaché à l’annonce est une observation de prix ce jour-là. La vue essentielle du journal masque ces événements tant que la catégorie Prix ou la recherche de l’annonce n’est pas ouverte. L’adresse conserve `day` pour le tableau, `month` et `ebayId` pour la fiche. Le taux configuré, y compris un repli à 2 %, n’est pas une dépense. Les dépenses réelles viennent uniquement d’`ad_spend`; les frais de vente observés viennent de `marketplaceFee` via `selling_fee`. La couverture est comptée par métrique. La chronologie montre les changements observés sans en déduire la cause des performances. La marge nette reste indisponible tant que toutes ses composantes ne sont pas comparables. Le statut courant de l’annonce est affiché sans historique quotidien, car cet historique n’existe pas. Le relevé local enregistre désormais aussi le titre du jour, comme le prix ; les jours déjà passés sans ce relevé ne sont pas reconstitués. La colonne Jour Semaine donne la lettre de la date stockée (L, M, Me, J, V, S, D) : gras le week-end, gras et couleur un jour férié national de la marketplace. Elle ne déplace pas la journée. Le fuseau marketplace est affiché, avec la mention que la convention de journée n’est pas confirmée. Les totaux ne mélangent pas deux référentiels, parce que la collecte n’a pas changé de référentiel.
+- **Mise à jour financière du 8 novembre 2026.** La mention historique du
+  complément J03-08 selon laquelle CP08 n'était pas fiable est remplacée par
+  la preuve multi-date ci-dessus : CP08 est clos. Les dépenses publicitaires
+  `ad_spend`, les remboursements Fulfillment et les frais eBay de commande
+  sont collectés. Les cellules quotidiennes, de période, d'export et de fiche
+  mensuelle utilisent désormais `refund_amount`, `units_refunded` et
+  `selling_fee`. Une quantité de remboursement absente reste manquante et
+  aucune valeur absente n'est convertie en zéro. Seule la marge nette CP09
+  reste à valider.
 - [ ] **J03-09 [P0]** Tester cas limites zero vs missing, listing jeune, fournisseur indisponible
   - **Terminé quand :** Tests unitaires des decisions
 - [ ] **J03-10 [P1]** Expliquer chaque diagnostic dans la fiche annonce

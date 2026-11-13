@@ -1905,9 +1905,21 @@ async function synchronizePriceAndStock(itemIds = null) {
     if (result.status === "failed") throw new Error(result.error || "La synchronisation a échoué.");
     await loadListings();
     refreshListingsStatus.classList.add("success");
+    const checkedCount = Math.max(
+      Number(result.requestedCount) || 0,
+      Number(result.progress?.total) || 0,
+      Number(result.eligibleCount) || 0,
+    );
+    const excludedCount = Math.max(
+      0,
+      Number(result.excludedCount) || checkedCount - (Number(result.eligibleCount) || 0),
+    );
+    const scope = excludedCount
+      ? `${checkedCount} contrôlée(s) · ${result.eligibleCount} éligible(s) · ${excludedCount} exclue(s)`
+      : `${checkedCount} contrôlée(s)`;
     const outcome = result.updatedCount
-      ? `${result.updatedCount} annonce(s) mise(s) à jour · ${result.eligibleCount} contrôlée(s).`
-      : `Aucun écart de prix ou stock · ${result.eligibleCount} annonce(s) contrôlée(s).`;
+      ? `${result.updatedCount} annonce(s) mise(s) à jour · ${scope}.`
+      : `Aucun écart de prix ou stock · ${scope}.`;
     const warningCount = Array.isArray(result.warnings) ? result.warnings.length : 0;
     refreshListingsStatus.textContent = warningCount
       ? `${outcome} ${warningCount} avertissement(s).`

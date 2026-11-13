@@ -1134,6 +1134,7 @@ de ventilation des vues ne sont pas journalisés. Aucun cron n’est installé p
 ce traitement dans cette phase.
 ## Outils de maintenance Performance et migration
 
+- `projects/seller_workspace/scripts/diagnostics/analyze_ebay_listing_performance.py` : diagnostic en lecture seule d'une annonce eBay et de ses périodes de prix et de trafic.
 - `projects/seller_workspace/scripts/maintenance/init_marketplace_schema.py` : initialise de façon additive les contrats marketplace communs et les tables OnBuy dans la base principale. La commande ne contacte aucune marketplace et ne publie aucune offre.
 - `projects/seller_workspace/scripts/maintenance/collect_germany_earlier_traffic.py` : collecte bornée des journées allemandes antérieures autorisées.
 - `projects/seller_workspace/scripts/maintenance/collect_germany_pilot_traffic.py` : collecte pilote allemande.
@@ -1144,3 +1145,4 @@ ce traitement dans cette phase.
 - `projects/seller_workspace/scripts/maintenance/reset_empty_ebay_shop.py` : réinitialisation contrôlée d'un shop eBay vide.
 - `projects/seller_workspace/scripts/maintenance/remove_legacy_sheet_listing_links.py` : retrait définitif des liaisons listing héritées du tableur.
 - `projects/seller_workspace/scripts/maintenance/backfill_supplier_product_guards.py` : simule par défaut le rattachement déterministe des restrictions eBay actives à une référence fournisseur globale. `--apply` crée uniquement les protections résolues, sans appel ni écriture eBay ; les cas non résolus restent listés séparément.
+- `projects/seller_workspace/scripts/maintenance/send_captcha_recap.py` : vide, selon la fenêtre anti-spam de 30 minutes, les détections CAPTCHA déjà auditées et envoie leur récapitulatif par le mécanisme email existant. La commande n’effectue ni scrape ni reprise de job et n’envoie rien lorsqu’aucun nouvel incident n’est en attente.

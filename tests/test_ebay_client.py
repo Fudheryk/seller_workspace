@@ -404,6 +404,7 @@ def test_get_my_ebay_active_listings_matches_seller_hub_and_reads_routing_market
     assert listings[0].quantity_available == 1
     assert session.calls[0][1]["headers"]["X-EBAY-API-CALL-NAME"] == "GetMyeBaySelling"
     request = ElementTree.fromstring(session.calls[0][1]["data"])
+    assert request.find(f"{{{NS}}}IncludeNotes").text == "true"
     assert request.find(f"{{{NS}}}ActiveList/{{{NS}}}Include").text == "true"
 
 

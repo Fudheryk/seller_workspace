@@ -220,6 +220,11 @@ const WorkspaceSyncStatus = (() => {
       },
       updatedCount: Math.max(0, Number(payload?.updatedCount) || 0),
       eligibleCount: Math.max(0, Number(payload?.eligibleCount) || 0),
+      requestedCount: Math.max(
+        0,
+        Number(payload?.requestedCount) || Number(progress.total) || 0,
+      ),
+      excludedCount: Math.max(0, Number(payload?.excludedCount) || 0),
       error: payload?.error || null,
     };
   }

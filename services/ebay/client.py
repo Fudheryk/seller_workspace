@@ -445,6 +445,10 @@ class EbayClient:
         while page_number <= total_pages:
             root = ElementTree.Element("GetMyeBaySellingRequest", xmlns=XML_NAMESPACE)
             ElementTree.SubElement(root, "DetailLevel").text = "ReturnAll"
+            # Seller Hub can keep a policy-held listing inside ActiveList.
+            # IncludeNotes asks Trading to return the associated policy note /
+            # ItemPolicyViolation when the account exposes it.
+            ElementTree.SubElement(root, "IncludeNotes").text = "true"
             active = ElementTree.SubElement(root, "ActiveList")
             ElementTree.SubElement(active, "Include").text = "true"
             pagination = ElementTree.SubElement(active, "Pagination")

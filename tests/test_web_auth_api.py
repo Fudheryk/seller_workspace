@@ -174,10 +174,15 @@ def test_login_and_dashboard_pages_follow_session_state(tmp_path):
     performance = client.get("/shops/1/performance", base_url="https://w3line.pro")
     assert performance.status_code == 200
     assert "Performance des annonces".encode() in performance.data
+    sales = client.get("/shops/1/sales", base_url="https://w3line.pro")
+    assert sales.status_code == 200
+    assert b">Sales<" in sales.data
+    assert b"Tous les shops" not in sales.data
+    assert b'value="1" selected' in sales.data
     performance_html = performance.data.decode()
-    assert performance_html.index(">Aspects<") < performance_html.index('aria-current="page">Performance<') < performance_html.index(">Alerte<") < performance_html.index(">Audit<")
+    assert performance_html.index(">Aspects<") < performance_html.index('aria-current="page">Performance<') < performance_html.index(">Sales<") < performance_html.index(">Alerte<") < performance_html.index(">Audit<")
     listings_html = listings.data.decode()
-    assert listings_html.index(">Aspects<") < listings_html.index(">Performance<") < listings_html.index(">Alerte<") < listings_html.index(">Audit<")
+    assert listings_html.index(">Aspects<") < listings_html.index(">Performance<") < listings_html.index(">Sales<") < listings_html.index(">Alerte<") < listings_html.index(">Audit<")
     overview = client.get("/shops/1/overview", base_url="https://w3line.pro")
     assert overview.status_code == 200
     assert b"Connection and automation" in overview.data
@@ -206,8 +211,10 @@ def test_listings_page_rejects_a_shop_outside_the_session(tmp_path):
     overview_response = client.get("/shops/99/overview", base_url="https://w3line.pro")
     settings_response = client.get("/shops/99/settings", base_url="https://w3line.pro")
     onboarding_response = client.get("/shops/99/onboarding", base_url="https://w3line.pro")
+    sales_response = client.get("/shops/99/sales", base_url="https://w3line.pro")
 
     assert response.status_code == 403
+    assert sales_response.status_code == 403
     assert b"Shop access denied" in response.data
     assert review_response.status_code == 403
     assert activity_response.status_code == 403

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <title>Sales · Seller Workspace</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='web_auth.css') }}">
+    {% include "web_ui_boot.html" %}
+  </head>
+  <body class="dashboard-page sales-page" data-shop-id="{{ shop_id }}" data-shop-name="{{ shop_name }}">
+    <header class="app-header">
+      <a class="wordmark compact" href="{{ url_for('web_auth_api.dashboard_page') }}"><span class="shield" aria-hidden="true">◆</span><span>Seller Workspace</span></a>
+      <div class="account-actions"><span class="account-email">{{ user.email }}</span><button id="logoutButton" class="secondary-button" type="button">Log out</button></div>
+    </header>
+    <div class="workspace-shell">
+      <nav class="workspace-nav" aria-label="Main navigation">
+        <a href="{{ url_for('web_auth_api.shop_overview_page', shop_id=shop_id) }}">Overview</a>
+        <a href="{{ url_for('web_auth_api.listings_page', shop_id=shop_id) }}">Listings</a>
+        <a href="/shops/{{ shop_id }}/marketplaces/onbuy">OnBuy</a>
+        <a href="{{ url_for('web_auth_api.review_page', shop_id=shop_id) }}">Review</a>
+        <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}">Aspects</a>
+        <a href="{{ url_for('web_auth_api.performance_page', shop_id=shop_id) }}">Performance</a>
+        <a href="{{ url_for('web_auth_api.sales_page', shop_id=shop_id) }}" aria-current="page">Sales</a>
+        <a href="{{ url_for('web_auth_api.alerts_page', shop_id=shop_id) }}">Alerte</a>
+        <a href="{{ url_for('web_auth_api.health_page', shop_id=shop_id) }}">Health</a>
+        <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}">Audit</a>
+        <a href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}">Settings</a>
+      </nav>
+      <main class="workspace-main sales-main">
+        <div class="page-heading">
+          <div><h1>Sales</h1><p id="salesPageStatus">Chargement des ventes du mois…</p></div>
+          <button id="refreshSales" class="secondary-button" type="button" data-local-action>Actualiser</button>
+        </div>
+
+        <section class="sales-filter-card" aria-label="Filtres des ventes">
+          <label><span>Shop</span><select id="salesShop">{% for shop in shops %}<option value="{{ shop.shop_id }}"{% if shop.shop_id == shop_id %} selected{% endif %}>Shop #{{ shop.shop_id }}{% if shop.name %} · {{ shop.name }}{% endif %}</option>{% endfor %}</select></label>
+          <label><span>Plateforme</span><select id="salesMarketplace"><option value="">Toutes les plateformes</option></select></label>
+          <label><span>Mois</span><select id="salesMonth" aria-label="Mois"></select></label>
+          <label><span>Année</span><select id="salesYear" aria-label="Année"></select></label>
+        </section>
+
+        <section id="salesSummary" class="sales-summary-grid" aria-label="Résumé des ventes"></section>
+
+        <section class="sales-table-card" aria-labelledby="salesTableTitle">
+          <div class="sales-table-heading"><div><h2 id="salesTableTitle">Ventes du mois</h2><p id="salesTableMeta" class="muted-copy"></p></div></div>
+          <div class="table-scroll">
+            <table class="sales-table">
+              <thead><tr><th>Date UTC</th><th>Annonce</th><th>Shop</th><th>Plateforme</th><th>Commande</th><th>Qté</th><th>Brut</th><th>Coupon</th><th>Frais eBay</th><th>Frais pub.</th><th>Remboursement</th><th>Après remise/remb.</th><th>État</th></tr></thead>
+              <tbody id="salesRows"></tbody>
+            </table>
+          </div>
+          <p id="salesEmpty" class="empty-state" hidden>Aucune vente enregistrée pour cette sélection.</p>
+          <div class="pagination"><span id="salesPaginationSummary"></span><div class="pagination-buttons"><button id="salesPrevious" type="button" data-local-action aria-label="Page précédente">←</button><button id="salesNext" type="button" data-local-action aria-label="Page suivante">→</button></div></div>
+        </section>
+        <p id="salesError" class="form-error" hidden></p>
+      </main>
+    </div>
+    {% include "web_ui_scripts.html" %}
+    <script src="{{ url_for('static', filename='web_sales.js') }}" defer></script>
+  </body>
+</html>

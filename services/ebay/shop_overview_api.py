@@ -1130,6 +1130,45 @@ def shop_performance():
     )
 
 
+@shop_overview_api.post("/api/shops/sales")
+def shop_sales():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _error("a JSON object is required", 400)
+    user = current_request_web_user(database=_database())
+    if user is None:
+        return _error("authentication required", 401)
+    selected_shop = payload.get("shopId")
+    if isinstance(selected_shop, bool) or not isinstance(selected_shop, int) or selected_shop <= 0:
+        return _error("shopId must be a positive integer", 400)
+    if selected_shop not in user.shop_ids:
+        return _error("shop is not available to this user", 403)
+    limit = payload.get("limit", 200)
+    offset = payload.get("offset", 0)
+    if any(isinstance(value, bool) or not isinstance(value, int) for value in (limit, offset)):
+        return _error("limit and offset must be integers", 400)
+    from projects.seller_workspace.services.ebay.sales import SalesError, list_month_sales
+
+    try:
+        page = list_month_sales(
+            user.shop_ids,
+            shop_id=selected_shop,
+            marketplace_id=str(payload.get("marketplaceId") or ""),
+            year=payload.get("year"),
+            month=payload.get("month"),
+            limit=limit,
+            offset=offset,
+            database=_database(),
+        )
+    except (SalesError, TypeError, ValueError) as exc:
+        return _error(str(exc), 400)
+    except sqlite3.OperationalError as exc:
+        if "locked" in str(exc).lower():
+            return _error("Sales is temporarily busy; retry shortly.", 503)
+        raise
+    return _cors(jsonify({"ok": True, **page}))
+
+
 @shop_overview_api.post("/api/shops/performance/month")
 def shop_performance_month():
     payload = request.get_json(silent=True)
@@ -1928,6 +1967,16 @@ def _shop_sync_status_payload(shop_id: int, database: str | Path) -> dict:
             },
             "updatedCount": _nonnegative_int(manual_result.get("updatedCount", 0)),
             "eligibleCount": _nonnegative_int(manual_result.get("eligibleCount", 0)),
+            "requestedCount": _nonnegative_int(
+                manual_result.get("requestedCount", total)
+            ),
+            "excludedCount": _nonnegative_int(
+                manual_result.get(
+                    "excludedCount",
+                    max(0, total - _nonnegative_int(manual_result.get("eligibleCount", 0)))
+                    if "eligibleCount" in manual_result else 0,
+                )
+            ),
             "error": str(row[4]) if row[4] else None,
         }
     automatic_state = None
@@ -1945,6 +1994,8 @@ def _shop_sync_status_payload(shop_id: int, database: str | Path) -> dict:
             },
             "updatedCount": _nonnegative_int(sync_run[4]),
             "eligibleCount": automatic_total,
+            "requestedCount": automatic_total,
+            "excludedCount": 0,
             "error": str(sync_run[6]) if sync_run[6] else None,
         }
     if manual_state and manual_state["status"] in {"queued", "running"}:
@@ -1969,6 +2020,8 @@ def _shop_sync_status_payload(shop_id: int, database: str | Path) -> dict:
         "lastCompletedAt": _utc_iso(max(completed_values)) if completed_values else None,
         "updatedCount": state["updatedCount"] if state else 0,
         "eligibleCount": state["eligibleCount"] if state else 0,
+        "requestedCount": state["requestedCount"] if state else 0,
+        "excludedCount": state["excludedCount"] if state else 0,
         "error": state["error"] if state else None,
     }
 
@@ -2156,6 +2209,7 @@ def _run_manual_listing_sync(
             "forceScrape": force_scrape,
             "requestedCount": len(target_ids),
             "eligibleCount": len(candidate_rows),
+            "excludedCount": max(0, len(target_ids) - len(candidate_rows)),
             "scrapedProductCount": len(processed_ids),
             "freshSupplierProductCount": len(product_ids) - len(stale_product_ids),
             "updatedCount": update_result.updated_count,

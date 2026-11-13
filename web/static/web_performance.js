@@ -300,6 +300,7 @@ function appendRow(row) {
   trafficCell(line, row.views);
   cell(line, row.unitsSold?.label || "—", row.unitsSold?.state, "Unités commandées, journée UTC. Un remboursement ultérieur ne retire pas cette quantité.");
   cell(line, row.unitsNet?.label || "—", row.unitsNet?.state, "Unités encore comptées après une annulation, ou après une quantité remboursée explicitement indiquée. Un remboursement uniquement monétaire ne réduit pas cette quantité. Journée UTC.").dataset.group = "detail";
+  cell(line, row.sellingFee?.label || "Manquant", row.sellingFee?.state || "missing", row.sellingFee?.title || "Frais de vente eBay observés. Une absence n’est pas zéro.").dataset.group = "detail";
   cell(line, row.unitsCancelled?.label || "Manquant", row.unitsCancelled?.state || "missing", row.unitsCancelled?.title || "Annulations séparées des remboursements. Une absence n’est pas zéro.").dataset.group = "detail";
   cell(line, row.unitsRefunded?.label || "Manquant", row.unitsRefunded?.state || "missing", row.unitsRefunded?.title || "Unités remboursées manquantes tant que la collecte n’est pas validée.").dataset.group = "detail";
   cell(line, row.refundAmount?.label || "Manquant", row.refundAmount?.state || "missing", row.refundAmount?.title || "Montant remboursé manquant. Une absence n’est pas un zéro.").dataset.group = "detail";
@@ -462,6 +463,7 @@ function ensureDailyRateColumns() {
     ["listing-views", "Vues", "LISTING_VIEWS_TOTAL : nombre total de vues de la page annonce, toutes origines.", "", "views"],
     ["ordered", "Unités commandées", "Quantité commandée sur la journée UTC. Elle reste visible si la commande est remboursée plus tard.", "", "unitsSold"],
     ["net", "Unités nettes", "Quantité encore comptée après une annulation, ou après une quantité remboursée explicitement indiquée. Un remboursement uniquement monétaire ne réduit pas cette quantité. Journée UTC.", "detail", "unitsNet"],
+    ["fees", "Frais de vente", "Frais eBay effectivement renvoyés avec la commande. Aucun montant n’est estimé.", "detail", "sellingFee"],
     ["cancelled", "Unités annulées", "Annulations de la journée UTC de commande. Une commande annulée n’est pas comptée comme remboursée.", "detail", "unitsCancelled"],
   ];
   for (const [marker, label, title, group, sortKey] of leading) {
@@ -1183,7 +1185,7 @@ function performancePeriodCsv(payload, completeness) {
     "Identifiant eBay", "Titre", "Image", "Marketplace", "Prix fournisseur", "Prix eBay",
     "Score", "Dispo période", "Visibilité", "Attractivité", "Conversion",
     "Impressions recherche + boutique", "Impressions totales eBay", "Vues",
-    "Unités commandées", "Unités nettes", "Unités annulées", "Unités remboursées",
+    "Unités commandées", "Unités nettes", "Frais de vente", "Unités annulées", "Unités remboursées",
     "Montant remboursé", CLICK_RATIO_LABEL, "Taux de conversion", "Données manquantes", "Données partielles",
   ]));
   for (const row of payload?.rows || []) {
@@ -1194,7 +1196,7 @@ function performancePeriodCsv(payload, completeness) {
       scoreComponentText(row, "visibility"), scoreComponentText(row, "attractiveness"),
       scoreComponentText(row, "conversion"), row.impressions?.label || "—",
       row.totalImpressions?.label || "—", row.views?.label || "—", row.unitsSold?.label || "—",
-      row.unitsNet?.label || "—", row.unitsCancelled?.label || "—", row.unitsRefunded?.label || "—",
+      row.unitsNet?.label || "—", row.sellingFee?.label || "—", row.unitsCancelled?.label || "—", row.unitsRefunded?.label || "—",
       row.refundAmount?.label || "—", row.clickRate?.label || "—", row.conversionRate?.label || "—",
       quality.missing.join(" · "), quality.partial.join(" · "),
     ]));

@@ -46,6 +46,7 @@ from projects.seller_workspace.services.ebay.performance_collection import (  # 
     plan_daily_traffic,
     record_traffic_audit,
     refresh_recent_orders,
+    schedule_daily_traffic_retry,
     snapshot_known_state,
     traffic_report_calls_for_shop,
 )
@@ -152,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
         flush=True,
     )
     failures = 0
+    daily_reserve = analytics_call_reserve(args.database)
     for shop_id, marketplace_id in shops(args.database, args.shop_id):
 
         def access_token(force_refresh, shop_id=shop_id):
@@ -185,7 +187,6 @@ def main(argv: list[str] | None = None) -> int:
                 quota = read_traffic_quota()
             except Exception as exc:
                 quota = TrafficQuota(state="UNKNOWN", reason=str(exc)[:200])
-            reserve = analytics_call_reserve(args.database)
             for market in markets:
                 if not traffic_daily_authorized(market):
                     record_traffic_audit(
@@ -200,10 +201,16 @@ def main(argv: list[str] | None = None) -> int:
                     }, ensure_ascii=False), flush=True)
                     continue
                 plan = plan_daily_traffic(
-                    shop_id, market, moment, quota=quota, reserve=reserve, database=args.database,
+                    shop_id, market, moment, quota=quota,
+                    reserve=daily_reserve, database=args.database,
                 )
                 print(json.dumps({"shopId": shop_id, "dailyPlan": plan, "quota": quota.as_dict()}, ensure_ascii=False), flush=True)
                 if plan["action"] != "allow":
+                    if plan.get("day"):
+                        schedule_daily_traffic_retry(
+                            shop_id, market, str(plan["day"]),
+                            updated=int(moment.timestamp()), database=args.database,
+                        )
                     record_traffic_audit(
                         shop_id, market, str(plan.get("day") or ""), "quota",
                         title="Quota insuffisant avant le relevé quotidien",
@@ -211,12 +218,13 @@ def main(argv: list[str] | None = None) -> int:
                         database=args.database,
                     )
                     continue
+                daily_reserve = int(plan.get("reserveAfter", daily_reserve))
                 run_id = f"daily:{shop_id}:{market}:{plan['day']}:{int(moment.timestamp())}"
                 save_quota_observation(
                     quota, plan, calls_for_one_day=int(plan.get("calls") or 0),
                     pending_days=0, now=int(time.time()), database=args.database,
                     run_id=run_id, shop_id=shop_id, phase="before", trigger="automatic_0620",
-                    reserve=reserve,
+                    reserve=daily_reserve,
                 )
                 with analytics_collection_lock(blocking=True, timeout=180) as held:
                     if not held:
@@ -248,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
                     calls_for_one_day=int(plan.get("calls") or 0), pending_days=0,
                     now=int(time.time()), database=args.database, run_id=run_id,
                     shop_id=shop_id, phase="after", trigger="automatic_0620",
-                    actual_calls=int(result.get("trafficCalls") or 0), reserve=reserve,
+                    actual_calls=int(result.get("trafficCalls") or 0), reserve=daily_reserve,
                 )
                 print(json.dumps({
                     "shopId": shop_id,

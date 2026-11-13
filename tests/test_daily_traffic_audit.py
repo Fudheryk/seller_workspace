@@ -5,9 +5,12 @@ from projects.seller_workspace.services.ebay.performance_collection import (
     collect_germany_pilot_lot,
     enabled_performance_shop_ids,
     initialize_performance_collection,
+    plan_daily_traffic,
     record_traffic_audit,
+    schedule_daily_traffic_retry,
     watch_missed_daily_traffic,
 )
+from projects.seller_workspace.services.ebay.ebay_api_quota import RateWindow, TrafficQuota
 from projects.seller_workspace.tests.sqlite_test_support import store_daily_metric
 
 
@@ -156,6 +159,46 @@ def test_quota_alert_is_deduplicated_and_can_be_closed(tmp_path):
     row = _events(database)[0]
     assert row[3] == "success"
     assert row[4].startswith("Alerte close")
+
+
+def test_daily_run_consumes_its_share_of_the_reserved_pool(tmp_path):
+    database = _database(tmp_path)
+    initialize_performance_collection(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "INSERT INTO ebayDiscoveredListings VALUES (1, '111', 'EBAY_FR', 'active', 1)"
+        )
+    quota = TrafficQuota(
+        state="KNOWN",
+        windows=(RateWindow(limit=100, remaining=20, reset_at="", window=86400),),
+    )
+    moment = datetime(2026, 10, 11, 6, 20, tzinfo=timezone.utc)
+
+    plan = plan_daily_traffic(
+        1, "EBAY_FR", moment, quota=quota, reserve=20, database=database,
+    )
+
+    assert plan["action"] == "allow"
+    assert plan["calls"] == 1
+    assert plan["reserveAfter"] == 19
+
+
+def test_deferred_daily_run_is_scheduled_for_automatic_retry(tmp_path):
+    database = _database(tmp_path)
+    initialize_performance_collection(database)
+    started = int(datetime(2026, 10, 11, 6, 20, tzinfo=timezone.utc).timestamp())
+
+    schedule_daily_traffic_retry(
+        11, "EBAY_GB", "2026-10-10", updated=started, database=database,
+    )
+
+    with sqlite3.connect(database) as conn:
+        retry = conn.execute(
+            """SELECT attemptIndex, nextRetryAt, status, lastError
+                 FROM ebayListingDailyTrafficRetries
+                WHERE shopId=11 AND marketplaceId='EBAY_GB' AND day='2026-10-10'"""
+        ).fetchone()
+    assert retry == (0, started + 60 * 60, "pending", "")
 
 
 def test_germany_lot_stays_partial_and_keeps_france_rows(tmp_path):
