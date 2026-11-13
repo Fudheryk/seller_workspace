@@ -10,7 +10,7 @@ def test_manifest_is_restricted_to_supported_suppliers_and_w3line():
     manifest = json.loads((EXTENSION / "manifest.json").read_text(encoding="utf-8"))
 
     assert manifest["manifest_version"] == 3
-    assert manifest["version"] == "0.4.14"
+    assert manifest["version"] == "0.4.17"
     assert manifest["permissions"] == ["alarms", "scripting", "storage", "tabs"]
     assert set(manifest["host_permissions"]) == {
         "https://w3line.pro/*",
@@ -56,6 +56,8 @@ def test_background_claims_supported_suppliers_and_keeps_a_bounded_durable_queue
     assert "MIN_PRODUCT_INTERVAL_MS = 5000" in javascript
     assert "MAX_TAB_CLOSE_RETRIES = 3" in javascript
     assert "TAB_REOPEN_DELAY_MS = 5000" in javascript
+    assert "PAGE_OPEN_TIMEOUT_MS = 60 * 1000" in javascript
+    assert "PAGE_SCRAPE_TIMEOUT_MS = 120 * 1000" in javascript
     assert "/events" in javascript
     assert "pendingAuditEvents" in javascript
     assert '"retry_exhausted"' in javascript
@@ -65,6 +67,8 @@ def test_background_claims_supported_suppliers_and_keeps_a_bounded_durable_queue
     assert "discardExpiredLocalJobs" in javascript
     assert "LEASE_REFRESH_MARGIN_SECONDS = 8 * 60" in javascript
     assert "SERVER_QUEUE_REFRESH_INTERVAL_MS = 60000" in javascript
+    assert "cachedServerQueue" in javascript
+    assert "cachedCaptchaCircuits" in javascript
     claim = _javascript_function(javascript, "claim")
     assert "current.jobs.length > CLAIM_REFILL_THRESHOLD" in claim
     assert "MAX_QUEUE - current.jobs.length" in claim
@@ -83,6 +87,54 @@ def test_background_claims_supported_suppliers_and_keeps_a_bounded_durable_queue
     assert "const current = await state();" not in heartbeat
     assert "/api/supplier-monitor/queue" in javascript
     assert "shopToken" not in javascript
+    refresh_queue = _javascript_function(javascript, "refreshServerQueue")
+    assert "current.serverQueue = cachedServerQueue" in refresh_queue
+    assert "current.captchaCircuits = cachedCaptchaCircuits" in refresh_queue
+    assert "Promise.all" in refresh_queue
+
+
+def test_stalled_supplier_tab_is_bounded_and_uses_existing_retry_path():
+    javascript = (EXTENSION / "background.js").read_text(encoding="utf-8")
+    helpers = "\n".join(
+        _javascript_function(javascript, name)
+        for name in ("timedStageFailure",)
+    )
+    script = """
+      const assert = require('assert');
+      const PAGE_OPEN_TIMEOUT_MS = 60 * 1000;
+      const PAGE_SCRAPE_TIMEOUT_MS = 120 * 1000;
+      %s
+      assert.equal(timedStageFailure({localStatus: 'opening', stageStartedAt: 1}, 60000), null);
+      assert.equal(
+        timedStageFailure({localStatus: 'opening', stageStartedAt: 1}, 60001).errorCode,
+        'PAGE_OPEN_TIMEOUT'
+      );
+      assert.equal(timedStageFailure({localStatus: 'scraping', stageStartedAt: 1}, 120000), null);
+      assert.equal(
+        timedStageFailure({localStatus: 'scraping', stageStartedAt: 1}, 120001).errorCode,
+        'PAGE_SCRAPE_TIMEOUT'
+      );
+      assert.equal(timedStageFailure({localStatus: 'queued', stageStartedAt: 1}, 999999), null);
+    """ % helpers
+    result = subprocess.run(
+        ["node", "-e", script], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+
+    recovery = _javascript_function(javascript, "recoverStalledJob")
+    assert "chrome.tabs.get" in recovery
+    assert "chrome.tabs.remove" in recovery
+    assert "handleTabFailure" in recovery
+    assert 'errorCode: "SUPPLIER_TAB_MISSING"' in recovery
+    pump = javascript[javascript.index("async function pump"):
+                      javascript.index("async function heartbeatAll")]
+    assert "recoverStalledJob(current)" in pump
+    active = _javascript_function(javascript, "activeJob")
+    assert '"settling_payload"' in active
+    assert '"applying_destination"' in active
+    timed_stage = _javascript_function(javascript, "startTimedStage")
+    assert "setTimeout(() => pump(), timeoutMs)" in timed_stage
+    assert "Manifest V3 service worker" in timed_stage
 
 
 def test_captcha_is_detached_without_pausing_or_heartbeating_the_worker():
@@ -100,6 +152,8 @@ def test_captcha_is_detached_without_pausing_or_heartbeating_the_worker():
     captcha_branch = submit_job.split('stateName === "CAPTCHA_REQUIRED"', 1)[1]
     assert "current.paused = true" not in captcha_branch
     assert "current.captchaChallenges.push(challenge)" in captcha_branch
+    assert 'blocked.localStatus = "circuit_blocked"' in captcha_branch
+    assert "releaseCircuitBlockedJobs(current)" in captcha_branch
     active_job = _javascript_function(javascript, "activeJob")
     assert '"captcha"' not in active_job
     heartbeat = _javascript_function(javascript, "refreshLeases")
@@ -110,6 +164,21 @@ def test_captcha_is_detached_without_pausing_or_heartbeating_the_worker():
     assert "Ils ne bloquent plus la queue" in html
     assert 'type: "MONITOR_DISMISS_CAPTCHA"' in popup
     assert "Fermer le challenge" in popup
+    assert "Reprendre ce domaine" in popup
+
+
+def test_captcha_confirmation_and_domain_circuit_are_bounded():
+    javascript = (EXTENSION / "background.js").read_text(encoding="utf-8")
+
+    accept = _javascript_function(javascript, "acceptObservation")
+    assert "CAPTCHA_CONFIRMATION_RELOAD_DELAY_MS = 2000" in javascript
+    assert 'observation?.resultState === "CAPTCHA_REQUIRED" && !job.captchaFirstDetectedAt' in accept
+    assert "setTimeout(() => pump(), CAPTCHA_CONFIRMATION_RELOAD_DELAY_MS)" in accept
+    assert "chrome.tabs.reload(Number(retrying.tabId))" in _javascript_function(javascript, "openNext")
+    assert "captchaConfirmations: 2" in accept
+    assert "MAX_TAB_CLOSE_RETRIES" not in accept
+    assert 'type: "MONITOR_RESUME_CAPTCHA_DOMAIN"' in (EXTENSION / "popup.js").read_text(encoding="utf-8")
+    assert "/api/supplier-monitor/captcha-circuits/resume" in javascript
 
 
 def test_amazon_parser_requires_uk_total_cost_and_handles_operator_states():

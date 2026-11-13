@@ -1,26 +1,28 @@
 # Roadmap — Résilience CAPTCHA fournisseurs
 
-**Date :** 2026-11-01  
-**Statut :** détection, alertes et détachement de l’onglet livrés ; circuit breaker par domaine à concevoir  
+**Date :** 2026-11-07
+
+**Statut :** terminé — détection, confirmation bornée, circuit durable, reprise ciblée et tests livrés
+
 **Périmètre :** Supplier Monitor Chrome, capture d’annonce Chrome et scraper fournisseur serveur
 
 ## Suivi d’avancement
 
-**Lots terminés : 5/13** — C0 : 4/4, C1 : 1/6, C2 : 0/3.
+**Lots terminés : 13/13** — C0 : 4/4, C1 : 6/6, C2 : 3/3.
 
 - [x] C0-01 — Détection commune
 - [x] C0-02 — Alerte contextualisée
 - [x] C0-03 — Anti-spam email
 - [x] C0-04 — Challenge détaché et queue débloquée
-- [ ] C1-01 — Confirmation CAPTCHA bornée
+- [x] C1-01 — Confirmation CAPTCHA bornée
 - [x] C1-02 — Sortir le CAPTCHA de la queue de travail
-- [ ] C1-03 — Circuit breaker par worker et domaine
-- [ ] C1-04 — Reprises sans boucle
-- [ ] C1-05 — Sélection de queue consciente des circuits
-- [ ] C1-06 — Reprise opérateur
-- [ ] C2-01 — Projection durable du circuit
-- [ ] C2-02 — Contrat API
-- [ ] C2-03 — Audit et métriques
+- [x] C1-03 — Circuit breaker par worker et domaine
+- [x] C1-04 — Reprises sans boucle
+- [x] C1-05 — Sélection de queue consciente des circuits
+- [x] C1-06 — Reprise opérateur
+- [x] C2-01 — Projection durable du circuit
+- [x] C2-02 — Contrat API
+- [x] C2-03 — Audit et métriques
 
 ## 1. Objectif
 
@@ -37,7 +39,7 @@ La clé d’isolation cible est **worker Chrome + nom d’hôte fournisseur**, e
 seul fournisseur. Un blocage observé sur `vevor.fr` ne prouve pas que les autres
 vitrines VEVOR sont bloquées.
 
-## 2. État vérifié au 1er novembre 2026
+## 2. État vérifié au 7 novembre 2026
 
 ### 2.1 Supplier Monitor Chrome
 
@@ -45,7 +47,7 @@ vitrines VEVOR sont bloquées.
   la fois (`MAX_QUEUE=5`, `openNext()`).
 - Une fermeture ou erreur d’onglet est retentée **trois fois**, avec une réouverture
   après 5 secondes. Après épuisement, une observation `UNCONFIRMED` est transmise,
-  le job est reporté de 30 minutes côté serveur et la queue peut passer au suivant.
+  le job suit la reprise générique de 30 minutes et la queue passe au suivant.
 - Ce mécanisme de trois réouvertures concerne les erreurs d’onglet, **pas les
   CAPTCHA confirmés**.
 - Un `CAPTCHA_REQUIRED` accepté par le serveur sort désormais le job de la queue
@@ -53,9 +55,12 @@ vitrines VEVOR sont bloquées.
 - Le challenge détaché ne participe ni à `activeJob()`, ni aux cinq places de la
   queue locale, ni aux heartbeats. Le worker passe au produit suivant.
 - La pause manuelle générale reste disponible, mais un CAPTCHA ne l’active plus.
-- Il n’existe pas encore de compteur CAPTCHA borné ni de circuit breaker serveur
-  par domaine. Un seul onglet challenge local est toutefois conservé par domaine
-  pour éviter leur accumulation.
+- La première détection provoque une seule recharge après 2 secondes ; seule une
+  seconde lecture DOM CAPTCHA confirme le challenge.
+- Le circuit serveur durable est isolé par worker et nom d’hôte. Un seul probe
+  est autorisé après 15, 30 puis 60 minutes ; le quatrième échec impose une
+  reprise opérateur.
+- Un seul onglet challenge local est conservé par domaine.
 
 Références :
 `browser_extensions/supplier_monitor/background.js`,
@@ -65,7 +70,9 @@ Références :
 ### 2.2 État serveur du Supplier Monitor
 
 - Une observation CAPTCHA est `ignored` et ne modifie aucune donnée métier.
-- Le job devient `needs_action` avec `retryAt = now + 30 minutes`.
+- Le job devient `needs_action` avec le `retryAt` du circuit : 15, 30 puis 60
+  minutes ; après le quatrième CAPTCHA, `retryAt` reste nul jusqu’à la reprise
+  opérateur.
 - Ticket, lease, worker et corrélation sont supprimés atomiquement lors de ce
   passage ; l’extension ne peut plus maintenir artificiellement le job.
 - À échéance, un job `needs_action` est remis en `queued` par la maintenance de
@@ -131,7 +138,7 @@ Références : `browser_extensions/supplier_monitor/background.js`,
 
 ## 4. Cible fonctionnelle validable
 
-### [ ] C1-01 — Confirmation CAPTCHA bornée
+### [x] C1-01 — Confirmation CAPTCHA bornée
 
 Avant de bloquer un domaine :
 
@@ -157,7 +164,7 @@ L’onglet de challenge peut être conservé comme **onglet opérateur détaché
 il ne doit plus être considéré par `activeJob()` et ne doit pas empêcher un nouvel
 onglet de travail.
 
-### [ ] C1-03 — Circuit breaker par worker et domaine
+### [x] C1-03 — Circuit breaker par worker et domaine
 
 Créer un état borné par :
 
@@ -172,9 +179,9 @@ Exemples de circuits indépendants :
 
 Ne jamais utiliser seulement `provider='vevor'` comme clé de blocage.
 
-États proposés : `closed`, `open`, `half_open`.
+États persistés : `closed`, `open`, `half_open`.
 
-### [ ] C1-04 — Reprises sans boucle
+### [x] C1-04 — Reprises sans boucle
 
 Après un CAPTCHA confirmé, appliquer par domaine :
 
@@ -188,10 +195,10 @@ Après un CAPTCHA confirmé, appliquer par domaine :
 Chaque palier autorise **un seul probe**, jamais une série de dix tentatives. Une
 observation confirmée saine ferme le circuit et remet le compteur à zéro.
 
-Les durées devront être des constantes communes testées. Elles ne remplacent pas
+Les durées sont portées par `CAPTCHA_CONFIRMATION_DELAYS_SECONDS` et testées. Elles ne remplacent pas
 la séquence du scraper serveur avant décision explicite d’unification.
 
-### [ ] C1-05 — Sélection de queue consciente des circuits
+### [x] C1-05 — Sélection de queue consciente des circuits
 
 - `claim` ne doit pas attribuer à un worker un job dont le domaine est encore
   ouvert pour ce worker ;
@@ -202,7 +209,7 @@ la séquence du scraper serveur avant décision explicite d’unification.
 - les jobs alertes et catalogue conservent leurs priorités actuelles parmi les
   domaines éligibles.
 
-### [ ] C1-06 — Reprise opérateur
+### [x] C1-06 — Reprise opérateur
 
 Le popup doit distinguer :
 
@@ -217,10 +224,10 @@ interrupteur global implicite.
 
 ## 5. Modèle et contrats à faire évoluer
 
-### [ ] C2-01 — Projection durable du circuit
+### [x] C2-01 — Projection durable du circuit
 
-Ajouter une projection serveur compacte, sans utiliser l’historique d’audit comme
-machine d’états. Champs minimaux envisagés :
+La table `supplierMonitorCaptchaCircuits` fournit une projection serveur compacte,
+sans utiliser l’historique d’audit comme machine d’états. Champs persistés :
 
 - `workerId` ;
 - `supplierHost` normalisé ;
@@ -233,7 +240,7 @@ machine d’états. Champs minimaux envisagés :
 
 La contrainte d’unicité doit porter sur `(workerId, supplierHost)`.
 
-### [ ] C2-02 — Contrat API
+### [x] C2-02 — Contrat API
 
 - la réponse de `claim` doit permettre d’expliquer les domaines ignorés ;
 - la soumission CAPTCHA doit fermer le lease du job de façon atomique ;
@@ -241,7 +248,7 @@ La contrainte d’unicité doit porter sur `(workerId, supplierHost)`.
 - la reprise manuelle doit être auditée ;
 - les anciens clients doivent rester compatibles pendant la transition.
 
-### [ ] C2-03 — Audit et métriques
+### [x] C2-03 — Audit et métriques
 
 Conserver des événements immuables pour :
 
@@ -258,25 +265,25 @@ workers affectés et temps de reprise.
 
 ### Extension
 
-- [ ] une première détection recharge une seule fois ;
-- [ ] deux détections confirment le CAPTCHA ;
+- [x] une première détection recharge une seule fois ;
+- [x] deux détections confirment le CAPTCHA ;
 - [x] le job CAPTCHA sort de `activeJob()` ;
 - [x] aucun heartbeat n’est envoyé pour le job parqué ;
 - [x] le listing suivant est traité ;
-- [ ] `vevor.fr` ouvert n’empêche pas `vevor.com` ou `vevor.co.uk` ;
+- [x] `vevor.fr` ouvert n’empêche pas `vevor.com` ou `vevor.co.uk` ;
 - [x] un onglet opérateur conservé ne bloque pas l’onglet de travail ;
-- [ ] une réussite ferme le circuit ;
-- [ ] aucun palier ne lance plusieurs probes.
+- [x] une réussite ferme le circuit ;
+- [x] aucun palier ne lance plusieurs probes.
 
 ### Serveur/API
 
 - [x] transition atomique `leased -> needs_action` avec lease et ticket supprimés ;
-- [ ] `claim` ignore uniquement le couple worker/domaine bloqué ;
-- [ ] un autre worker peut traiter le domaine selon sa propre projection ;
-- [ ] un seul probe half-open est attribué ;
+- [x] `claim` ignore uniquement le couple worker/domaine bloqué ;
+- [x] un autre worker peut traiter le domaine selon sa propre projection ;
+- [x] un seul probe half-open est attribué ;
 - [x] les données produit restent inchangées sur CAPTCHA ;
 - [x] idempotence des observations et événements ;
-- [ ] reprise correcte après redémarrage serveur ou extension.
+- [x] reprise correcte après redémarrage serveur ou extension.
 
 ### Alertes
 
@@ -284,28 +291,72 @@ workers affectés et temps de reprise.
 - [x] plusieurs incidents regroupés ;
 - [x] aucun email vide ;
 - [x] pas plus d’un récapitulatif par 30 minutes ;
-- [ ] le récapitulatif distingue explicitement domaine, worker, IP et source de
+- [x] le récapitulatif distingue explicitement domaine, worker, IP et source de
   détection.
 
 ## 7. Ordre d’implémentation recommandé
 
-- [ ] **C1-01** : imposer deux lectures bornées avant confirmation.
-- [ ] **C2-01 / C1-03** : projection durable par worker + domaine.
-- [ ] **C1-05** : rendre `claim` et la queue locale conscients des circuits.
-- [ ] **C1-04** : probes uniques 15/30/60 minutes.
-- [ ] **C1-06** : UX opérateur ciblée.
-- [ ] **C2-03** : métriques et intégration Health si un circuit reste ouvert au-delà
+- [x] **C1-01** : imposer deux lectures bornées avant confirmation.
+- [x] **C2-01 / C1-03** : projection durable par worker + domaine.
+- [x] **C1-05** : rendre `claim` et la queue locale conscients des circuits.
+- [x] **C1-04** : probes uniques 15/30/60 minutes.
+- [x] **C1-06** : UX opérateur ciblée.
+- [x] **C2-03** : métriques et intégration Health si un circuit reste ouvert au-delà
    de la fenêtre d’intervention définie.
 
 ## 8. Critères de fin
 
 - [x] aucun CAPTCHA ne bloque globalement un worker ;
-- [ ] aucune boucle non bornée ;
-- [ ] maximum deux lectures pour confirmer, puis un seul probe par palier ;
-- [ ] isolation exacte par worker et domaine ;
-- [ ] passage mesuré au prochain listing pendant l’attente ;
+- [x] aucune boucle non bornée ;
+- [x] maximum deux lectures pour confirmer, puis un seul probe par palier ;
+- [x] isolation exacte par worker et domaine ;
+- [x] passage mesuré au prochain listing pendant l’attente ;
 - [x] aucune régression prix/stock, lease, idempotence ou audit sur le périmètre
   livré ;
 - [x] alertes email agrégées et non répétitives ;
-- [ ] tests extension et serveur verts avec une preuve explicite de non-blocage entre
+- [x] tests extension et serveur verts avec une preuve explicite de non-blocage entre
   `vevor.fr` et `vevor.com`.
+
+## 9. Preuves de clôture
+
+- Projection durable : `supplierMonitorCaptchaCircuits`, créée additivement par
+  `services/supplier_monitor/repository.py`, clé primaire
+  `(workerId, supplierHost)`.
+- Contrat : `claim` renvoie les circuits du worker ; les routes GET
+  `/api/supplier-monitor/captcha-circuits` et POST
+  `/api/supplier-monitor/captcha-circuits/resume` exposent l’état et la reprise
+  ciblée.
+- Audit : événements immuables `captcha_first_detected`, `captcha_confirmed`,
+  `captcha_circuit_opened`, `captcha_job_parked`, `captcha_probe_started`,
+  `captcha_probe_failed`, `captcha_circuit_closed` et
+  `captcha_circuit_resumed`.
+- Métriques : la synthèse de queue expose circuits ouverts, workers affectés,
+  âge du plus ancien circuit, probes half-open et jobs différés. Les jobs
+  `needs_action` et les CAPTCHA des dernières 24 heures restent visibles dans
+  le Health global existant.
+- UX : le popup affiche le domaine, le prochain probe ou l’intervention requise,
+  et permet « Reprendre ce domaine » sans reprendre globalement le worker.
+- Extension : version `0.4.17`; un rechargement dans `chrome://extensions` est
+  requis sur chaque poste pour activer le nouveau service worker.
+- Garde opérationnelle ajoutée après validation : un onglet muet en
+  `opening` (60 secondes) ou `scraping` (120 secondes) emprunte la reprise
+  bornée existante. Les étapes de destination restent exclusives et ne laissent
+  pas un second produit s'ouvrir en parallèle.
+- La synthèse de queue serveur reste mise en cache pendant sa fenêtre de
+  rafraîchissement de 60 secondes : une mise à jour de la queue locale ne peut
+  plus afficher artificiellement zéro.
+- Validation du 7 novembre 2026 :
+
+  ```bash
+  projects/infra/.venv/bin/python -m pytest -c pytest.ini -q \
+    projects/seller_workspace/tests/test_supplier_monitor_api.py \
+    projects/seller_workspace/tests/test_supplier_monitor_extension.py \
+    projects/seller_workspace/tests/test_supplier_monitor_retention.py \
+    projects/seller_workspace/tests/test_supplier_monitor_compaction.py \
+    projects/seller_workspace/tests/test_captcha_alerts.py \
+    projects/seller_workspace/tests/test_python_cli_documentation.py
+  ```
+
+  Résultat ciblé : **59 passed**. Après correction de l’écart documentaire
+  CAPTCHA dans `docs/PYTHON_CLI.md`, la suite complète a produit
+  **1 634 passed, 5 deselected**.

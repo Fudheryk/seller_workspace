@@ -535,7 +535,7 @@ def test_unconfirmed_result_never_changes_product(tmp_path, monkeypatch):
             """
         ).fetchone()
     assert product == (10.0, 1, now - 10800)
-    assert job_state == ("needs_action", None, None, None, None, now + 1800)
+    assert job_state == ("needs_action", None, None, None, None, now + 900)
     assert audit[0:2] == ("supplier_scrape_failed", "error")
     assert "CAPTCHA_REQUIRED" in audit[2]
 
@@ -993,11 +993,187 @@ def test_captcha_transition_is_provider_independent(tmp_path, monkeypatch, provi
         assert conn.execute(
             "SELECT status,retryAt,workerId,ticketHash FROM supplierMonitorJobs WHERE id=?",
             (job["id"],),
-        ).fetchone() == ("needs_action", now + 1800, None, None)
+        ).fetchone() == ("needs_action", now + 900, None, None)
         assert conn.execute(
             "SELECT provider,resultState,applyStatus FROM supplierMonitorObservations WHERE jobId=?",
             (job["id"],),
         ).fetchone() == (provider, "CAPTCHA_REQUIRED", "ignored")
+
+
+def _captcha_payload(job, key, observed_at):
+    return {
+        "ticket": job["ticket"],
+        "contractVersion": "1.0",
+        "idempotencyKey": key,
+        "resultState": "CAPTCHA_REQUIRED",
+        "price": None,
+        "currency": None,
+        "quantity": None,
+        "observedAt": observed_at,
+        "evidence": {"challenge": "confirmed", "captchaConfirmations": 2},
+    }
+
+
+def test_captcha_circuit_is_scoped_to_worker_and_supplier_host(tmp_path, monkeypatch):
+    now = int(time.time())
+    database = tmp_path / "monitor.db"
+    _seed(database, now)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            """INSERT INTO products(id,url,price,quantity,online,title,created,updated)
+               VALUES (7,'https://www.amazon.co.uk/dp/TWO',10,1,1,'Two',?,?)""",
+            (now - 86400, now - 10800),
+        )
+        conn.execute(
+            "INSERT INTO listings(id,shopId,productId,ebayId) VALUES (7,11,7,1007)"
+        )
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.supplier_monitor.repository.time.time",
+        lambda: now,
+    )
+    client = _app(database).test_client()
+    first = client.post(
+        "/api/supplier-monitor/jobs/claim",
+        json={"workerId": "chrome-a", "limit": 1, "provider": "amazon"},
+    ).get_json()["jobs"][0]
+    assert client.post(
+        f"/api/supplier-monitor/jobs/{first['id']}/observations",
+        json=_captcha_payload(first, "circuit-first", now),
+    ).status_code == 201
+
+    same_worker = client.post(
+        "/api/supplier-monitor/jobs/claim",
+        json={"workerId": "chrome-a", "limit": 5},
+    ).get_json()
+    assert all(job["provider"] != "amazon" for job in same_worker["jobs"])
+    assert any(job["provider"] == "vevor" for job in same_worker["jobs"])
+    assert same_worker["captchaCircuits"][0]["supplierHost"] == "amazon.co.uk"
+    assert same_worker["captchaCircuits"][0]["retryAt"] == now + 900
+
+    other_worker = client.post(
+        "/api/supplier-monitor/jobs/claim",
+        json={"workerId": "chrome-b", "limit": 1, "provider": "amazon"},
+    ).get_json()["jobs"]
+    assert len(other_worker) == 1
+    assert other_worker[0]["captchaProbe"] is False
+
+
+def test_captcha_probes_are_unique_and_follow_15_30_60_minutes(tmp_path, monkeypatch):
+    now = int(time.time())
+    clock = {"now": now}
+    database = tmp_path / "monitor.db"
+    _seed(database, now)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            """INSERT INTO products(id,url,price,quantity,online,title,created,updated)
+               VALUES (7,'https://www.amazon.co.uk/dp/TWO',10,1,1,'Two',?,?)""",
+            (now - 86400, now - 10800),
+        )
+        conn.execute(
+            "INSERT INTO listings(id,shopId,productId,ebayId) VALUES (7,11,7,1007)"
+        )
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.supplier_monitor.repository.time.time",
+        lambda: clock["now"],
+    )
+    client = _app(database).test_client()
+    job = client.post(
+        "/api/supplier-monitor/jobs/claim",
+        json={"workerId": "chrome-probe", "limit": 1, "provider": "amazon"},
+    ).get_json()["jobs"][0]
+
+    expected_delays = (900, 1800, 3600)
+    for attempt, delay in enumerate(expected_delays, start=1):
+        assert client.post(
+            f"/api/supplier-monitor/jobs/{job['id']}/observations",
+            json=_captcha_payload(job, f"probe-captcha-{attempt}", clock["now"]),
+        ).status_code == 201
+        with sqlite3.connect(database) as conn:
+            circuit = conn.execute(
+                """SELECT state,consecutiveCaptchas,retryAt
+                   FROM supplierMonitorCaptchaCircuits
+                   WHERE workerId='chrome-probe' AND supplierHost='amazon.co.uk'"""
+            ).fetchone()
+        assert circuit == ("open", attempt, clock["now"] + delay)
+        clock["now"] += delay + 1
+        probes = client.post(
+            "/api/supplier-monitor/jobs/claim",
+            json={"workerId": "chrome-probe", "limit": 5, "provider": "amazon"},
+        ).get_json()["jobs"]
+        assert len(probes) == 1
+        assert probes[0]["captchaProbe"] is True
+        job = probes[0]
+
+    assert client.post(
+        f"/api/supplier-monitor/jobs/{job['id']}/observations",
+        json=_captcha_payload(job, "probe-captcha-4", clock["now"]),
+    ).status_code == 201
+    with sqlite3.connect(database) as conn:
+        assert conn.execute(
+            """SELECT state,consecutiveCaptchas,retryAt,probeJobId
+               FROM supplierMonitorCaptchaCircuits
+               WHERE workerId='chrome-probe' AND supplierHost='amazon.co.uk'"""
+        ).fetchone() == ("open", 4, None, None)
+
+    resumed = client.post(
+        "/api/supplier-monitor/captcha-circuits/resume",
+        json={"workerId": "chrome-probe", "supplierHost": "amazon.co.uk"},
+    ).get_json()
+    assert resumed == {"ok": True, "resumed": True}
+    with sqlite3.connect(database) as conn:
+        assert conn.execute(
+            """SELECT state,consecutiveCaptchas,retryAt
+               FROM supplierMonitorCaptchaCircuits
+               WHERE workerId='chrome-probe' AND supplierHost='amazon.co.uk'"""
+        ).fetchone() == ("closed", 0, None)
+
+
+def test_healthy_probe_closes_captcha_circuit(tmp_path, monkeypatch):
+    now = int(time.time())
+    clock = {"now": now}
+    database = tmp_path / "monitor.db"
+    _seed(database, now)
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.supplier_monitor.repository.time.time",
+        lambda: clock["now"],
+    )
+    client = _app(database).test_client()
+    job = client.post(
+        "/api/supplier-monitor/jobs/claim",
+        json={"workerId": "chrome-healthy", "limit": 1, "provider": "amazon"},
+    ).get_json()["jobs"][0]
+    client.post(
+        f"/api/supplier-monitor/jobs/{job['id']}/observations",
+        json=_captcha_payload(job, "healthy-captcha", now),
+    )
+    clock["now"] = now + 901
+    probe = client.post(
+        "/api/supplier-monitor/jobs/claim",
+        json={"workerId": "chrome-healthy", "limit": 1, "provider": "amazon"},
+    ).get_json()["jobs"][0]
+    healthy = {
+        "ticket": probe["ticket"],
+        "contractVersion": "1.0",
+        "idempotencyKey": "healthy-after-captcha",
+        "resultState": "CONFIRMED_AVAILABLE",
+        "price": 20,
+        "itemPrice": 20,
+        "shippingPrice": 0,
+        "currency": "GBP",
+        "quantity": 1,
+        "deliveryCountry": "GB",
+        "observedAt": clock["now"],
+        "evidence": {"availabilityText": "In stock"},
+    }
+    assert client.post(
+        f"/api/supplier-monitor/jobs/{probe['id']}/observations", json=healthy
+    ).status_code == 201
+    assert client.get(
+        "/api/supplier-monitor/captcha-circuits?workerId=chrome-healthy"
+    ).get_json()["captchaCircuits"] == []
+    with sqlite3.connect(database) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
 def test_captcha_observation_alert_identifies_extension_client_once(tmp_path, monkeypatch):

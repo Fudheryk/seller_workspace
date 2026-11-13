@@ -10,6 +10,7 @@ const elements = {
   refreshButton: document.querySelector("#refreshButton"),
   jobs: document.querySelector("#jobs"),
   challenges: document.querySelector("#challenges"),
+  captchaCircuits: document.querySelector("#captchaCircuits"),
   challengeSection: document.querySelector("#challengeSection"),
   emptyState: document.querySelector("#emptyState"),
   serverUrl: document.querySelector("#serverUrl"),
@@ -26,6 +27,7 @@ const labels = {
   retry_wait: "Réouverture planifiée",
   captcha: "CAPTCHA à résoudre",
   captcha_detached: "CAPTCHA détaché",
+  circuit_blocked: "Domaine parqué",
   page_error: "Erreur de page",
 };
 
@@ -38,7 +40,8 @@ async function send(message) {
 function render(current, config) {
   const jobs = current.jobs || [];
   const challenges = current.captchaChallenges || [];
-  const captcha = challenges.length > 0;
+  const circuits = current.captchaCircuits || [];
+  const captcha = challenges.length > 0 || circuits.length > 0;
   elements.statusBadge.textContent = current.paused ? "En pause" : captcha ? "Actif · CAPTCHA" : "Actif";
   elements.statusBadge.className = `badge ${captcha ? "captcha" : current.paused ? "paused" : ""}`;
   elements.queueCount.textContent = String(jobs.length);
@@ -55,6 +58,7 @@ function render(current, config) {
   elements.amazonCountry.value = config.amazonCountry || "GB";
   elements.jobs.replaceChildren();
   elements.challenges.replaceChildren();
+  elements.captchaCircuits.replaceChildren();
   for (const job of jobs) {
     const item = document.createElement("li");
     item.className = "job";
@@ -125,8 +129,39 @@ function render(current, config) {
     item.append(top, url, hint, dismiss);
     elements.challenges.append(item);
   }
+  for (const circuit of circuits) {
+    const item = document.createElement("li");
+    item.className = "job";
+    const top = document.createElement("div");
+    top.className = "job-top";
+    const identity = document.createElement("strong");
+    identity.textContent = circuit.supplierHost;
+    const circuitState = document.createElement("span");
+    circuitState.className = "state captcha";
+    circuitState.textContent = circuit.state === "half_open" ? "Probe en cours" : "Domaine bloqué";
+    top.append(identity, circuitState);
+    const hint = document.createElement("small");
+    hint.textContent = circuit.retryAt
+      ? `Prochain probe unique : ${new Date(circuit.retryAt * 1000).toLocaleString("fr-FR")}`
+      : "Reprise opérateur requise";
+    const resume = document.createElement("button");
+    resume.type = "button";
+    resume.className = "secondary release";
+    resume.textContent = "Reprendre ce domaine";
+    resume.addEventListener("click", async () => {
+      resume.disabled = true;
+      try {
+        await send({ type: "MONITOR_RESUME_CAPTCHA_DOMAIN", supplierHost: circuit.supplierHost });
+        await load();
+      } finally {
+        resume.disabled = false;
+      }
+    });
+    item.append(top, hint, resume);
+    elements.captchaCircuits.append(item);
+  }
   elements.emptyState.hidden = jobs.length > 0;
-  elements.challengeSection.hidden = challenges.length === 0;
+  elements.challengeSection.hidden = challenges.length === 0 && circuits.length === 0;
 }
 
 async function load() {

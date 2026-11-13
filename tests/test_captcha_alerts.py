@@ -182,6 +182,9 @@ def test_first_captcha_is_immediate_then_new_incidents_are_grouped_every_30_minu
     assert "récapitulatif 2 détection(s)" in sent[1][0][1]
     assert "CAPTCHA second" in sent[1][0][2]
     assert "CAPTCHA third" in sent[1][0][2]
+    assert "vevor.de" in sent[1][0][2]
+    assert "amazon.co.uk" in sent[1][0][2]
+    assert "<th>Domaine</th>" in sent[1][0][2]
 
     clock[0] += 1_800
     empty = flush_captcha_recap(database=database, now=clock[0])

@@ -11,6 +11,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from projects.seller_workspace.core.database import DATABASE, connect_database
 from projects.seller_workspace.core.logging import LogLevel, console
@@ -479,8 +480,9 @@ def _recap_email_body(incidents: list[dict[str, Any]], timestamp: int) -> str:
             time.gmtime(int(item.get("created") or timestamp)),
         )
         url = item.get("url") or "unknown"
+        domain = (urlparse(str(url)).hostname or "unknown").removeprefix("www.")
         message = item.get("message") or "CAPTCHA detected"
-        cells = (event_time, provider, source, shop, product, client, worker, url, message)
+        cells = (event_time, provider, domain, source, shop, product, client, worker, url, message)
         rows.append(
             "<tr>" + "".join(
                 f"<td style='padding:4px 8px;vertical-align:top;word-break:break-word'>{html.escape(str(value))}</td>"
@@ -494,7 +496,7 @@ def _recap_email_body(incidents: list[dict[str, Any]], timestamp: int) -> str:
         f"<p>{len(incidents)} nouvelle(s) détection(s) depuis le dernier email. "
         "Les valeurs courantes ont été préservées.</p>"
         "<table><thead><tr>"
-        "<th>Date UTC</th><th>Fournisseur</th><th>Détection</th><th>Shop</th>"
+        "<th>Date UTC</th><th>Fournisseur</th><th>Domaine</th><th>Détection</th><th>Shop</th>"
         "<th>Produit</th><th>IP</th><th>Worker</th><th>URL</th><th>Message</th>"
         "</tr></thead><tbody>"
         + "".join(rows)

@@ -15,9 +15,11 @@ from projects.seller_workspace.services.supplier_monitor.repository import (
     audit_rejected_submission,
     claim_browser_jobs,
     heartbeat_job,
+    list_captcha_circuits,
     queue_summary,
     record_client_event,
     release_job,
+    resume_captcha_circuit,
     submit_observation,
 )
 
@@ -49,6 +51,8 @@ def _payload():
 @supplier_monitor_api.route("/api/supplier-monitor/queue", methods=["OPTIONS"])
 @supplier_monitor_api.route("/api/supplier-monitor/jobs/claim", methods=["OPTIONS"])
 @supplier_monitor_api.route("/api/supplier-monitor/jobs/<int:job_id>/<action>", methods=["OPTIONS"])
+@supplier_monitor_api.route("/api/supplier-monitor/captcha-circuits", methods=["OPTIONS"])
+@supplier_monitor_api.route("/api/supplier-monitor/captcha-circuits/resume", methods=["OPTIONS"])
 def preflight(job_id=None, action=None):
     return _cors(current_app.response_class(status=204))
 
@@ -77,7 +81,38 @@ def claim_jobs():
         )
     except (TypeError, ValueError) as exc:
         return _error(str(exc), 400)
-    return _cors(jsonify({"ok": True, "jobs": [job.to_dict() for job in jobs]}))
+    return _cors(jsonify({
+        "ok": True,
+        "jobs": [job.to_dict() for job in jobs],
+        "captchaCircuits": list_captcha_circuits(worker_id, database=_database()),
+    }))
+
+
+@supplier_monitor_api.route("/api/supplier-monitor/captcha-circuits", methods=["GET"])
+def read_captcha_circuits():
+    worker_id = str(request.args.get("workerId") or "").strip()
+    if not worker_id:
+        return _error("workerId is required", 400)
+    return _cors(jsonify({
+        "ok": True,
+        "captchaCircuits": list_captcha_circuits(worker_id, database=_database()),
+    }))
+
+
+@supplier_monitor_api.route("/api/supplier-monitor/captcha-circuits/resume", methods=["POST"])
+def resume_captcha_domain():
+    payload = _payload()
+    if payload is None:
+        return _error("a JSON object is required", 400)
+    try:
+        resumed = resume_captcha_circuit(
+            str(payload.get("workerId") or ""),
+            str(payload.get("supplierHost") or ""),
+            database=_database(),
+        )
+    except ValueError as exc:
+        return _error(str(exc), 400)
+    return _cors(jsonify({"ok": True, "resumed": resumed}))
 
 
 @supplier_monitor_api.route("/api/supplier-monitor/jobs/<int:job_id>/heartbeat", methods=["POST"])

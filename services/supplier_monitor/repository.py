@@ -44,6 +44,7 @@ DESTINATION_COUNTRIES = (
 )
 DESTINATION_COUNTRY_NAMES = dict(DESTINATION_COUNTRIES)
 DEFAULT_LEASE_SECONDS = 30 * 60
+CAPTCHA_CONFIRMATION_DELAYS_SECONDS = (15 * 60, 30 * 60, 60 * 60)
 ALERT_RECHECK_SECONDS = 15 * 60
 HISTORY_PRUNE_INTERVAL_SECONDS = 6 * 60 * 60
 SUCCESS_HISTORY_RETENTION_SECONDS = 14 * 24 * 60 * 60
@@ -90,6 +91,8 @@ CLIENT_EVENT_TYPES = frozenset(
         "heartbeat_failed",
         "retry_scheduled",
         "retry_exhausted",
+        "captcha_first_detected",
+        "captcha_confirmed",
     }
 )
 TRANSIENT_TRANSPORT_EVENT_TYPES = frozenset(
@@ -113,6 +116,7 @@ CREATE TABLE IF NOT EXISTS supplierMonitorJobs (
                          'needs_action', 'failed')),
     attemptCount INTEGER NOT NULL DEFAULT 0,
     workerId TEXT,
+    captchaWorkerId TEXT,
     correlationId TEXT,
     ticketHash TEXT,
     leaseExpiresAt INTEGER,
@@ -182,6 +186,22 @@ CREATE TABLE IF NOT EXISTS supplierMonitorMaintenance (
     id INTEGER PRIMARY KEY CHECK(id=1),
     lastPrunedAt INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS supplierMonitorCaptchaCircuits (
+    workerId TEXT NOT NULL,
+    supplierHost TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('closed', 'open', 'half_open')),
+    consecutiveCaptchas INTEGER NOT NULL DEFAULT 0,
+    firstCaptchaAt INTEGER,
+    lastCaptchaAt INTEGER,
+    retryAt INTEGER,
+    probeJobId INTEGER,
+    updated INTEGER NOT NULL,
+    PRIMARY KEY(workerId, supplierHost),
+    FOREIGN KEY(probeJobId) REFERENCES supplierMonitorJobs(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_supplierMonitorCaptchaCircuits_state_retry
+    ON supplierMonitorCaptchaCircuits(state, retryAt, updated);
 """
 
 
@@ -199,6 +219,7 @@ class ClaimedMonitorJob:
     lease_expires_at: int
     ticket: str
     execution_payload: dict | None = None
+    captcha_probe: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -215,6 +236,7 @@ class ClaimedMonitorJob:
             "ticket": self.ticket,
             "contractVersion": CONTRACT_VERSION,
             "executionPayload": self.execution_payload,
+            "captchaProbe": self.captcha_probe,
         }
 
 
@@ -284,6 +306,7 @@ def _ensure_destination_alert_columns(conn) -> None:
         "destinationCity": "TEXT",
         "alertPhase": "TEXT NOT NULL DEFAULT 'active'",
         "listingEbayId": "TEXT",
+        "captchaWorkerId": "TEXT",
     }
     for name, column_type in additions.items():
         if name not in columns:
@@ -370,6 +393,224 @@ def provider_for_url(url: object) -> str | None:
     if host == "tbtrade.co.uk" or host.endswith(".tbtrade.co.uk"):
         return "tbtrade"
     return None
+
+
+def normalized_supplier_host(url: object) -> str:
+    """Return the storefront host used to isolate CAPTCHA circuits."""
+
+    host = (urlparse(str(url or "")).hostname or "").casefold().strip(".")
+    return host.removeprefix("www.")
+
+
+def _captcha_circuit_dict(row) -> dict:
+    return {
+        "workerId": str(row[0]),
+        "supplierHost": str(row[1]),
+        "state": str(row[2]),
+        "consecutiveCaptchas": int(row[3]),
+        "firstCaptchaAt": int(row[4]) if row[4] is not None else None,
+        "lastCaptchaAt": int(row[5]) if row[5] is not None else None,
+        "retryAt": int(row[6]) if row[6] is not None else None,
+        "probeJobId": int(row[7]) if row[7] is not None else None,
+        "updated": int(row[8]),
+    }
+
+
+def list_captcha_circuits(
+    worker_id: str | None = None,
+    *,
+    database: str | Path = DATABASE,
+) -> list[dict]:
+    initialize_schema(database)
+    with connect_database(database) as conn:
+        if worker_id:
+            rows = conn.execute(
+                """
+                SELECT workerId,supplierHost,state,consecutiveCaptchas,
+                       firstCaptchaAt,lastCaptchaAt,retryAt,probeJobId,updated
+                FROM supplierMonitorCaptchaCircuits
+                WHERE workerId=? AND state<>'closed'
+                ORDER BY updated DESC,supplierHost
+                """,
+                (str(worker_id),),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT workerId,supplierHost,state,consecutiveCaptchas,
+                       firstCaptchaAt,lastCaptchaAt,retryAt,probeJobId,updated
+                FROM supplierMonitorCaptchaCircuits
+                WHERE state<>'closed'
+                ORDER BY updated DESC,workerId,supplierHost
+                """
+            ).fetchall()
+    return [_captcha_circuit_dict(row) for row in rows]
+
+
+def _record_monitor_event(
+    conn,
+    *,
+    job_id: int,
+    product_id: int,
+    event_type: str,
+    outcome: str,
+    error_code: str | None,
+    message: str,
+    source_key: str,
+    created: int,
+) -> None:
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO supplierMonitorEvents (
+            jobId,productId,eventType,outcome,errorCode,message,sourceKey,created
+        ) VALUES (?,?,?,?,?,?,?,?)
+        """,
+        (
+            int(job_id), int(product_id), event_type, outcome, error_code,
+            message[:500], source_key, int(created),
+        ),
+    )
+
+
+def _open_captcha_circuit(conn, *, job, current: int) -> tuple[str, int, int | None]:
+    worker_id = str(job[11] or "").strip()
+    supplier_host = normalized_supplier_host(job[4])
+    if not worker_id or not supplier_host:
+        return supplier_host, 1, current + CAPTCHA_CONFIRMATION_DELAYS_SECONDS[0]
+    existing = conn.execute(
+        """SELECT consecutiveCaptchas,firstCaptchaAt,state
+           FROM supplierMonitorCaptchaCircuits
+           WHERE workerId=? AND supplierHost=?""",
+        (worker_id, supplier_host),
+    ).fetchone()
+    count = int(existing[0]) + 1 if existing else 1
+    first_at = int(existing[1]) if existing and existing[1] is not None else current
+    retry_at = (
+        current + CAPTCHA_CONFIRMATION_DELAYS_SECONDS[count - 1]
+        if count <= len(CAPTCHA_CONFIRMATION_DELAYS_SECONDS)
+        else None
+    )
+    conn.execute(
+        """
+        INSERT INTO supplierMonitorCaptchaCircuits (
+            workerId,supplierHost,state,consecutiveCaptchas,firstCaptchaAt,
+            lastCaptchaAt,retryAt,probeJobId,updated
+        ) VALUES (?,?,'open',?,?,?,?,NULL,?)
+        ON CONFLICT(workerId,supplierHost) DO UPDATE SET
+            state='open', consecutiveCaptchas=excluded.consecutiveCaptchas,
+            firstCaptchaAt=excluded.firstCaptchaAt,
+            lastCaptchaAt=excluded.lastCaptchaAt, retryAt=excluded.retryAt,
+            probeJobId=NULL, updated=excluded.updated
+        """,
+        (worker_id, supplier_host, count, first_at, current, retry_at, current),
+    )
+    _record_monitor_event(
+        conn,
+        job_id=int(job[0]),
+        product_id=int(job[1]),
+        event_type=(
+            "captcha_probe_failed" if existing and str(existing[2]) == "half_open"
+            else "captcha_circuit_opened"
+        ),
+        outcome="warning",
+        error_code="CAPTCHA_REQUIRED",
+        message=(
+            f"Circuit {worker_id}/{supplier_host} ouvert après CAPTCHA #{count}; "
+            + (f"probe après {retry_at}" if retry_at else "reprise opérateur requise")
+        ),
+        source_key=f"captcha-circuit-open:{job[0]}:{count}",
+        created=current,
+    )
+    return supplier_host, count, retry_at
+
+
+def _close_captcha_circuit(conn, *, job, current: int) -> None:
+    worker_id = str(job[11] or "").strip()
+    supplier_host = normalized_supplier_host(job[4])
+    if not worker_id or not supplier_host:
+        return
+    changed = conn.execute(
+        """
+        UPDATE supplierMonitorCaptchaCircuits
+        SET state='closed',consecutiveCaptchas=0,retryAt=NULL,probeJobId=NULL,
+            updated=?
+        WHERE workerId=? AND supplierHost=? AND state<>'closed'
+        """,
+        (current, worker_id, supplier_host),
+    ).rowcount
+    if changed:
+        _record_monitor_event(
+            conn,
+            job_id=int(job[0]),
+            product_id=int(job[1]),
+            event_type="captcha_circuit_closed",
+            outcome="success",
+            error_code=None,
+            message=f"Circuit {worker_id}/{supplier_host} fermé après lecture saine",
+            source_key=f"captcha-circuit-close:{job[0]}:{current}",
+            created=current,
+        )
+
+
+def resume_captcha_circuit(
+    worker_id: str,
+    supplier_host: str,
+    *,
+    now: int | None = None,
+    database: str | Path = DATABASE,
+) -> bool:
+    worker_id = str(worker_id or "").strip()
+    supplier_host = normalized_supplier_host(f"https://{supplier_host}/")
+    if not worker_id or not supplier_host:
+        raise ValueError("workerId and supplierHost are required")
+    current = int(time.time()) if now is None else int(now)
+    initialize_schema(database)
+    with connect_database(database) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        changed = conn.execute(
+            """
+            UPDATE supplierMonitorCaptchaCircuits
+            SET state='closed',consecutiveCaptchas=0,retryAt=NULL,probeJobId=NULL,
+                updated=?
+            WHERE workerId=? AND supplierHost=? AND state<>'closed'
+            """,
+            (current, worker_id, supplier_host),
+        ).rowcount
+        if not changed:
+            return False
+        jobs = conn.execute(
+            """
+            SELECT id,productId,sourceUrl FROM supplierMonitorJobs
+            WHERE status IN ('needs_action','queued')
+              AND lastErrorCode='CAPTCHA_REQUIRED'
+              AND captchaWorkerId=?
+            """
+            , (worker_id,)
+        ).fetchall()
+        matching = [(int(row[0]), int(row[1])) for row in jobs
+                    if normalized_supplier_host(row[2]) == supplier_host]
+        if matching:
+            ids = [row[0] for row in matching]
+            placeholders = ",".join("?" for _ in ids)
+            conn.execute(
+                f"""UPDATE supplierMonitorJobs
+                    SET status='queued',retryAt=NULL,updated=?
+                    WHERE id IN ({placeholders})""",
+                (current, *ids),
+            )
+            job_id, product_id = matching[0]
+            _record_monitor_event(
+                conn,
+                job_id=job_id,
+                product_id=product_id,
+                event_type="captcha_circuit_resumed",
+                outcome="warning",
+                error_code=None,
+                message=f"Reprise opérateur du circuit {worker_id}/{supplier_host}",
+                source_key=f"captcha-circuit-resume:{worker_id}:{supplier_host}:{current}",
+                created=current,
+            )
+    return True
 
 
 def _normalize_vevor_url(url: object) -> tuple[str, str]:
@@ -726,7 +967,10 @@ def _listing_image(conn, shop_id: int, ebay_id: str) -> str:
     return str(row[0]) if row else ""
 
 
-def _park_destination_alert(conn, *, job_id: int, phase: str, result_state: str, message, now: int) -> None:
+def _park_destination_alert(
+    conn, *, job_id: int, phase: str, result_state: str, message, now: int,
+    captcha_worker_id: str | None = None,
+) -> None:
     if phase == "completed":
         return
     retry_at = None if phase == "paused" else int(now) + ALERT_RECHECK_SECONDS
@@ -735,10 +979,16 @@ def _park_destination_alert(conn, *, job_id: int, phase: str, result_state: str,
         UPDATE supplierMonitorJobs
         SET status='queued', workerId=NULL, correlationId=NULL, ticketHash=NULL,
             leaseExpiresAt=NULL, retryAt=?, updated=?, completedAt=NULL,
-            lastErrorCode=NULL, lastErrorMessage=?
+            lastErrorCode=?, lastErrorMessage=?, captchaWorkerId=?
         WHERE id=?
         """,
-        (retry_at, int(now), message if result_state != "CONFIRMED_AVAILABLE" else None, int(job_id)),
+        (
+            retry_at, int(now),
+            result_state if result_state == "CAPTCHA_REQUIRED" else None,
+            message if result_state != "CONFIRMED_AVAILABLE" else None,
+            captcha_worker_id if result_state == "CAPTCHA_REQUIRED" else None,
+            int(job_id),
+        ),
     )
 
 
@@ -1108,9 +1358,9 @@ def claim_browser_jobs(
         conn.execute("BEGIN IMMEDIATE")
         provider_clause = "AND provider=?" if provider else ""
         parameters = (
-            (amazon_country, current, provider, int(limit))
+            (amazon_country, current, provider)
             if provider
-            else (amazon_country, current, int(limit))
+            else (amazon_country, current)
         )
         rows = conn.execute(
             f"""
@@ -1133,11 +1383,55 @@ def claim_browser_jobs(
                          WHEN 'aosom' THEN 2 ELSE 3
                      END,
                      sourceUpdatedAt, id
-            LIMIT ?
             """,
             parameters,
         ).fetchall()
+        circuit_rows = conn.execute(
+            """
+            SELECT supplierHost,state,consecutiveCaptchas,retryAt,probeJobId
+            FROM supplierMonitorCaptchaCircuits
+            WHERE workerId=? AND state<>'closed'
+            """,
+            (worker_id,),
+        ).fetchall()
+        circuits = {str(row[0]): row for row in circuit_rows}
         for row in rows:
+            if len(claimed) >= int(limit):
+                break
+            supplier_host = normalized_supplier_host(row[5])
+            circuit = circuits.get(supplier_host)
+            captcha_probe = False
+            if circuit:
+                state = str(circuit[1])
+                count = int(circuit[2])
+                retry_at = int(circuit[3]) if circuit[3] is not None else None
+                if state == "half_open" or count > len(CAPTCHA_CONFIRMATION_DELAYS_SECONDS):
+                    continue
+                if state == "open" and (retry_at is None or retry_at > current):
+                    continue
+                captcha_probe = True
+                changed = conn.execute(
+                    """
+                    UPDATE supplierMonitorCaptchaCircuits
+                    SET state='half_open',probeJobId=?,updated=?
+                    WHERE workerId=? AND supplierHost=? AND state='open'
+                      AND retryAt IS NOT NULL AND retryAt<=?
+                    """,
+                    (int(row[0]), current, worker_id, supplier_host, current),
+                ).rowcount
+                if not changed:
+                    continue
+                _record_monitor_event(
+                    conn,
+                    job_id=int(row[0]),
+                    product_id=int(row[1]),
+                    event_type="captcha_probe_started",
+                    outcome="warning",
+                    error_code=None,
+                    message=f"Probe unique démarré pour {worker_id}/{supplier_host}",
+                    source_key=f"captcha-probe-start:{worker_id}:{supplier_host}:{row[0]}:{current}",
+                    created=current,
+                )
             ticket = secrets.token_urlsafe(32)
             correlation_id = uuid.uuid4().hex
             lease_expires_at = current + int(lease_seconds)
@@ -1173,6 +1467,7 @@ def claim_browser_jobs(
                     lease_expires_at=lease_expires_at,
                     ticket=ticket,
                     execution_payload=_ship_to_payload(row[8]),
+                    captcha_probe=captcha_probe,
                 )
             )
     return claimed
@@ -1306,6 +1601,13 @@ def submit_observation(
             ),
         )
         terminal_status = "received" if apply_status == "pending" else "needs_action"
+        captcha_retry_at = None
+        if normalized["resultState"] == "CAPTCHA_REQUIRED":
+            _, _, captcha_retry_at = _open_captcha_circuit(
+                conn, job=job, current=current
+            )
+        elif normalized["resultState"] in CONFIRMED_STATES:
+            _close_captcha_circuit(conn, job=job, current=current)
         notify_available = False
         if job_kind == "alert":
             _park_destination_alert(
@@ -1315,6 +1617,7 @@ def submit_observation(
                 result_state=normalized["resultState"],
                 message=normalized.get("message"),
                 now=current,
+                captcha_worker_id=str(job[11] or ""),
             )
             notify_available = (
                 str(job[10] or "active") == "active"
@@ -1326,7 +1629,7 @@ def submit_observation(
                 UPDATE supplierMonitorJobs
                 SET status='received', ticketHash=NULL, leaseExpiresAt=NULL,
                     retryAt=NULL, updated=?, completedAt=NULL, lastErrorCode=NULL,
-                    lastErrorMessage=NULL
+                    lastErrorMessage=NULL, captchaWorkerId=NULL
                 WHERE id=?
                 """,
                 (current, int(job_id)),
@@ -1338,14 +1641,18 @@ def submit_observation(
                 SET status='needs_action', workerId=NULL, correlationId=NULL,
                     ticketHash=NULL, leaseExpiresAt=NULL,
                     updated=?, completedAt=NULL,
-                    retryAt=?, lastErrorCode=?, lastErrorMessage=?
+                    retryAt=?, lastErrorCode=?, lastErrorMessage=?,
+                    captchaWorkerId=?
                 WHERE id=?
                 """,
                 (
                     current,
-                    current + DEFAULT_LEASE_SECONDS,
+                    captcha_retry_at
+                    if normalized["resultState"] == "CAPTCHA_REQUIRED"
+                    else current + DEFAULT_LEASE_SECONDS,
                     normalized["resultState"],
                     normalized.get("message"),
+                    str(job[11]) if normalized["resultState"] == "CAPTCHA_REQUIRED" else None,
                     int(job_id),
                 ),
             )
@@ -1374,6 +1681,18 @@ def submit_observation(
                     current,
                 ),
             )
+            if normalized["resultState"] == "CAPTCHA_REQUIRED":
+                _record_monitor_event(
+                    conn,
+                    job_id=int(job_id),
+                    product_id=int(job[1]),
+                    event_type="captcha_job_parked",
+                    outcome="warning",
+                    error_code="CAPTCHA_REQUIRED",
+                    message="Lease libéré et job parqué hors de la queue active",
+                    source_key=f"captcha-job-parked:{cursor.lastrowid}",
+                    created=current,
+                )
 
     if notify_available:
         _finish_available_destination_alert(
@@ -1730,6 +2049,25 @@ def queue_summary(*, now: int | None = None, database: str | Path = DATABASE) ->
         oldest = conn.execute(
             "SELECT MIN(sourceUpdatedAt) FROM supplierMonitorJobs WHERE status='queued'"
         ).fetchone()[0]
+        circuit_metrics = conn.execute(
+            """
+            SELECT COUNT(*),COUNT(DISTINCT workerId),
+                   MIN(CASE WHEN state<>'closed' THEN firstCaptchaAt END),
+                   SUM(CASE WHEN state='half_open' THEN 1 ELSE 0 END)
+            FROM supplierMonitorCaptchaCircuits WHERE state<>'closed'
+            """
+        ).fetchone()
+        deferred_captcha_jobs = int(conn.execute(
+            """SELECT COUNT(*) FROM supplierMonitorJobs
+               WHERE status='needs_action' AND lastErrorCode='CAPTCHA_REQUIRED'"""
+        ).fetchone()[0])
+        latest_recovery_row = conn.execute(
+            """SELECT MAX(0,updated-firstCaptchaAt)
+               FROM supplierMonitorCaptchaCircuits
+               WHERE state='closed' AND firstCaptchaAt IS NOT NULL
+               ORDER BY updated DESC LIMIT 1"""
+        ).fetchone()
+        latest_recovery = latest_recovery_row[0] if latest_recovery_row else None
     counts = {str(status): int(count) for status, count in rows}
     return {
         "counts": counts,
@@ -1737,6 +2075,19 @@ def queue_summary(*, now: int | None = None, database: str | Path = DATABASE) ->
         "maxClientQueue": MAX_BROWSER_QUEUE,
         "browserDueSeconds": BROWSER_DUE_SECONDS,
         "contractVersion": CONTRACT_VERSION,
+        "captchaCircuits": {
+            "open": int(circuit_metrics[0] or 0),
+            "workersAffected": int(circuit_metrics[1] or 0),
+            "oldestAgeSeconds": (
+                max(0, current - int(circuit_metrics[2]))
+                if circuit_metrics[2] is not None else None
+            ),
+            "halfOpenProbes": int(circuit_metrics[3] or 0),
+            "deferredJobs": deferred_captcha_jobs,
+            "lastRecoverySeconds": (
+                int(latest_recovery) if latest_recovery is not None else None
+            ),
+        },
     }
 
 
@@ -1746,7 +2097,7 @@ def _leased_job(conn, job_id: int, ticket: str, now: int):
         SELECT id, productId, shopId, provider, sourceUrl, sourceUpdatedAt,
                targetCountry,
                ticketHash, leaseExpiresAt, IFNULL(jobKind, 'catalog'),
-               IFNULL(alertPhase, 'active')
+               IFNULL(alertPhase, 'active'), workerId
         FROM supplierMonitorJobs
         WHERE id=? AND status IN ('leased', 'needs_action')
         """,
