@@ -1443,7 +1443,72 @@ function overlayIdentityKeys(value) {
   return keys;
 }
 
-async function overlaySyncState({ refreshShop = false } = {}) {
+const OVERLAY_SERVER_CACHE_TTL_MS = 60 * 1000;
+let overlayKnownCache = null;
+let overlayKnownRefresh = null;
+const overlayPreflightCache = new Map();
+let overlayPreflightRefresh = null;
+
+function overlayServerContext(serverUrl, shopId, marketplaceId) {
+  return `${serverUrl}|${shopId}|${marketplaceId}`;
+}
+
+async function refreshOverlayKnownSources({
+  serverUrl,
+  shopId,
+  shopToken,
+  marketplaceId,
+  force = false,
+}) {
+  const context = overlayServerContext(serverUrl, shopId, marketplaceId);
+  if (
+    !force
+    && overlayKnownCache?.context === context
+    && Date.now() - overlayKnownCache.loadedAt < OVERLAY_SERVER_CACHE_TTL_MS
+  ) {
+    return overlayKnownCache;
+  }
+  if (overlayKnownRefresh?.context === context) return overlayKnownRefresh.promise;
+  const promise = (async () => {
+    const response = await fetch(`${serverUrl}/api/ebay/listing-sources/known`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${shopToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        shopId,
+        ...(marketplaceId ? { marketplaceId } : {}),
+      }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || !Array.isArray(payload.keys)) {
+      throw new Error(payload.error || `HTTP ${response.status}`);
+    }
+    const result = {
+      context,
+      loadedAt: Date.now(),
+      keys: payload.keys,
+      elsewhere: payload.otherMarketplaces && typeof payload.otherMarketplaces === "object"
+        ? payload.otherMarketplaces
+        : {},
+    };
+    overlayKnownCache = result;
+    await chrome.storage.local.set({
+      shopKnownSourceKeys: result.keys,
+      shopKnownSourceElsewhere: result.elsewhere,
+    });
+    return result;
+  })();
+  overlayKnownRefresh = { context, promise };
+  try {
+    return await promise;
+  } finally {
+    if (overlayKnownRefresh?.promise === promise) overlayKnownRefresh = null;
+  }
+}
+
+async function overlaySyncState({ refreshShop = false, forceShop = false } = {}) {
   const stored = await chrome.storage.local.get([
     "captureQueue",
     "serverUrl",
@@ -1465,28 +1530,15 @@ async function overlaySyncState({ refreshShop = false } = {}) {
     const marketplaceId = String(stored.marketplaceId || "").trim();
     if (serverUrl.startsWith("https:") && Number.isInteger(shopId) && shopId > 0 && shopToken) {
       try {
-        const response = await fetch(`${serverUrl}/api/ebay/listing-sources/known`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${shopToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            shopId,
-            ...(marketplaceId ? { marketplaceId } : {}),
-          }),
+        const refreshed = await refreshOverlayKnownSources({
+          serverUrl,
+          shopId,
+          shopToken,
+          marketplaceId,
+          force: forceShop,
         });
-        const payload = await response.json().catch(() => ({}));
-        if (response.ok && Array.isArray(payload.keys)) {
-          shopKeys = payload.keys;
-          elsewhere = payload.otherMarketplaces && typeof payload.otherMarketplaces === "object"
-            ? payload.otherMarketplaces
-            : {};
-          await chrome.storage.local.set({
-            shopKnownSourceKeys: shopKeys,
-            shopKnownSourceElsewhere: elsewhere,
-          });
-        }
+        shopKeys = refreshed.keys;
+        elsewhere = refreshed.elsewhere;
       } catch {
         /* keep cached shop keys */
       }
@@ -1503,7 +1555,7 @@ async function overlaySyncState({ refreshShop = false } = {}) {
   };
 }
 
-async function overlayPreflight(urls = []) {
+async function overlayPreflight(urls = [], { force = false } = {}) {
   const uniqueUrls = [...new Set(
     (Array.isArray(urls) ? urls : []).map((value) => String(value || "").trim()).filter(Boolean),
   )].slice(0, 250);
@@ -1517,30 +1569,66 @@ async function overlayPreflight(urls = []) {
   if (!serverUrl.startsWith("https:") || !Number.isInteger(shopId) || shopId <= 0 || !shopToken) {
     return { ok: false, error: "shop_not_configured", items: [] };
   }
-  const response = await fetch(`${serverUrl}/api/ebay/listing-sources/preflight`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${shopToken}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ shopId, marketplaceId, urls: uniqueUrls }),
+  const context = overlayServerContext(serverUrl, shopId, marketplaceId);
+  const cacheKey = (url) => `${context}|${url}`;
+  const missingUrls = () => uniqueUrls.filter((url) => {
+    if (force) return true;
+    const cached = overlayPreflightCache.get(cacheKey(url));
+    return !cached || Date.now() - cached.loadedAt >= OVERLAY_SERVER_CACHE_TTL_MS;
   });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || !Array.isArray(payload.items)) {
-    return { ok: false, error: payload.error || `HTTP ${response.status}`, items: [] };
+  let missing = missingUrls();
+  if (missing.length && overlayPreflightRefresh) {
+    try {
+      await overlayPreflightRefresh;
+    } catch {
+      /* the current request below remains authoritative */
+    }
+    missing = missingUrls();
+  }
+  if (missing.length) {
+    const promise = (async () => {
+      const response = await fetch(`${serverUrl}/api/ebay/listing-sources/preflight`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${shopToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ shopId, marketplaceId, urls: missing }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !Array.isArray(payload.items)) {
+        throw new Error(payload.error || `HTTP ${response.status}`);
+      }
+      const loadedAt = Date.now();
+      for (const item of payload.items) {
+        const url = String(item?.url || "").trim();
+        if (url) overlayPreflightCache.set(cacheKey(url), { loadedAt, item });
+      }
+      return payload;
+    })();
+    overlayPreflightRefresh = promise;
+    try {
+      await promise;
+    } catch (error) {
+      return { ok: false, error: String(error?.message || error), items: [] };
+    } finally {
+      if (overlayPreflightRefresh === promise) overlayPreflightRefresh = null;
+    }
   }
   return {
     ok: true,
     shopId,
-    marketplaceId: payload.marketplaceId || marketplaceId,
-    items: payload.items,
+    marketplaceId,
+    items: uniqueUrls
+      .map((url) => overlayPreflightCache.get(cacheKey(url))?.item)
+      .filter(Boolean),
   };
 }
 
 async function overlayAddToQueue(product = {}) {
   const url = String(product.url || "").trim();
   if (!url) return { added: false, reason: "invalid" };
-  const preflight = await overlayPreflight([url]);
+  const preflight = await overlayPreflight([url], { force: true });
   const guard = preflight?.items?.[0] || null;
   if (guard?.decision === "BLOCK_POLICY") {
     return { added: false, reason: "policy", guard };
@@ -1548,7 +1636,7 @@ async function overlayAddToQueue(product = {}) {
   // The product grid may remain open while another tab publishes an item.
   // Refresh the selected marketplace before every Add so a stale cache cannot
   // enqueue a source which is already present there.
-  const authoritative = await overlaySyncState({ refreshShop: true });
+  const authoritative = await overlaySyncState({ refreshShop: true, forceShop: true });
   const stored = await chrome.storage.local.get("captureQueue");
   const shopKeys = new Set(
     Array.isArray(authoritative.shopKnownSourceKeys) ? authoritative.shopKnownSourceKeys : [],
@@ -1675,7 +1763,7 @@ function notifyOverlayTabs() {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
   if (changes.marketplaceId || changes.shopId || changes.shopToken || changes.serverUrl) {
-    overlaySyncState({ refreshShop: true }).then(() => notifyOverlayTabs());
+    overlaySyncState({ refreshShop: true, forceShop: true }).then(() => notifyOverlayTabs());
     return;
   }
   if (

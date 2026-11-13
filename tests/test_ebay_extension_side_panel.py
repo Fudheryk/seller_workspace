@@ -19,4 +19,4 @@ def test_side_panel_is_added_without_replacing_the_popup():
     assert "chrome.sidePanel.open({ windowId })" in background
     assert "chrome.contextMenus.create" in background
     assert "chrome.commands.onCommand" in background
-    assert '"version": "0.13.157"' in manifest
+    assert '"version": "0.13.159"' in manifest

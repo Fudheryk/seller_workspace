@@ -10,6 +10,7 @@
   let guardTimer = 0;
   let guardSignature = "";
   let selectedMarketplaceId = "";
+  let visibilityListenerInstalled = false;
   const MARKETPLACE_FLAGS = {
     EBAY_DE: "eBay DE",
     EBAY_FR: "eBay FR",
@@ -383,8 +384,26 @@
     scanTimer = window.setTimeout(scan, 120);
   }
 
+  function deferOverlayUntilVisible() {
+    if (document.visibilityState === "visible") return false;
+    if (!visibilityListenerInstalled) {
+      visibilityListenerInstalled = true;
+      const resume = () => {
+        if (document.visibilityState !== "visible") return;
+        document.removeEventListener("visibilitychange", resume);
+        visibilityListenerInstalled = false;
+        start().catch(() => {});
+      };
+      document.addEventListener("visibilitychange", resume);
+    }
+    return true;
+  }
+
   async function start() {
     if (!activeSite()) return;
+    // Supplier Monitor opens provider pages in inactive tabs. The capture
+    // overlay is useful only when an operator actually displays the page.
+    if (deferOverlayUntilVisible()) return;
     try {
       await syncOverlayState({ refreshShop: true });
     } catch {

@@ -14,7 +14,7 @@ def test_bulk_capture_queue_is_wired_for_the_side_panel():
     css = (EXTENSION / "popup.css").read_text(encoding="utf-8")
     providers = json.loads((EXTENSION / "providers.json").read_text(encoding="utf-8"))
 
-    assert manifest["version"] == "0.13.157"
+    assert manifest["version"] == "0.13.159"
     assert "continueAfterExhaustedLlmRetries" in javascript
     assert "function visibleCaptureQueueItems" in javascript
     assert 'appendQueueOmission(total - visible.end, "suivante(s) masquée(s)")' in javascript

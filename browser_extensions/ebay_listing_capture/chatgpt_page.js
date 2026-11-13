@@ -874,30 +874,28 @@ const LISTING_REPAIR_PROMPT =
   "La réponse précédente n'est pas le JSON FIELDS demandé " +
   "(title, description, aspects, images, primary_image). " +
   "Ne renvoie pas selected_category_id. " +
-  "Renvoie uniquement l'objet JSON strict des champs eBay, sans markdown ni texte autour. " +
+  "Régénère l'objet complet depuis le prompt FIELDS déjà présent dans cette conversation. " +
+  "Renvoie uniquement cet objet JSON strict dans un unique bloc de code balisé json, " +
+  "sans texte avant ou après. " +
   "Échappe les guillemets internes selon JSON et n'ajoute aucune virgule finale.";
+const LISTING_CODE_BLOCK_INSTRUCTION =
+  "\n\nCHATGPT WEB RENDERING REQUIREMENT: For this FIELDS response only, put the complete " +
+  "RFC 8259 JSON object inside exactly one fenced code block labelled json. Do not write " +
+  "anything before or after that code block. This final rendering requirement overrides " +
+  "earlier instructions that say not to use a Markdown fence; every JSON field and URL " +
+  "must remain unchanged inside the code block.";
 
 let currentJobKind = "";
 
-function invalidJsonObject(raw) {
-  const text = String(raw || "").trim();
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start < 0 || end <= start) return "";
-  const candidate = text.slice(start, end + 1).trim();
-  try {
-    JSON.parse(candidate);
-    return "";
-  } catch {
-    return candidate;
+function chatgptWebPrompt(prompt, kind = currentJobKind) {
+  const text = String(prompt || "");
+  if (kind !== "listing" || text.includes("CHATGPT WEB RENDERING REQUIREMENT:")) {
+    return text;
   }
+  return text + LISTING_CODE_BLOCK_INSTRUCTION;
 }
 
-function jsonRepairPrompt(kind = currentJobKind, invalidRaw = "") {
-  const invalid = invalidJsonObject(invalidRaw);
-  if (invalid) {
-    return `Renvoie ce JSON valide :\n\n${invalid}`;
-  }
+function jsonRepairPrompt(kind = currentJobKind) {
   if (kind === "listing") return LISTING_REPAIR_PROMPT;
   if (kind === "category") return CATEGORY_REPAIR_PROMPT;
   return JSON_REPAIR_PROMPT;
@@ -1061,7 +1059,7 @@ async function waitForCompletion(timeoutMs, previousRaw, port) {
   );
 }
 
-async function submitJsonRepair(invalidRaw = "") {
+async function submitJsonRepair() {
   if (!await waitUntilIdle(30000)) {
     throw Object.assign(
       new Error("ChatGPT génère encore la réponse ; aucune relance n'a été envoyée."),
@@ -1069,7 +1067,10 @@ async function submitJsonRepair(invalidRaw = "") {
     );
   }
   const before = userTurns().length;
-  await fillPrompt(jsonRepairPrompt(currentJobKind, invalidRaw));
+  // Never echo a malformed rendered response back to the model. ChatGPT may
+  // have interpreted the JSON image array as Markdown links, so that visible
+  // text is not an authoritative representation of the original JSON.
+  await fillPrompt(jsonRepairPrompt(currentJobKind));
   await submitComposer();
   await waitUntilPromptAccepted(before);
 }
@@ -1081,7 +1082,7 @@ async function awaitJsonWithRetries(port, previousRaw, timeoutMs, startAttempt =
     if (attempt > 0) {
       await report(port, "retrying");
       try {
-        await submitJsonRepair(baseline);
+        await submitJsonRepair();
       } catch (error) {
         if (error?.code === "generation_in_progress") throw error;
         // On réessaie d'extraire la réponse déjà affichée.
@@ -1193,6 +1194,7 @@ async function runChatgptJob(
   imageUrl,
   { allowExistingPrompt = false } = {},
 ) {
+  const webPrompt = chatgptWebPrompt(prompt, currentJobKind);
   await report(port, "waiting_composer");
   await waitForComposer();
   if (!await waitUntilIdle(30000)) {
@@ -1204,7 +1206,7 @@ async function runChatgptJob(
   const previousRaw = lastAssistantExtraction()?.raw || "";
   const userCountBefore = userTurns().length;
   await persistWaitState(previousRaw, { phase: "submitting" });
-  if (!allowExistingPrompt || !promptAppearsInUserTurn(prompt)) {
+  if (!allowExistingPrompt || !promptAppearsInUserTurn(webPrompt)) {
     if (imageUrl) {
       await report(port, "attaching_image");
       try {
@@ -1214,7 +1216,7 @@ async function runChatgptJob(
       }
     }
     await report(port, "submitting");
-    await fillPrompt(prompt);
+    await fillPrompt(webPrompt);
     await submitComposer();
     await waitUntilPromptAccepted(userCountBefore);
   }

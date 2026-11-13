@@ -57,7 +57,7 @@ def test_extension_automates_chatgpt_json_for_category_and_listing_fields():
     assert 'categoryResponseText: ""' not in background
     assert "await createInternalDraft()" in popup
 
-    assert '"version": "0.13.157"' in manifest
+    assert '"version": "0.13.159"' in manifest
     assert '"service_worker": "background.js"' in manifest
     assert "https://chatgpt.com/*" in manifest
     assert "https://*.media-amazon.com/*" in manifest
@@ -127,7 +127,8 @@ def test_extension_automates_chatgpt_json_for_category_and_listing_fields():
     assert "#composer-submit-button" in page
     assert "w3lineStartChatgptJob" in page
     assert "{ allowExistingPrompt = false } = {}" in page
-    assert "if (!allowExistingPrompt || !promptAppearsInUserTurn(prompt))" in page
+    assert "if (!allowExistingPrompt || !promptAppearsInUserTurn(webPrompt))" in page
+    assert "await fillPrompt(webPrompt);" in page
     assert "{ allowExistingPrompt: true }" in page
     assert "attachListingImage" in page
     assert "function chatgptAccountPlan" not in page
@@ -222,9 +223,15 @@ def test_extension_automates_chatgpt_json_for_category_and_listing_fields():
     assert "RETRIEVAL_RETRY_COUNT = 4" in page
     assert "awaitJsonWithRetries" in page
     assert "JSON_REPAIR_PROMPT" in page
-    assert "function invalidJsonObject" in page
-    assert "Renvoie ce JSON valide" in page
-    assert "submitJsonRepair(baseline)" in page
+    assert "function chatgptWebPrompt" in page
+    assert "LISTING_CODE_BLOCK_INSTRUCTION" in page
+    assert "CHATGPT WEB RENDERING REQUIREMENT:" in page
+    assert "invalidJsonObject" not in page
+    assert "Renvoie ce JSON valide" not in page
+    assert "jsonRepairPrompt(currentJobKind, invalidRaw)" not in page
+    assert "await fillPrompt(jsonRepairPrompt(currentJobKind));" in page
+    assert "submitJsonRepair()" in page
+    assert "submitJsonRepair(baseline)" not in page
     assert "pas de virgule finale" in page
     assert "JSON.parse" in page
     assert "JSON ChatGPT invalide." in page

@@ -16,7 +16,8 @@ def test_unconfirmed_submission_is_resubmitted_after_chatgpt_navigation():
     page = (EXTENSION / "chatgpt_page.js").read_text(encoding="utf-8")
 
     assert "function promptAppearsInUserTurn" in page
-    assert 'if (!allowExistingPrompt || !promptAppearsInUserTurn(prompt))' in page
+    assert 'if (!allowExistingPrompt || !promptAppearsInUserTurn(webPrompt))' in page
+    assert "const webPrompt = chatgptWebPrompt(prompt, currentJobKind);" in page
     assert 'job.phase === "submitting"' in page
     assert "await runChatgptJob(port, job.prompt" in page
 

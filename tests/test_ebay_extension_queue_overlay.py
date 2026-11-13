@@ -14,7 +14,7 @@ def test_queue_overlay_is_site_specific_and_extensible():
     popup_html = (EXTENSION / "popup.html").read_text(encoding="utf-8")
     background = (EXTENSION / "background.js").read_text(encoding="utf-8")
 
-    assert manifest["version"] == "0.13.157"
+    assert manifest["version"] == "0.13.159"
     scripts = manifest["content_scripts"]
     assert len(scripts) == 2
     matches = scripts[0]["matches"]
@@ -46,7 +46,9 @@ def test_queue_overlay_is_site_specific_and_extensible():
     assert "OVERLAY_SYNC" in overlay
     assert "OVERLAY_ADD_TO_QUEUE" in overlay
     assert "chrome.storage" not in overlay
-    assert "visibilitychange" not in overlay
+    assert "document.visibilityState" in overlay
+    assert "visibilitychange" in overlay
+    assert "deferOverlayUntilVisible" in overlay
     assert "function identityKeys" in overlay
     assert "function isQueued" in overlay
     assert "function isInShop" in overlay
@@ -92,9 +94,12 @@ def test_queue_overlay_is_site_specific_and_extensible():
     add_handler = background.split("async function overlayAddToQueue", 1)[1].split(
         "function parseEbayListingUrl", 1
     )[0]
-    assert "await overlayPreflight([url])" in add_handler
+    assert "await overlayPreflight([url], { force: true })" in add_handler
     assert 'reason: "policy"' in add_handler
-    assert "await overlaySyncState({ refreshShop: true })" in add_handler
+    assert "await overlaySyncState({ refreshShop: true, forceShop: true })" in add_handler
+    assert "OVERLAY_SERVER_CACHE_TTL_MS = 60 * 1000" in background
+    assert "overlayKnownRefresh" in background
+    assert "overlayPreflightCache" in background
     assert "marketplaceId" in background
     assert "shopKnownSourceElsewhere" in background
     assert "otherMarketplaces" in background
