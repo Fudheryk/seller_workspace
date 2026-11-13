@@ -9,6 +9,10 @@ L’avancement des checkpoints est dans la section du 10 octobre 2026.
 Le filtre des tâches est `EBAY_PERFORMANCE_TODO.csv`, aligné sur les cases de ce document.
 Les durées sont indicatives.
 
+La période de test de l’assistant de recommandation V1, son feedback versionné
+et le portefeuille des pistes V2 sont suivis dans
+[`PERFORMANCE_ADVISOR_ROADMAP.md`](PERFORMANCE_ADVISOR_ROADMAP.md).
+
 ## Règles non négociables
 
 - Démarrer une collecte minimale dès la semaine 1.

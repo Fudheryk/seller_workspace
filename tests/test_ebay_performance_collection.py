@@ -2698,6 +2698,7 @@ def test_period_performance_aggregates_observed_days_and_scores_against_category
     assert page["rows"][0]["diagnosticScore"]["cohort"] == "category"
     assert len(page["rows"][0]["diagnosticScore"]["components"]) == 2
     assert page["rows"][0]["performanceAdvice"]["ruleVersion"] == "performance-advisor-v1"
+    assert len(page["rows"][0]["performanceAdvice"]["recommendationId"]) == 24
     assert page["adviceSummary"]["ruleVersion"] == "performance-advisor-v1"
     assert sum(page["adviceSummary"]["groups"].values()) == page["total"]
     assert context_loads == [1, 1]

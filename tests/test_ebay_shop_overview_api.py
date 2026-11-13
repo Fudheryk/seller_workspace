@@ -21,6 +21,10 @@ from projects.seller_workspace.services.ebay.listing.schema import (
     SOURCE_CAPTURE_SCHEMA,
 )
 from projects.seller_workspace.services.ebay.listing.publisher import is_canonical_inventory_sku
+from projects.seller_workspace.services.ebay.performance_advisor import (
+    RULE_VERSION,
+    performance_advice_id,
+)
 from projects.seller_workspace.services.ebay.shop_overview_api import init_app
 from projects.seller_workspace.services.web_auth import authenticate_web_user, create_web_user
 
@@ -1029,6 +1033,56 @@ def test_web_session_can_access_only_an_authorized_shop(tmp_path):
 
     assert allowed.status_code == 200
     assert denied.status_code == 401
+
+
+def test_performance_feedback_requires_web_session_and_records_operator_event(tmp_path):
+    app = _app(tmp_path)
+    database = app.config["EBAY_LISTING_DATABASE"]
+    create_web_user(
+        "seller@example.com",
+        "a-long-test-password",
+        [1],
+        database=database,
+    )
+    session = authenticate_web_user(
+        "seller@example.com",
+        "a-long-test-password",
+        database=database,
+    )
+    advice = {
+        "ruleVersion": RULE_VERSION,
+        "code": "IMPROVE_LISTING",
+        "group": "listing",
+        "confidence": "medium",
+        "shortEvidence": "500 impr. · 5 vues",
+        "summary": "Examiner la fiche.",
+        "priceEffect": {"state": "none", "ruleVersion": RULE_VERSION},
+    }
+    advice["recommendationId"] = performance_advice_id("123456789012", advice)
+    payload = {
+        "shopId": 1,
+        "ebayId": "123456789012",
+        "marketplaceId": "EBAY_FR",
+        "recommendation": advice,
+        "feedback": "not_relevant",
+        "reasons": ["known_external_cause"],
+        "comment": "Campagne arrêtée volontairement.",
+        "actionPlanned": False,
+        "requestId": "feedback-request-0001",
+    }
+
+    assert app.test_client().post("/api/shops/performance/feedback", json=payload).status_code == 401
+    client = app.test_client()
+    client.set_cookie("w3line_web_session", session.token, domain="localhost")
+    response = client.post("/api/shops/performance/feedback", json=payload)
+
+    assert response.status_code == 200
+    assert response.get_json()["feedback"]["feedback"] == "not_relevant"
+    with sqlite3.connect(database) as conn:
+        row = conn.execute(
+            "SELECT actor, action, subjectId FROM ebayActivityEvents"
+        ).fetchone()
+    assert row == ("seller@example.com", "performance_advice_feedback", "123456789012")
 
 
 def test_system_health_api_is_authenticated_and_not_scoped_to_a_shop(tmp_path, monkeypatch):

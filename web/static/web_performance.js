@@ -45,6 +45,8 @@ let loadedRows = [];
 let loadedCards = [];
 let loadedSelectedDay = "";
 let adviceGroup = "";
+let adviceFeedbackValue = "";
+let adviceFeedbackRow = null;
 const PERFORMANCE_PAGE_SIZE = 100;
 const requestedMarketplace = incomingPerformance.get("marketplace") || "";
 let chosenMarketplace = requestedMarketplace === "all" ? "" : (requestedMarketplace || "EBAY_DE");
@@ -182,7 +184,91 @@ function openAdviceDialog(row) {
   const effectSection = document.querySelector("#performanceAdvicePriceEffect");
   effectSection.hidden = !advice.priceEffect || advice.priceEffect.state === "none";
   document.querySelector("#performanceAdvicePriceEffectText").textContent = priceEffectText(advice.priceEffect);
+  adviceFeedbackRow = row;
+  setAdviceFeedback(advice.operatorFeedback?.feedback || "");
+  const savedReasons = new Set(advice.operatorFeedback?.reasons || []);
+  for (const input of document.querySelectorAll("#performanceAdviceFeedbackReasons input")) {
+    input.checked = savedReasons.has(input.value);
+  }
+  document.querySelector("#performanceAdviceActionPlanned").checked = advice.operatorFeedback?.actionPlanned === true;
+  document.querySelector("#performanceAdviceComment").value = advice.operatorFeedback?.comment || "";
+  const feedbackStatus = document.querySelector("#performanceAdviceFeedbackStatus");
+  feedbackStatus.className = "form-feedback";
+  feedbackStatus.textContent = advice.operatorFeedback
+    ? "Avis déjà enregistré. Vous pouvez le mettre à jour."
+    : "";
   dialog.showModal();
+}
+
+function setAdviceFeedback(value) {
+  adviceFeedbackValue = value;
+  for (const button of document.querySelectorAll("#performanceAdviceFeedbackChoices button")) {
+    const selected = button.dataset.feedback === value;
+    button.classList.toggle("selected", selected);
+    button.setAttribute("aria-pressed", selected ? "true" : "false");
+  }
+  document.querySelector("#performanceAdviceFeedbackReasons").hidden = !value || value === "useful";
+  document.querySelector("#performanceAdviceActionWrap").hidden = value !== "useful";
+  if (value !== "useful") document.querySelector("#performanceAdviceActionPlanned").checked = false;
+}
+
+async function saveAdviceFeedback() {
+  const statusLine = document.querySelector("#performanceAdviceFeedbackStatus");
+  const save = document.querySelector("#performanceAdviceFeedbackSave");
+  if (!adviceFeedbackRow || !adviceFeedbackValue) {
+    statusLine.className = "form-feedback error";
+    statusLine.textContent = "Choisissez d’abord votre avis.";
+    return;
+  }
+  const reasons = [...document.querySelectorAll("#performanceAdviceFeedbackReasons input:checked")]
+    .map((input) => input.value);
+  const recommendation = adviceFeedbackRow.performanceAdvice || {};
+  save.disabled = true;
+  statusLine.className = "form-feedback";
+  statusLine.textContent = "Enregistrement…";
+  let response;
+  try {
+    response = await fetch("/api/shops/performance/feedback", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        shopId,
+        ebayId: adviceFeedbackRow.ebayId,
+        marketplaceId: adviceFeedbackRow.marketplaceId,
+        recommendation,
+        feedback: adviceFeedbackValue,
+        reasons,
+        comment: document.querySelector("#performanceAdviceComment").value.trim(),
+        actionPlanned: document.querySelector("#performanceAdviceActionPlanned").checked,
+        requestId: crypto.randomUUID().replaceAll("-", ""),
+      }),
+    });
+  } catch (_error) {
+    save.disabled = false;
+    statusLine.className = "form-feedback error";
+    statusLine.textContent = "Connexion interrompue pendant l’enregistrement.";
+    return;
+  }
+  const payload = await response.json().catch(() => ({}));
+  save.disabled = false;
+  if (!response.ok) {
+    statusLine.className = "form-feedback error";
+    statusLine.textContent = payload.error || "Impossible d’enregistrer cet avis.";
+    return;
+  }
+  recommendation.operatorFeedback = {
+    feedback: payload.feedback.feedback,
+    reasons: payload.feedback.reasons,
+    comment: payload.feedback.comment,
+    actionPlanned: payload.feedback.actionPlanned,
+    followUpDueAt: payload.feedback.followUpDueAt,
+    followUpStatus: payload.feedback.followUpStatus,
+  };
+  statusLine.className = "form-feedback success";
+  statusLine.textContent = payload.feedback.actionPlanned
+    ? "Avis enregistré. Un bilan sera proposé dans 14 jours."
+    : "Avis enregistré.";
 }
 
 function adviceCell(parent, row) {
@@ -1738,9 +1824,13 @@ detailToggle?.addEventListener("click", () => {
   detailToggle.textContent = compact ? "Afficher les détails" : "Masquer les détails";
   viewLabel.textContent = compact ? "Vue essentielle" : "Toutes les métriques";
   for (const heading of rows.querySelectorAll(".performance-market-section td")) {
-    heading.colSpan = compact ? 13 : 19;
+    heading.colSpan = compact ? 14 : 20;
   }
 });
+for (const button of document.querySelectorAll("#performanceAdviceFeedbackChoices button")) {
+  button.addEventListener("click", () => setAdviceFeedback(button.dataset.feedback || ""));
+}
+document.querySelector("#performanceAdviceFeedbackSave")?.addEventListener("click", saveAdviceFeedback);
 document.querySelector("#performanceSheetBack").addEventListener("click", () => {
   sheet.hidden = true;
   browse.hidden = false;

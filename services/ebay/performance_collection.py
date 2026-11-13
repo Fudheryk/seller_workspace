@@ -47,6 +47,7 @@ from projects.seller_workspace.services.ebay.performance_scoring import (
 from projects.seller_workspace.services.ebay.performance_advisor import (
     analyze_price_effect,
     build_performance_advice,
+    performance_advice_id,
     summarize_advice,
 )
 from projects.seller_workspace.services.ebay.listing_daily_metrics import (
@@ -3174,6 +3175,9 @@ def list_shop_period_performance(
             records_by_id.get(item_id, {"blockingReason": "COVERAGE_LT_50"}),
             row["diagnosticScore"],
             price_effect,
+        )
+        row["performanceAdvice"]["recommendationId"] = performance_advice_id(
+            item_id, row["performanceAdvice"]
         )
         row.pop("categoryId", None)
         row.pop("productId", None)

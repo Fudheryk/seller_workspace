@@ -94,6 +94,29 @@
         </section>
         <h3>Prudence</h3>
         <ul id="performanceAdviceCaveats"></ul>
+        <section class="performance-advice-feedback" aria-labelledby="performanceAdviceFeedbackTitle">
+          <h3 id="performanceAdviceFeedbackTitle">Votre avis sur ce conseil</h3>
+          <div id="performanceAdviceFeedbackChoices" class="performance-advice-feedback-choices" role="group" aria-label="Évaluer le conseil">
+            <button type="button" data-feedback="useful">Utile</button>
+            <button type="button" data-feedback="not_relevant">Pas pertinent</button>
+            <button type="button" data-feedback="incorrect">Incorrect</button>
+          </div>
+          <fieldset id="performanceAdviceFeedbackReasons" hidden>
+            <legend>Pourquoi ? <small>facultatif</small></legend>
+            <label><input type="checkbox" value="insufficient_data"> Données insuffisantes</label>
+            <label><input type="checkbox" value="wrong_lever"> Mauvais levier proposé</label>
+            <label><input type="checkbox" value="poor_cohort"> Cohorte peu comparable</label>
+            <label><input type="checkbox" value="known_external_cause"> Cause externe connue</label>
+            <label><input type="checkbox" value="seasonal_product"> Produit saisonnier</label>
+            <label><input type="checkbox" value="price_not_changeable"> Prix non modifiable</label>
+            <label><input type="checkbox" value="already_acted"> Action déjà réalisée</label>
+            <label><input type="checkbox" value="other"> Autre</label>
+          </fieldset>
+          <label id="performanceAdviceActionWrap" class="performance-advice-action" hidden><input id="performanceAdviceActionPlanned" type="checkbox"> Je prévois d’appliquer ce conseil <small>un bilan sera proposé dans 14 jours</small></label>
+          <label class="performance-advice-comment"><span>Note <small>facultative</small></span><textarea id="performanceAdviceComment" maxlength="500" rows="2"></textarea></label>
+          <p id="performanceAdviceFeedbackStatus" class="form-feedback" role="status"></p>
+          <button id="performanceAdviceFeedbackSave" class="secondary-button" type="button">Enregistrer mon avis</button>
+        </section>
         <div class="dialog-actions"><button class="primary-button" value="close">Fermer</button></div>
       </form>
     </dialog>

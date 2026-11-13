@@ -8,6 +8,8 @@ meaning of an old result.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -25,6 +27,21 @@ PRICE_WINDOW_DAYS = 14
 PRICE_SETTLING_DAYS = 2
 MIN_PRICE_WINDOW_OBSERVED_DAYS = 10
 UNAVAILABLE_PRICE = Decimal("9.99")
+
+
+def performance_advice_id(ebay_id: object, advice: dict) -> str:
+    """Stable identifier for one rule decision, not for its changing evidence."""
+
+    effect = advice.get("priceEffect") or {}
+    identity = {
+        "ebayId": str(ebay_id or ""),
+        "ruleVersion": str(advice.get("ruleVersion") or RULE_VERSION),
+        "code": str(advice.get("code") or ""),
+        "group": str(advice.get("group") or ""),
+        "priceChangeDay": str(effect.get("changeDay") or ""),
+    }
+    encoded = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:24]
 
 
 def _number(value: object, default: Decimal = Decimal(0)) -> Decimal:
@@ -173,10 +190,19 @@ def build_performance_advice(record: dict, score: dict, price_effect: dict | Non
             actionable=False, reasons=["Le score n’est pas calculable de façon fiable."],
             caveats=common_caveats, price_effect=effect,
         )
-    if age is None or int(age) < MIN_AGE_DAYS:
+    if age is None:
+        return _result(
+            "AGE_UNKNOWN", "watch", "Ancienneté inconnue", "neutral", "low",
+            "Ancienneté non déterminée",
+            "La date de publication ou la présence en ligne n’est pas suffisamment établie.",
+            actionable=False,
+            reasons=["L’ancienneté de l’annonce n’est pas déterminée."],
+            caveats=common_caveats, price_effect=effect,
+        )
+    if int(age) < MIN_AGE_DAYS:
         return _result(
             "NEW_LISTING", "watch", "Laisser mûrir", "neutral", "low",
-            f"{int(age or 0)} j d’historique", "L’annonce est trop récente pour distinguer une tendance du lancement.",
+            f"{int(age)} j d’historique", "L’annonce est trop récente pour distinguer une tendance du lancement.",
             actionable=False, reasons=[f"Ancienneté inférieure à {MIN_AGE_DAYS} jours."],
             caveats=common_caveats, price_effect=effect,
         )

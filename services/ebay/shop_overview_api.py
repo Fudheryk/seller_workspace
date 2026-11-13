@@ -36,6 +36,11 @@ from projects.seller_workspace.services.ebay.activity import (
     list_activity_events,
     record_activity_event,
 )
+from projects.seller_workspace.services.ebay.performance_feedback import (
+    PerformanceFeedbackError,
+    latest_performance_feedback,
+    record_performance_advice_feedback,
+)
 from projects.seller_workspace.services.ebay.automatic_sync import (
     configure_automatic_sync,
     get_automatic_sync_settings,
@@ -1113,6 +1118,18 @@ def shop_performance():
             return _error("Performance is temporarily busy; retry shortly.", 503)
         raise
     total = int(page["total"])
+    recommendation_ids = [
+        str((row.get("performanceAdvice") or {}).get("recommendationId") or "")
+        for row in page["rows"]
+    ]
+    feedback_by_id = latest_performance_feedback(
+        shop_id, recommendation_ids, database=_database()
+    )
+    for row in page["rows"]:
+        advice = row.get("performanceAdvice") or {}
+        advice["operatorFeedback"] = feedback_by_id.get(
+            str(advice.get("recommendationId") or "")
+        )
     return _cors(
         jsonify(
             {
@@ -1137,6 +1154,38 @@ def shop_performance():
             }
         )
     )
+
+
+@shop_overview_api.post("/api/shops/performance/feedback")
+def shop_performance_feedback():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _error("a JSON object is required", 400)
+    shop_id = payload.get("shopId")
+    if isinstance(shop_id, bool) or not isinstance(shop_id, int) or shop_id <= 0:
+        return _error("shopId must be a positive integer", 400)
+    user = current_request_web_user(database=_database())
+    if user is None:
+        return _error("authentication required", 401)
+    if shop_id not in user.shop_ids:
+        return _error("shop is not available to this user", 403)
+    try:
+        saved = record_performance_advice_feedback(
+            shop_id,
+            payload.get("ebayId"),
+            payload.get("recommendation"),
+            feedback=str(payload.get("feedback") or ""),
+            reasons=payload.get("reasons") if isinstance(payload.get("reasons"), list) else (),
+            comment=str(payload.get("comment") or ""),
+            action_planned=payload.get("actionPlanned", False),
+            request_id=str(payload.get("requestId") or ""),
+            actor=user.email,
+            marketplace_id=str(payload.get("marketplaceId") or ""),
+            database=_database(),
+        )
+    except PerformanceFeedbackError as exc:
+        return _error(str(exc), 400)
+    return _cors(jsonify({"ok": True, "feedback": saved}))
 
 
 @shop_overview_api.post("/api/shops/sales")

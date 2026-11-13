@@ -97,6 +97,8 @@ def test_performance_essential_view_distinguishes_ebay_total_impressions():
     assert "performanceAdvice" in javascript
     assert "Signaux observés, sans modification automatique" in javascript
     assert "priceEffectText" in javascript
+    assert 'fetch("/api/shops/performance/feedback"' in javascript
+    assert "actionPlanned" in javascript
     assert 'thumbnail.className = "listing-thumbnail"' in javascript
     assert "row.imageUrl" in javascript
     css = (ROOT / "static" / "web_auth.css").read_text(encoding="utf-8")
@@ -126,6 +128,8 @@ def test_performance_essential_view_distinguishes_ebay_total_impressions():
     assert 'id="performanceExportDialog"' in performance_html
     assert 'id="performanceAdviceSummary"' in performance_html
     assert 'id="performanceAdviceDialog"' in performance_html
+    assert 'id="performanceAdviceFeedbackChoices"' in performance_html
+    assert 'id="performanceAdviceFeedbackReasons"' in performance_html
     assert 'id="performanceExportTitle"' in performance_html
     assert "14/14 jours connus reste partiel" in performance_html
     assert 'sortBy: sortBy || "ebayId"' in javascript
@@ -133,7 +137,7 @@ def test_performance_essential_view_distinguishes_ebay_total_impressions():
     assert '"Exporter la journée"' not in javascript
     assert "min-width: 2070px; table-layout: auto" in css
     assert "white-space: normal" in css
-    assert "compact ? 13 : 19" in javascript
+    assert "compact ? 14 : 20" in javascript
 
 
 def test_sales_page_uses_month_shop_marketplace_filters_and_persistent_preferences():

@@ -1135,6 +1135,7 @@ ce traitement dans cette phase.
 ## Outils de maintenance Performance et migration
 
 - `projects/seller_workspace/scripts/diagnostics/analyze_ebay_listing_performance.py` : diagnostic en lecture seule d'une annonce eBay et de ses périodes de prix et de trafic.
+- `projects/seller_workspace/scripts/diagnostics/report_performance_advisor_feedback.py` : agrège en lecture seule le dernier feedback opérateur par recommandation de l’Assistant Performance. Exemple : `PYTHONPATH=/home/frederic/project projects/infra/.venv/bin/python projects/seller_workspace/scripts/diagnostics/report_performance_advisor_feedback.py --days 28` ; `--shop-id` limite facultativement le rapport à un shop.
 - `projects/seller_workspace/scripts/maintenance/init_marketplace_schema.py` : initialise de façon additive les contrats marketplace communs et les tables OnBuy dans la base principale. La commande ne contacte aucune marketplace et ne publie aucune offre.
 - `projects/seller_workspace/scripts/maintenance/collect_germany_earlier_traffic.py` : collecte bornée des journées allemandes antérieures autorisées.
 - `projects/seller_workspace/scripts/maintenance/collect_germany_pilot_traffic.py` : collecte pilote allemande.
