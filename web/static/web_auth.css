@@ -744,6 +744,25 @@ body.detail-open { overflow: hidden; }
 .performance-component-cell strong,
 .performance-component-cell small { display: block; }
 .performance-score-cell > small { display: block; margin-top: 4px; color: #768199; font-size: .68rem; line-height: 1.25; white-space: normal; }
+.performance-advice-summary { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 14px 0; padding: 12px 14px; border: 1px solid #dce4f1; border-radius: 10px; background: #f8faff; }
+.performance-advice-intro { display: grid; gap: 2px; }
+.performance-advice-intro strong { color: #17213a; font-size: .86rem; }
+.performance-advice-intro small { color: #71809b; font-size: .7rem; }
+.performance-advice-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.performance-advice-filter { padding: 6px 10px; border: 1px solid #cad5e8; border-radius: 999px; background: #fff; color: #42516d; font-size: .72rem; font-weight: 750; cursor: pointer; }
+.performance-advice-filter.selected { border-color: #1d59ed; background: #eaf0ff; color: #1649c8; }
+.performance-advice-cell { min-width: 145px; max-width: 180px; }
+.performance-advice-button { display: grid; gap: 3px; width: 100%; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
+.performance-advice-button strong { color: #174fce; font-size: .78rem; }
+.performance-advice-button small { color: #71809b; font-size: .68rem; line-height: 1.3; }
+.performance-advice-button.tone-opportunity strong { color: #087a47; }
+.performance-advice-button.tone-warning strong { color: #9a6000; }
+.performance-advice-button.tone-muted strong { color: #6f7b92; font-weight: 650; }
+.performance-advice-button:hover strong, .performance-advice-button:focus-visible strong { text-decoration: underline; text-underline-offset: 3px; }
+.performance-advice-dialog { width: min(620px, calc(100vw - 32px)); }
+.performance-advice-dialog h3 { margin: 20px 0 8px; font-size: .9rem; }
+.performance-advice-dialog ul { margin: 0; padding-left: 20px; color: #4d5d79; font-size: .82rem; line-height: 1.55; }
+.performance-advice-kicker { margin: 0 0 5px; color: #1754d1; font-size: .74rem; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; }
 .performance-component-cell strong { color: #24314d; font-size: .82rem; }
 .performance-component-cell small { margin-top: 2px; color: #768199; font-size: .7rem; font-weight: 500; line-height: 1.25; white-space: normal; }
 .performance-availability-cell { min-width: 112px; }
@@ -784,6 +803,7 @@ body.detail-open { overflow: hidden; }
   }
 }
 @media (max-width: 720px) {
+  .performance-advice-summary { align-items: flex-start; flex-direction: column; }
   .performance-tools {
     grid-template-columns: 1fr;
     grid-template-areas: "search" "market" "start" "end" "quick" "refunds";

@@ -1062,8 +1062,9 @@ def shop_performance():
             "refund_attachment": str(payload.get("refundAttachment") or "sale"),
             "sort_by": str(payload.get("sortBy") or ""),
             "sort_direction": str(payload.get("sortDirection") or "asc"),
+            "advice_group": str(payload.get("adviceGroup") or ""),
         }
-        if start_day and end_day and (start_day != end_day or common["sort_by"]):
+        if start_day and end_day and (start_day != end_day or common["sort_by"] or common["advice_group"]):
             page = list_shop_period_performance(
                 shop_id,
                 start_day=start_day,
@@ -1073,7 +1074,7 @@ def shop_performance():
             )
         else:
             selected_day = start_day or end_day or str(payload.get("day") or "") or None
-            daily_common = {key: value for key, value in common.items() if key not in {"sort_by", "sort_direction"}}
+            daily_common = {key: value for key, value in common.items() if key not in {"sort_by", "sort_direction", "advice_group"}}
             page = list_shop_day_performance(shop_id, day=selected_day, **daily_common)
             if page["day"]:
                 scored = list_shop_period_performance(
@@ -1088,6 +1089,7 @@ def shop_performance():
                     refund_attachment=common["refund_attachment"],
                     sort_by=common["sort_by"],
                     sort_direction=common["sort_direction"],
+                    advice_group=common["advice_group"],
                     force_refresh=payload.get("forceRefresh") is True,
                 )
                 score_by_id = {
@@ -1097,7 +1099,13 @@ def shop_performance():
                     row["diagnosticScore"] = score_by_id.get(row["ebayId"], {
                         "state": "insufficient_data", "label": "—",
                     })
+                advice_by_id = {
+                    row["ebayId"]: row.get("performanceAdvice") for row in scored["rows"]
+                }
+                for row in page["rows"]:
+                    row["performanceAdvice"] = advice_by_id.get(row["ebayId"])
                 page["period"] = scored["period"]
+                page["adviceSummary"] = scored.get("adviceSummary")
     except PerformanceCollectionError as exc:
         return _error(str(exc), 400)
     except sqlite3.OperationalError as exc:
@@ -1115,6 +1123,7 @@ def shop_performance():
                 "period": page.get("period"),
                 "summary": page["summary"],
                 "aggregate": page.get("aggregate"),
+                "adviceSummary": page.get("adviceSummary"),
                 "refundAttachment": page.get("refundAttachment") or "sale",
                 "refunds": page.get("refunds"),
                 "rows": page["rows"],

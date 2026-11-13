@@ -4,6 +4,7 @@ const shopLabel = `Shop #${shopId}${shopName ? ` · ${shopName}` : ""}`;
 const status = document.querySelector("#performancePageStatus");
 let coverage = document.querySelector("#performanceCoverage");
 const summary = document.querySelector("#performanceMarketplaceSummary");
+const adviceSummary = document.querySelector("#performanceAdviceSummary");
 const rows = document.querySelector("#performanceRows");
 const empty = document.querySelector("#performanceEmpty");
 const filterCount = document.querySelector("#performanceFilterCount");
@@ -43,6 +44,7 @@ let requestSortDirection = sortDirection;
 let loadedRows = [];
 let loadedCards = [];
 let loadedSelectedDay = "";
+let adviceGroup = "";
 const PERFORMANCE_PAGE_SIZE = 100;
 const requestedMarketplace = incomingPerformance.get("marketplace") || "";
 let chosenMarketplace = requestedMarketplace === "all" ? "" : (requestedMarketplace || "EBAY_DE");
@@ -147,6 +149,58 @@ function scoreCell(parent, score) {
   }
   parent.append(item);
   return item;
+}
+
+function confidenceLabel(value) {
+  return { high: "confiance élevée", medium: "confiance moyenne", low: "confiance faible", none: "non concluant" }[value] || "non concluant";
+}
+
+function priceEffectText(effect) {
+  if (!effect || effect.state === "none") return "Aucun changement de prix comparable dans la fenêtre.";
+  const before = effect.before || {};
+  const after = effect.after || {};
+  const raw = `${effect.beforePrice} → ${effect.afterPrice} · impressions ${before.impressions ?? "—"} → ${after.impressions ?? "—"} · vues ${before.views ?? "—"} → ${after.views ?? "—"}`;
+  if (effect.state === "non_isolable") return `${raw}. Effet non isolable : un autre élément de l’annonce a changé sur la période.`;
+  if (effect.state === "insufficient") return `${raw}. Fenêtres encore trop incomplètes pour calculer une tendance fiable.`;
+  const trends = [];
+  if (Number.isFinite(effect.impressionsChangePct)) trends.push(`impressions ${effect.impressionsChangePct > 0 ? "+" : ""}${effect.impressionsChangePct} %`);
+  if (Number.isFinite(effect.viewsChangePct)) trends.push(`vues ${effect.viewsChangePct > 0 ? "+" : ""}${effect.viewsChangePct} %`);
+  return `${raw}${trends.length ? ` · ${trends.join(" · ")}` : ". Volumes bruts affichés ; pourcentage masqué si le volume est trop faible."}`;
+}
+
+function openAdviceDialog(row) {
+  const advice = row.performanceAdvice || {};
+  const dialog = document.querySelector("#performanceAdviceDialog");
+  document.querySelector("#performanceAdviceKind").textContent = `${advice.label || "Conseil"} · ${row.ebayId}`;
+  document.querySelector("#performanceAdviceTitle").textContent = row.title || "Conseil de performance";
+  document.querySelector("#performanceAdviceText").textContent = advice.summary || "Aucune recommandation disponible.";
+  document.querySelector("#performanceAdviceConfidence").textContent = `${confidenceLabel(advice.confidence)} · règles ${advice.ruleVersion || "—"}`;
+  const reasons = document.querySelector("#performanceAdviceReasons");
+  reasons.replaceChildren(...(advice.reasons || []).map((text) => Object.assign(document.createElement("li"), { textContent: text })));
+  const caveats = document.querySelector("#performanceAdviceCaveats");
+  caveats.replaceChildren(...(advice.caveats || []).map((text) => Object.assign(document.createElement("li"), { textContent: text })));
+  const effectSection = document.querySelector("#performanceAdvicePriceEffect");
+  effectSection.hidden = !advice.priceEffect || advice.priceEffect.state === "none";
+  document.querySelector("#performanceAdvicePriceEffectText").textContent = priceEffectText(advice.priceEffect);
+  dialog.showModal();
+}
+
+function adviceCell(parent, row) {
+  const advice = row.performanceAdvice || {};
+  const item = document.createElement("td");
+  item.className = "performance-advice-cell";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = `performance-advice-button tone-${advice.tone || "muted"}`;
+  button.dataset.localAction = "true";
+  const label = document.createElement("strong");
+  label.textContent = advice.label || "Données insuffisantes";
+  const evidence = document.createElement("small");
+  evidence.textContent = advice.shortEvidence || "Détail indisponible";
+  button.append(label, evidence);
+  button.addEventListener("click", () => openAdviceDialog(row));
+  item.append(button);
+  parent.append(item);
 }
 
 function scoreComponentCell(parent, score, componentId) {
@@ -291,6 +345,7 @@ function appendRow(row) {
   line.append(place);
   listingPriceCells(line, row);
   scoreCell(line, row.diagnosticScore);
+  adviceCell(line, row);
   availabilityRateCell(line, row.availabilityRate);
   scoreComponentCell(line, row.diagnosticScore, "visibility");
   scoreComponentCell(line, row.diagnosticScore, "attractiveness");
@@ -365,7 +420,7 @@ function renderLoadedRows() {
       const section = document.createElement("tr");
       section.className = "performance-market-section";
       const heading = document.createElement("td");
-      heading.colSpan = dailyTable?.classList.contains("is-compact") ? 13 : 19;
+      heading.colSpan = dailyTable?.classList.contains("is-compact") ? 14 : 20;
       const waiting = card?.statusLabel || (card?.status === "ready" ? "Disponible" : "En attente");
       const shownPeriod = currentPeriod?.dayCount > 1
         ? `${civilLabel(currentPeriod.startDay)} → ${civilLabel(currentPeriod.endDay)}`
@@ -454,6 +509,7 @@ function ensureDailyRateColumns() {
     ["", "Prix fournisseur", "Dernier prix fournisseur connu.", "", "supplierPrice"],
     ["", "Prix eBay", "Prix courant ; si indisponible, dernier prix commercial connu.", "", "ebayPrice"],
     ["", "Score", "Score relatif à la cohorte. Il peut être partiel V + C lorsque les sources de vues nécessaires à A ne sont pas collectées.", "", "diagnosticScore"],
+    ["", "Conseil", "Recommandation prudente calculée à partir des données déjà collectées. Cliquer pour les critères et limites.", "", ""],
     ["", "Dispo période", "Jours où le fournisseur était disponible en fin de journée UTC, rapportés aux jours connus et éligibles de la période.", "", "availabilityRate"],
     ["", "Visibilité", "Percentile des impressions internes par jour fournisseur confirmé en stock.", "", "visibility"],
     ["", "Attractivité", "Taux de clic interne lissé. Indisponible tant que les sources de vues ne sont pas collectées.", "", "attractiveness"],
@@ -467,7 +523,8 @@ function ensureDailyRateColumns() {
     ["cancelled", "Unités annulées", "Annulations de la journée UTC de commande. Une commande annulée n’est pas comptée comme remboursée.", "detail", "unitsCancelled"],
   ];
   for (const [marker, label, title, group, sortKey] of leading) {
-    top.append(makeSortable(headerCell(label, title, marker, 2, group), sortKey));
+    const header = headerCell(label, title, marker, 2, group);
+    top.append(sortKey ? makeSortable(header, sortKey) : header);
   }
   const group = headerCell("Remboursements", "Rattachés à la date de vente par défaut. Montant manquant tant que la collecte n’est pas validée. Les devises ne sont pas additionnées dans Toutes.", "", 0);
   group.dataset.group = "detail";
@@ -614,6 +671,45 @@ function renderSummary(payload) {
   if (selected) day.value = selected;
 }
 
+function renderAdviceSummary(payload) {
+  if (!adviceSummary) return;
+  const data = payload.adviceSummary || {};
+  const counts = data.groups || {};
+  const choices = [
+    ["", "Tous", Number(data.total || 0)],
+    ["price", "Prix", Number(counts.price || 0)],
+    ["listing", "Fiche", Number(counts.listing || 0)],
+    ["visibility", "Visibilité", Number(counts.visibility || 0)],
+    ["watch", "À surveiller", Number(counts.watch || 0)],
+  ];
+  adviceSummary.replaceChildren();
+  const intro = document.createElement("div");
+  intro.className = "performance-advice-intro";
+  const title = document.createElement("strong");
+  title.textContent = `${Number(data.actionable || 0)} piste(s) à examiner`;
+  const note = document.createElement("small");
+  note.textContent = "Signaux observés, sans modification automatique";
+  intro.append(title, note);
+  adviceSummary.append(intro);
+  const filters = document.createElement("div");
+  filters.className = "performance-advice-filters";
+  for (const [value, label, count] of choices) {
+    if (value && count === 0) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.localAction = "true";
+    button.className = `performance-advice-filter${adviceGroup === value ? " selected" : ""}`;
+    button.textContent = `${label} ${count}`;
+    button.addEventListener("click", () => {
+      adviceGroup = value;
+      loadPerformance(true);
+    });
+    filters.append(button);
+  }
+  adviceSummary.append(filters);
+  adviceSummary.hidden = false;
+}
+
 async function loadPerformance(reset, forceRefresh = false) {
   if (performanceLoading) return;
   performanceLoading = true;
@@ -653,6 +749,7 @@ async function loadPerformance(reset, forceRefresh = false) {
         refundAttachment: refundAttachmentValue(),
         sortBy: requestSortBy,
         sortDirection: requestSortDirection,
+        adviceGroup,
         forceRefresh,
         limit: PERFORMANCE_PAGE_SIZE,
         offset,
@@ -684,7 +781,10 @@ async function loadPerformance(reset, forceRefresh = false) {
   if (reset) ensureDailyRateColumns();
   if (currentPeriod.startDay) startDay.value = currentPeriod.startDay;
   if (currentPeriod.endDay) endDay.value = currentPeriod.endDay;
-  if (reset) renderSummary(payload);
+  if (reset) {
+    renderSummary(payload);
+    renderAdviceSummary(payload);
+  }
   const page = payload.rows || [];
   const cards = payload.summary || [];
   loadedRows.push(...page);

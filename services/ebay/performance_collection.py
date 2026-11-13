@@ -44,6 +44,11 @@ from projects.seller_workspace.services.ebay.performance_scoring import (
     daily_availability,
     score_listings,
 )
+from projects.seller_workspace.services.ebay.performance_advisor import (
+    analyze_price_effect,
+    build_performance_advice,
+    summarize_advice,
+)
 from projects.seller_workspace.services.ebay.listing_daily_metrics import (
     initialize_daily_metrics_schema,
     upsert_daily_metric,
@@ -2553,16 +2558,23 @@ def _period_page(
     search: str,
     sort_by: str,
     sort_direction: str,
+    advice_group: str = "",
     limit: int,
     offset: int,
 ) -> dict:
     ordered = _sort_performance_rows(snapshot["allRows"], sort_by, sort_direction)
     market_filter = str(marketplace_id or "").strip()
     term = str(search or "").strip().casefold()
-    visible = [
+    base_visible = [
         item for item in ordered
         if (not market_filter or item["marketplaceId"] == market_filter)
         and (not term or term in item["ebayId"].casefold() or term in item["title"].casefold())
+    ]
+    advice_filter = str(advice_group or "").strip().lower()
+    visible = [
+        item for item in base_visible
+        if not advice_filter
+        or str((item.get("performanceAdvice") or {}).get("group") or "") == advice_filter
     ]
     page_size = min(max(int(limit), 1), 100)
     start = max(int(offset), 0)
@@ -2572,6 +2584,7 @@ def _period_page(
         "total": len(visible),
         "limit": page_size,
         "offset": start,
+        "adviceSummary": summarize_advice(base_visible),
         "cache": {"hit": True, "ttlSeconds": int(_PERFORMANCE_PERIOD_CACHE_TTL)},
     }
 
@@ -2896,6 +2909,7 @@ def list_shop_period_performance(
     refund_attachment: str = "sale",
     sort_by: str = "",
     sort_direction: str = "asc",
+    advice_group: str = "",
     force_refresh: bool = False,
 ) -> dict:
     """Aggregate observed listing metrics over an inclusive period.
@@ -2929,6 +2943,7 @@ def list_shop_period_performance(
                 search=search,
                 sort_by=sort_by,
                 sort_direction=sort_direction,
+                advice_group=advice_group,
                 limit=limit,
                 offset=offset,
             )
@@ -2992,7 +3007,7 @@ def list_shop_period_performance(
                     'impressions','total_impressions','views','units_sold','units_net',
                     'units_refunded','refund_amount','selling_fee',
                     'impressions_search','impressions_store','views_direct','views_off_ebay',
-                    'views_other_ebay','views_search','views_store'
+                    'views_other_ebay','views_search','views_store','sale_price','ad_rate'
                  )""",
             (shop, score_first.isoformat(), last.isoformat()),
         ):
@@ -3018,6 +3033,19 @@ def list_shop_period_performance(
         price_resets = _latest_price_resets(conn, shop, last)
         source_resets = _source_resets(conn, shop, last)
         recent_changes = _recent_content_changes(conn, shop, last)
+        concurrent_changes: dict[str, set[str]] = {}
+        change_start = int(datetime.combine(score_first, datetime.min.time(), tzinfo=timezone.utc).timestamp())
+        change_end = int(datetime.combine(last + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc).timestamp())
+        for ebay_id, observed_at in _optional_rows(
+            conn,
+            """SELECT ebayId, observedAt FROM ebayListingFieldChanges
+               WHERE shopId=? AND field IN ('title','category_id','category_name','aspects','ad_rate')
+                 AND observedAt>=? AND observedAt<?""",
+            (shop, change_start, change_end),
+        ):
+            concurrent_changes.setdefault(str(ebay_id), set()).add(
+                day_from_timestamp(int(observed_at))
+            )
         restrictions = {}
         for ebay_id, details_json in _optional_rows(
             conn,
@@ -3124,10 +3152,29 @@ def list_shop_period_performance(
         restrictions=restrictions,
     )
     scores = score_listings(score_records)
+    records_by_id = {str(item["ebayId"]): item for item in score_records}
     for row in rows:
-        row["diagnosticScore"] = scores.get(str(row["ebayId"]), {
+        item_id = str(row["ebayId"])
+        row["diagnosticScore"] = scores.get(item_id, {
             "state": "unavailable", "label": "—", "reason": "COVERAGE_LT_50",
         })
+        timeline = []
+        for current_day in score_days:
+            price_value, price_quality = metrics.get((item_id, current_day, SALE_PRICE), (None, ""))
+            impressions_value, impressions_quality = metrics.get((item_id, current_day, IMPRESSIONS), (None, ""))
+            views_value, views_quality = metrics.get((item_id, current_day, VIEWS), (None, ""))
+            timeline.append({
+                "day": current_day,
+                "price": price_value if price_quality == OBSERVED else None,
+                "impressions": impressions_value if impressions_quality == OBSERVED else None,
+                "views": views_value if views_quality == OBSERVED else None,
+            })
+        price_effect = analyze_price_effect(timeline, concurrent_changes.get(item_id, set()))
+        row["performanceAdvice"] = build_performance_advice(
+            records_by_id.get(item_id, {"blockingReason": "COVERAGE_LT_50"}),
+            row["diagnosticScore"],
+            price_effect,
+        )
         row.pop("categoryId", None)
         row.pop("productId", None)
     score_rows = rows
@@ -3206,6 +3253,7 @@ def list_shop_period_performance(
         search=search,
         sort_by=sort_by,
         sort_direction=sort_direction,
+        advice_group=advice_group,
         limit=page_size,
         offset=start,
     )

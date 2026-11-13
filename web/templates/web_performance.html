@@ -33,6 +33,7 @@
           <p id="performanceLocale" class="muted-copy"></p>
           <p id="performanceCoverage" class="muted-copy"></p>
           <div id="performanceMarketplaceSummary" class="aspect-marketplace-summary"></div>
+          <section id="performanceAdviceSummary" class="performance-advice-summary" aria-label="Conseils de performance" hidden></section>
           <div class="aspect-explorer-tools performance-tools">
             <label class="performance-field performance-filter-search"><span>Recherche</span><input id="performanceSearch" type="search" placeholder="Titre ou Item ID…" aria-label="Filtrer les annonces"></label>
             <label class="performance-field performance-filter-market"><span>Marketplace</span><select id="performanceMarketplace" aria-label="Marketplace"><option value="">Toutes</option></select></label>
@@ -77,6 +78,23 @@
           <button class="secondary-button" value="cancel">Annuler</button>
           <button class="primary-button" value="export">Exporter malgré les écarts</button>
         </div>
+      </form>
+    </dialog>
+    <dialog id="performanceAdviceDialog" class="confirmation-dialog performance-advice-dialog">
+      <form method="dialog">
+        <p id="performanceAdviceKind" class="performance-advice-kicker"></p>
+        <h2 id="performanceAdviceTitle">Conseil de performance</h2>
+        <p id="performanceAdviceText"></p>
+        <p id="performanceAdviceConfidence" class="muted-copy"></p>
+        <h3>Pourquoi</h3>
+        <ul id="performanceAdviceReasons"></ul>
+        <section id="performanceAdvicePriceEffect" hidden>
+          <h3>Depuis le dernier changement de prix</h3>
+          <p id="performanceAdvicePriceEffectText"></p>
+        </section>
+        <h3>Prudence</h3>
+        <ul id="performanceAdviceCaveats"></ul>
+        <div class="dialog-actions"><button class="primary-button" value="close">Fermer</button></div>
       </form>
     </dialog>
     {% include "web_ui_scripts.html" %}

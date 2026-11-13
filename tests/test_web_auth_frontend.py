@@ -94,6 +94,9 @@ def test_global_health_has_detail_page_and_overview_score():
 def test_performance_essential_view_distinguishes_ebay_total_impressions():
     javascript = (ROOT / "static" / "web_performance.js").read_text(encoding="utf-8")
     assert "from=performance" in javascript
+    assert "performanceAdvice" in javascript
+    assert "Signaux observés, sans modification automatique" in javascript
+    assert "priceEffectText" in javascript
     assert 'thumbnail.className = "listing-thumbnail"' in javascript
     assert "row.imageUrl" in javascript
     css = (ROOT / "static" / "web_auth.css").read_text(encoding="utf-8")
@@ -121,6 +124,8 @@ def test_performance_essential_view_distinguishes_ebay_total_impressions():
     assert "window.confirm" not in javascript[javascript.index("async function exportPerformancePeriod"):javascript.index("function ensureDayExport")]
     performance_html = (ROOT / "templates" / "web_performance.html").read_text(encoding="utf-8")
     assert 'id="performanceExportDialog"' in performance_html
+    assert 'id="performanceAdviceSummary"' in performance_html
+    assert 'id="performanceAdviceDialog"' in performance_html
     assert 'id="performanceExportTitle"' in performance_html
     assert "14/14 jours connus reste partiel" in performance_html
     assert 'sortBy: sortBy || "ebayId"' in javascript
