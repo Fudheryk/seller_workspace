@@ -48,6 +48,7 @@ class EbaySellerListing:
     admin_ended: bool = False
     policy_id: str = ""
     policy_text: str = ""
+    start_time: str = ""
 
 
 @dataclass(frozen=True)
@@ -358,6 +359,7 @@ class EbayClient:
                 "ItemArray.Item.SellingStatus.QuantitySold",
                 "ItemArray.Item.SellingStatus.CurrentPrice",
                 "ItemArray.Item.ListingType",
+                "ItemArray.Item.ListingDetails.StartTime",
                 "ItemArray.Item.PrimaryCategory.CategoryID",
                 "ItemArray.Item.PrimaryCategory.CategoryName",
                 "ItemArray.Item.PictureDetails.GalleryURL",
@@ -422,6 +424,7 @@ class EbayClient:
                             admin_ended=_nested_child_text(item, "SellingStatus", "AdminEnded").lower() == "true",
                             policy_id=_nested_child_text(item, "ItemPolicyViolation", "PolicyID"),
                             policy_text=_nested_child_text(item, "ItemPolicyViolation", "PolicyText"),
+                            start_time=_nested_child_text(item, "ListingDetails", "StartTime"),
                         )
                     )
             page_number += 1
@@ -510,6 +513,7 @@ class EbayClient:
                             admin_ended=_nested_child_text(item, "SellingStatus", "AdminEnded").lower() == "true",
                             policy_id=_nested_child_text(item, "ItemPolicyViolation", "PolicyID"),
                             policy_text=_nested_child_text(item, "ItemPolicyViolation", "PolicyText"),
+                            start_time=_nested_child_text(item, "ListingDetails", "StartTime"),
                         )
                     )
             page_number += 1

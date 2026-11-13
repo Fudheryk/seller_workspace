@@ -20,6 +20,7 @@ from projects.seller_workspace.services.ebay.listing.publisher import Publicatio
 from projects.seller_workspace.services.ebay.listing.repository import canonical_product_from_stored, get_product_source
 from projects.seller_workspace.services.ebay.listing.schema import initialize_listing_regeneration_log_schema
 from projects.seller_workspace.services.ebay.listing.url_identity import parse_ebay_listing_url
+from projects.seller_workspace.services.ebay.listing_protection import get_blocked_listing_ids
 from projects.seller_workspace.services.ebay.listing_routes import get_listing_routes
 from projects.seller_workspace.services.ebay.listing_start_time import remember_ebay_listing_start
 from projects.seller_workspace.services.ebay.service import get_ebay_marketplace_site_id
@@ -148,6 +149,8 @@ def resolve_listing_for_regeneration(
             "this eBay listing has no attached supplier product; associate a source first"
         )
     discovered = get_discovered_listing(shop_id, ebay_id, database=database)
+    if ebay_id in get_blocked_listing_ids(shop_id, [ebay_id], database=database):
+        raise ListingContractError("this eBay listing is protected or no longer active; regeneration is blocked")
     try:
         routes = get_listing_routes(shop_id, [ebay_id], database=database)
     except sqlite3.OperationalError:

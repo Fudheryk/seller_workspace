@@ -524,6 +524,34 @@ def upsert_discovered_listing(
             workflow_category_id = _published_workflow_category_id(
                 conn, observation.shop_id, observation.ebay_id
             )
+        remote_state = observation.remote_state
+        if remote_state == "active":
+            protection_table = conn.execute(
+                """
+                SELECT 1 FROM sqlite_master
+                WHERE type='table' AND name='ebayListingProtections'
+                """
+            ).fetchone()
+            if protection_table:
+                protection = conn.execute(
+                    """
+                    SELECT reason, detailsJson
+                    FROM ebayListingProtections
+                    WHERE shopId=? AND ebayId=?
+                    """,
+                    (observation.shop_id, observation.ebay_id),
+                ).fetchone()
+                if protection and protection[0] == "ebay_policy_violation":
+                    try:
+                        details = json.loads(protection[1] or "{}")
+                    except (TypeError, ValueError):
+                        details = {}
+                    if (
+                        isinstance(details, dict)
+                        and details.get("restrictionSubstatus") == "removed"
+                    ):
+                        remote_state = "ended"
+
         values = {
             "account": observation.ebay_account_id or existing_values[1],
             "title": observation.title or existing_values[2] or "",
@@ -540,7 +568,7 @@ def upsert_discovered_listing(
             "api_model": (
                 observation.api_model if observation.api_model != "unknown" else existing_values[10] or "unknown"
             ),
-            "remote_state": observation.remote_state,
+            "remote_state": remote_state,
         }
         raw_json = json.dumps(observation.raw or {}, ensure_ascii=False, sort_keys=True)
         api_seen = timestamp if observation.channel == "api" else None
@@ -961,7 +989,15 @@ def backfill_legacy_discovered_listings(
                 image_url=str(entry.get("imageUrl") or ""),
                 ebay_account_id=account_id,
                 api_model=str(entry.get("apiModel") or "unknown"),
-                remote_state="ended" if state == "ended_or_missing" else "active",
+                remote_state=(
+                    "ended"
+                    if state == "ended_or_missing"
+                    or (
+                        state == "EBAY_RESTRICTION_ACTIVE"
+                        and entry.get("restrictionSubstatus") == "removed"
+                    )
+                    else "active"
+                ),
                 force_conflict=state == "inconsistent",
                 raw=entry,
             ),

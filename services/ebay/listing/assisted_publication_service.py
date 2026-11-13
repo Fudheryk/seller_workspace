@@ -1033,6 +1033,15 @@ def confirm_listing_regeneration(
         )
         item_location = location_document.get("location", {}).get("address", {})
     try:
+        from projects.seller_workspace.services.ebay.listing_protection import (
+            assert_listings_writable,
+        )
+
+        assert_listings_writable(
+            stored.shop_id,
+            [regenerable.ebay_id],
+            database=database,
+        )
         apply_listing_content_revision(
             api_model=regenerable.api_model,
             ebay_id=regenerable.ebay_id,

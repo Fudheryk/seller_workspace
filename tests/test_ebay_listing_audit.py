@@ -288,6 +288,10 @@ def test_api_audit_is_persisted_in_unified_repository(monkeypatch, tmp_path):
                 "444", "EBAY_DE", "", "trading", "EBAY_RESTRICTION_ACTIVE",
                 restriction_substatus="removed",
             ),
+            audit.SellerListingAuditEntry(
+                "555", "EBAY_FR", "", "trading", "EBAY_RESTRICTION_ACTIVE",
+                restriction_substatus="correctable",
+            ),
         ),
     )
 
@@ -295,7 +299,7 @@ def test_api_audit_is_persisted_in_unified_repository(monkeypatch, tmp_path):
         result, observed_at=int(time.time()), database=database
     )
 
-    assert len(persisted) == 4
+    assert len(persisted) == 5
     known = get_discovered_listing(1, "111", database=database)
     assert known.product_id == 42
     assert known.link_status == "linked"
@@ -303,6 +307,18 @@ def test_api_audit_is_persisted_in_unified_repository(monkeypatch, tmp_path):
     assert known.current_price == "29.90"
     assert known.ebay_account_id == 7
     assert get_discovered_listing(1, "222", database=database).link_status == "untracked"
+    removed = get_discovered_listing(1, "444", database=database)
+    assert removed is not None
+    assert removed.remote_state == "ended"
+    correctable = get_discovered_listing(1, "555", database=database)
+    assert correctable is not None
+    assert correctable.remote_state == "active"
+    correctable_protection = get_listing_protection(1, "555", database=database)
+    assert correctable_protection is not None
+    assert correctable_protection.reason == POLICY_VIOLATION
+    protection = get_listing_protection(1, "444", database=database)
+    assert protection is not None
+    assert protection.reason == POLICY_VIOLATION
     assert get_discovered_listing(1, "333", database=database) is None
     assert get_discovered_listing(1, "444", database=database) is not None
     assert get_listing_protection(1, "333", database=database).reason == REMOTE_ENDED

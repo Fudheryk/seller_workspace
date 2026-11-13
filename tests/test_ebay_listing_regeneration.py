@@ -101,6 +101,52 @@ def test_resolve_uses_first_attached_supplier_and_live_listing(tmp_path):
     assert resolved.category_id == "259090"
 
 
+
+def test_regeneration_refuses_ended_or_protected_listing(tmp_path):
+    database = _shop_db(tmp_path)
+
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "UPDATE ebayDiscoveredListings SET remoteState='ended' WHERE shopId=1 AND ebayId=?",
+            ("398339327597",),
+        )
+
+    try:
+        resolve_listing_for_regeneration(
+            1, "398339327597", database=database, trading_client=FakeLive()
+        )
+        raise AssertionError("expected ListingContractError")
+    except ListingContractError as exc:
+        assert "regeneration is blocked" in str(exc)
+
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "UPDATE ebayDiscoveredListings SET remoteState='active' WHERE shopId=1 AND ebayId=?",
+            ("398339327597",),
+        )
+
+    from projects.seller_workspace.services.ebay.listing_protection import (
+        POLICY_VIOLATION,
+        protect_listing,
+    )
+
+    protect_listing(
+        1,
+        "398339327597",
+        POLICY_VIOLATION,
+        source="test",
+        details={"restrictionSubstatus": "removed", "adminEnded": True},
+        database=database,
+    )
+
+    try:
+        resolve_listing_for_regeneration(
+            1, "398339327597", database=database, trading_client=FakeLive()
+        )
+        raise AssertionError("expected ListingContractError")
+    except ListingContractError as exc:
+        assert "regeneration is blocked" in str(exc)
+
 def test_resolve_without_supplier_is_refused(tmp_path):
     database = _shop_db(tmp_path)
     with sqlite3.connect(database) as conn:

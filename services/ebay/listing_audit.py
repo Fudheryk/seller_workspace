@@ -30,6 +30,7 @@ from projects.seller_workspace.services.ebay.listing_routes import (
 )
 from projects.seller_workspace.services.ebay.listing_protection import REMOTE_ENDED, shop_platform_marketplace_id
 from projects.seller_workspace.services.ebay.service import get_shop_ebay_site_id
+from projects.seller_workspace.services.ebay.listing_start_time import remember_ebay_listing_start
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,7 @@ class SellerListingAuditEntry:
     administrative_checked: bool = False
     restriction_substatus: str = ""
     image_url: str = ""
+    start_time: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -383,6 +385,7 @@ def audit_shop_seller_listings(
                 listing.category_id,
                 listing.category_name,
                 image_url=listing.image_url,
+                start_time=str(getattr(listing, "start_time", "") or ""),
                 policy_id=str(getattr(listing, "policy_id", "") or ""),
                 policy_text=str(getattr(listing, "policy_text", "") or ""),
                 administrative_checked=direct_restriction,
@@ -548,6 +551,25 @@ def persist_seller_listing_audit(
         raise ListingContractError(f"shop {audit.shop_id} eBay account is not connected")
     persisted = []
     for entry in audit.entries:
+        if (
+            entry.start_time
+            and entry.marketplace_id
+            and entry.marketplace_id != "EBAY_UNKNOWN"
+            and entry.state not in {"missing_unconfirmed", "ended_or_missing", "inconsistent"}
+            and entry.restriction_substatus != "removed"
+        ):
+            remember_ebay_listing_start(
+                audit.shop_id,
+                entry.ebay_id,
+                entry.start_time,
+                source_api="GetMyeBaySelling",
+                source_field="Item.ListingDetails.StartTime",
+                marketplace_id=entry.marketplace_id,
+                listing_status="active",
+                retrieved_at=observed_at,
+                database=database,
+            )
+
         if entry.state == "missing_unconfirmed":
             persisted.append(
                 {
@@ -575,7 +597,9 @@ def persist_seller_listing_audit(
                     currency=entry.currency, current_price=entry.current_price,
                     category_name=entry.category_name, category_id=entry.category_id,
                     image_url=entry.image_url, ebay_account_id=connection.account_id,
-                    api_model=entry.api_model, remote_state="active", raw=entry.to_dict(),
+                    api_model=entry.api_model,
+                    remote_state=("ended" if entry.restriction_substatus == "removed" else "active"),
+                    raw=entry.to_dict(),
                 ), observed_at=observed_at, database=database,
             )
             value = listing.to_dict()

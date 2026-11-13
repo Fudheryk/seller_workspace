@@ -615,3 +615,137 @@ def test_existing_discovery_table_is_extended_for_listing_images(tmp_path):
             ).fetchall()
         }
     assert "imageUrl" in columns
+
+
+
+def test_api_audit_backfill_preserves_removed_restriction_state(tmp_path):
+    database = _database(tmp_path)
+    audit_payload = {
+        "entries": [
+            {
+                "ebayId": "444",
+                "marketplaceId": "EBAY_DE",
+                "apiModel": "trading",
+                "state": "EBAY_RESTRICTION_ACTIVE",
+                "restrictionSubstatus": "removed",
+            },
+            {
+                "ebayId": "555",
+                "marketplaceId": "EBAY_FR",
+                "apiModel": "trading",
+                "state": "EBAY_RESTRICTION_ACTIVE",
+                "restrictionSubstatus": "correctable",
+            },
+            {
+                "ebayId": "666",
+                "marketplaceId": "EBAY_DE",
+                "apiModel": "trading",
+                "state": "known",
+            },
+        ]
+    }
+
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            """
+            CREATE TABLE ebayShopEnrollmentDiscovery (
+                shopId INTEGER,
+                listingAuditJson TEXT,
+                lastCompletedAt INTEGER
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO ebayShopEnrollmentDiscovery VALUES (1, ?, 200)",
+            (json.dumps(audit_payload),),
+        )
+
+    for _ in range(2):
+        counts = backfill_legacy_discovered_listings(1, database=database)
+        assert counts["apiAudit"] == 3
+        assert get_discovered_listing(
+            1, "444", database=database
+        ).remote_state == "ended"
+        assert get_discovered_listing(
+            1, "555", database=database
+        ).remote_state == "active"
+        assert get_discovered_listing(
+            1, "666", database=database
+        ).remote_state == "active"
+
+
+
+def test_removed_policy_listing_cannot_be_reactivated_by_api_observation(tmp_path):
+    database = _database(tmp_path)
+
+    upsert_discovered_listing(
+        DiscoveredListingObservation(
+            1, "EBAY_DE", "111", "api",
+            title="Annonce supprimee",
+            remote_state="ended",
+        ),
+        database=database,
+    )
+
+    protect_listing(
+        1, "111", POLICY_VIOLATION,
+        source="seller_listing_audit",
+        details={
+            "restrictionSubstatus": "removed",
+            "adminEnded": True,
+        },
+        database=database,
+    )
+
+    upsert_discovered_listing(
+        DiscoveredListingObservation(
+            1, "EBAY_DE", "111", "api",
+            title="Ancienne observation active",
+            remote_state="active",
+        ),
+        database=database,
+    )
+
+    listing = get_discovered_listing(1, "111", database=database)
+    assert listing is not None
+    assert listing.remote_state == "ended"
+    assert listing.product_id == 42
+    assert listing.link_status == "linked"
+
+    with sqlite3.connect(database) as conn:
+        protection = conn.execute(
+            """
+            SELECT reason, detailsJson
+            FROM ebayListingProtections
+            WHERE shopId=1 AND ebayId='111'
+            """
+        ).fetchone()
+
+    assert protection is not None
+    assert protection[0] == POLICY_VIOLATION
+    assert json.loads(protection[1])["restrictionSubstatus"] == "removed"
+
+    upsert_discovered_listing(
+        DiscoveredListingObservation(
+            1, "EBAY_FR", "222", "api",
+            remote_state="ended",
+        ),
+        database=database,
+    )
+    protect_listing(
+        1, "222", POLICY_VIOLATION,
+        source="seller_listing_audit",
+        details={"restrictionSubstatus": "correctable"},
+        database=database,
+    )
+    upsert_discovered_listing(
+        DiscoveredListingObservation(
+            1, "EBAY_FR", "222", "api",
+            remote_state="active",
+        ),
+        database=database,
+    )
+
+    assert get_discovered_listing(
+        1, "222", database=database
+    ).remote_state == "active"

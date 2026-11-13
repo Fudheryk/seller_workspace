@@ -355,6 +355,10 @@ def get_blocked_listing_ids(
                 """,
                 (shop_id,),
             ).fetchone()
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc).lower():
+                raise
+        try:
             rows = conn.execute(
                 f"""
                 SELECT ebayId FROM ebayDiscoveredListings

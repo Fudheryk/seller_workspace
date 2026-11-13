@@ -578,6 +578,42 @@ def test_get_listing_administrative_status_detects_ebay_policy_removal():
     assert "Item.SellingStatus.AdminEnded" in selectors
 
 
+
+def test_get_listing_administrative_status_accepts_policy_failure_21920397():
+    root = ElementTree.Element("GetItemResponse", xmlns=NS)
+    ElementTree.SubElement(root, "Ack").text = "Failure"
+
+    error = ElementTree.SubElement(root, "Errors")
+    ElementTree.SubElement(error, "ErrorCode").text = "21920397"
+    ElementTree.SubElement(error, "LongMessage").text = (
+        "Cette annonce a ete supprimee pour non-conformite."
+    )
+
+    item = ElementTree.SubElement(root, "Item")
+    ElementTree.SubElement(item, "ItemID").text = "398362571020"
+    selling = ElementTree.SubElement(item, "SellingStatus")
+    ElementTree.SubElement(selling, "ListingStatus").text = "Completed"
+
+    session = FakeSession([
+        FakeResponse(
+            ElementTree.tostring(
+                root, encoding="utf-8", xml_declaration=True
+            )
+        )
+    ])
+    client = EbayClient(
+        EbayConfig(site_id=77, access_token="token"),
+        session=session,
+    )
+
+    status = client.get_listing_administrative_status("398362571020")
+
+    assert status.item_id == "398362571020"
+    assert status.admin_ended is True
+    assert status.listing_status == "Completed"
+    assert status.policy_error_code == "21920397"
+    assert "non-conformite" in status.policy_text
+
 def test_get_administratively_ended_listings_uses_one_bulk_seller_call():
     session = FakeSession([FakeResponse(admin_ended_list_response())])
     client = EbayClient(EbayConfig(site_id=77, access_token="token"), session=session)
