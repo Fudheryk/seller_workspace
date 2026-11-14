@@ -2,7 +2,9 @@ from __future__ import annotations
 from projects.seller_workspace.core.database import connect_database
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
+import time
 
 from projects.seller_workspace.core.database import DATABASE, sqlite3
 from projects.seller_workspace.services.ebay.accounts import get_shop_connection, get_valid_access_token
@@ -111,6 +113,7 @@ def remove_shop_listings(
         )
 
     ended = []
+    confirmed_ends: dict[str, dict] = {}
     calls = 0
     for marketplace_id, grouped_ids in trading.items():
         try:
@@ -123,6 +126,11 @@ def remove_shop_listings(
             errors.update({item_id: str(exc) for item_id in grouped_ids})
             continue
         ended.extend(partial.ended_item_ids)
+        for item_id, ended_at in getattr(partial, "ended_at", {}).items():
+            confirmed_ends[str(item_id)] = {
+                "endTime": str(ended_at),
+                "endSource": "trading.EndItems.EndTime",
+            }
         errors.update(partial.errors)
         calls += partial.calls
 
@@ -134,9 +142,20 @@ def remove_shop_listings(
             errors[item_id] = str(exc)
             continue
         ended.append(item_id)
+        confirmed_ends[item_id] = {
+            "endAt": int(time.time()),
+            "endSource": "inventory.deleteOffer.success",
+        }
         calls += 1
 
-    _record_local_removals(shop_id, ended, reason, database, operator_comment=comment)
+    _record_local_removals(
+        shop_id,
+        ended,
+        reason,
+        database,
+        operator_comment=comment,
+        confirmed_ends=confirmed_ends,
+    )
     return ListingRemovalResult(tuple(ended), errors, calls)
 
 
@@ -154,9 +173,25 @@ def _removal_marketplace(marketplace_id: str, currency: str) -> str:
 
 
 def _record_local_removals(
-    shop_id: int, item_ids: list[str], reason: str, database, *, operator_comment: str = ""
+    shop_id: int,
+    item_ids: list[str],
+    reason: str,
+    database,
+    *,
+    operator_comment: str = "",
+    confirmed_ends: dict[str, dict] | None = None,
 ) -> None:
+    confirmed_ends = confirmed_ends or {}
     for item_id in item_ids:
+        end_evidence = _confirmed_end_evidence(
+            confirmed_ends.get(str(item_id)), fallback_at=int(time.time())
+        )
+        history_details = {
+            "operatorComment": operator_comment,
+            "endConfirmed": True,
+            "endSource": end_evidence["endSource"],
+            "endTime": end_evidence["endTime"],
+        }
         archive_listing(
             shop_id,
             item_id,
@@ -173,7 +208,8 @@ def _record_local_removals(
                 "Incorrect": "Incorrect price or information",
                 "LostOrBroken": "Items are lost or broken",
             }.get(reason, reason),
-            details={"operatorComment": operator_comment} if operator_comment else {},
+            occurred_at=end_evidence["endAt"],
+            details=history_details,
             database=database,
         )
         cleanup = purge_ended_listing_references(shop_id, item_id, database=database)
@@ -197,6 +233,37 @@ def _record_local_removals(
                 "ebayEndingReason": ENDING_REASON_TO_EBAY[reason],
                 "history": history,
                 "operatorComment": operator_comment,
+                "endConfirmed": True,
+                "endSource": end_evidence["endSource"],
+                "endTime": end_evidence["endTime"],
             },
+            created_at=end_evidence["endAt"],
             database=database,
         )
+
+
+def _confirmed_end_evidence(raw: dict | None, *, fallback_at: int) -> dict:
+    """Normalize a successful end response into durable lifecycle evidence."""
+
+    evidence = raw if isinstance(raw, dict) else {}
+    source = str(evidence.get("endSource") or "successful_end_workflow")
+    raw_time = str(evidence.get("endTime") or "").strip()
+    end_at = evidence.get("endAt")
+    if raw_time:
+        try:
+            parsed = datetime.fromisoformat(raw_time.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                raise ValueError("timezone is required")
+            end_at = int(parsed.timestamp())
+            raw_time = parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        except (TypeError, ValueError):
+            raw_time = ""
+    try:
+        end_at = int(end_at)
+    except (TypeError, ValueError):
+        end_at = int(fallback_at)
+    if not raw_time:
+        raw_time = datetime.fromtimestamp(end_at, timezone.utc).isoformat().replace(
+            "+00:00", "Z"
+        )
+    return {"endAt": end_at, "endTime": raw_time, "endSource": source}

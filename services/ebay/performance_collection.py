@@ -462,6 +462,12 @@ def store_traffic_report(
     updated: int,
     database: str | Path = DATABASE,
 ) -> int:
+    """Compatibility helper for unit fixtures; runtime collectors do not call it.
+
+    It deliberately parses already-supplied payloads only. All API collection
+    paths must pass through ``traffic_report_batch_evidence`` before storage.
+    """
+
     rows = parse_traffic_report(payload)
     for row in rows:
         for metric in TRAFFIC_METRICS.values():
@@ -842,6 +848,115 @@ def parse_traffic_report(payload: dict) -> list[dict]:
     return parsed
 
 
+def traffic_report_batch_evidence(
+    payload: dict,
+    marketplace_id: str,
+    day: str,
+    requested_ids: list[str] | tuple[str, ...],
+) -> dict:
+    """Validate one Analytics lot without interpreting an omission as zero.
+
+    ``accepted`` means the payload is safe to store as observed/missing.
+    ``inferenceEligible`` is intentionally stricter and remains false until
+    eBay's omission semantics have been independently validated (G-H2).
+    """
+
+    requested = [str(item_id) for item_id in requested_ids]
+    requested_set = set(requested)
+    echoed = str(payload.get("marketplaceId") or payload.get("marketplace_id") or "")
+    window_matches = traffic_report_matches_requested_day(payload, marketplace_id, day)
+    final = traffic_report_is_final(payload, marketplace_id, day)
+    header = payload.get("header") if isinstance(payload, dict) else None
+    metric_nodes = header.get("metrics") if isinstance(header, dict) else None
+    header_keys = [
+        str(node.get("key") or "")
+        for node in (metric_nodes or [])
+        if isinstance(node, dict)
+    ]
+    expected_keys = set(TRAFFIC_METRICS)
+    missing_metrics = sorted(expected_keys - set(header_keys))
+
+    returned_sequence = []
+    partial_fields = 0
+    for record in (payload.get("records") or []) if isinstance(payload, dict) else []:
+        if not isinstance(record, dict):
+            continue
+        dimensions = record.get("dimensionValues") or []
+        item_id = (
+            str(dimensions[0].get("value") or "").strip()
+            if dimensions and isinstance(dimensions[0], dict)
+            else ""
+        )
+        if not item_id:
+            continue
+        returned_sequence.append(item_id)
+        values = record.get("metricValues") or []
+        for index, key in enumerate(header_keys):
+            if key not in expected_keys:
+                continue
+            node = values[index] if index < len(values) else None
+            if not isinstance(node, dict) or (
+                node.get("applicable") is not False and node.get("value") is None
+            ):
+                partial_fields += 1
+
+    counts: dict[str, int] = {}
+    for item_id in returned_sequence:
+        counts[item_id] = counts.get(item_id, 0) + 1
+    duplicates = sorted(item_id for item_id, count in counts.items() if count > 1)
+    returned = set(returned_sequence)
+    unexpected = sorted(returned - requested_set)
+    absent = sorted(requested_set - returned)
+    marketplace_matches = not echoed or echoed == marketplace_id
+    accepted = bool(
+        window_matches
+        and final
+        and marketplace_matches
+        and not duplicates
+        and not unexpected
+    )
+    if not final:
+        reason = "report_open"
+    elif not window_matches:
+        reason = "range_mismatch"
+    elif not marketplace_matches:
+        reason = "marketplace_mismatch"
+    elif duplicates:
+        reason = "duplicate_listing"
+    elif unexpected:
+        reason = "unexpected_listing"
+    elif missing_metrics or partial_fields:
+        reason = "partial_metrics"
+    elif absent:
+        reason = "listing_omissions_unverified"
+    else:
+        reason = "structurally_complete"
+    parsed_rows = parse_traffic_report(payload) if accepted else []
+    unknown_cells = len(absent) * len(TRAFFIC_METRICS)
+    unknown_cells += sum(
+        quality != OBSERVED
+        for row in parsed_rows
+        for quality, _value in (row[metric] for metric in TRAFFIC_METRICS.values())
+    )
+    return {
+        "accepted": accepted,
+        "inferenceEligible": False,
+        "reason": reason,
+        "requested": len(requested_set),
+        "returned": len(returned),
+        "absent": absent,
+        "unexpected": unexpected,
+        "duplicates": duplicates,
+        "missingMetrics": missing_metrics,
+        "partialFields": partial_fields,
+        "unknownCells": unknown_cells,
+        "windowMatches": window_matches,
+        "final": final,
+        "marketplaceMatches": marketplace_matches,
+        "rows": parsed_rows,
+    }
+
+
 def parse_order_lines(order: dict, fallback_day: str = "") -> list[dict]:
     """Keep the sale. Money and quantity change only when the payload says so.
 
@@ -1142,6 +1257,7 @@ EXISTENCE_REASON_BEFORE_START = "BEFORE_START_TIME"
 EXISTENCE_REASON_AFTER_CONFIRMED_END = "AFTER_CONFIRMED_END"
 EXISTENCE_REASON_TRAFFIC = "TRAFFIC_PROVES_ONLINE"
 EXISTENCE_REASON_NO_DATED_EVIDENCE = "NO_DATED_EXISTENCE_EVIDENCE"
+EXISTENCE_REASON_BETWEEN_CYCLES = "BETWEEN_CONFIRMED_LIFECYCLES"
 
 TRAFFIC_QUALIFICATION_RULE_VERSION = "h2-v1"
 TRAFFIC_UNKNOWN = "unknown"
@@ -1151,6 +1267,138 @@ TRAFFIC_INFERRED_ZERO = "inferred_zero"
 # visible and testable without allowing a collection path to opt in by accident.
 TRAFFIC_INFERRED_ZERO_ENABLED = False
 INFERABLE_TRAFFIC_METRICS = frozenset(TRAFFIC_METRICS.values())
+TRAFFIC_COLLECTED_STATUSES = frozenset({"pilot", "validated", "bounded", "unconfirmed"})
+TRAFFIC_DAY_OBSERVED = "observed"
+TRAFFIC_DAY_INFERRED_ZERO = "inferred_zero"
+TRAFFIC_DAY_COLLECTED_UNKNOWN = "collected_unknown"
+TRAFFIC_DAY_NOT_COLLECTED = "not_collected"
+
+
+def classify_traffic_day(metric_qualities, collection_status: str) -> str:
+    """Classify collection separately from the numeric value of a day.
+
+    A successful collection with no explicit value remains unknown while
+    G-H2 is closed. A partial/open report is not promoted to a collected day.
+    This helper is deliberately read-only: it never manufactures a metric.
+    """
+
+    qualities = {str(quality or "") for quality in metric_qualities}
+    if OBSERVED in qualities:
+        return TRAFFIC_DAY_OBSERVED
+    if TRAFFIC_INFERRED_ZERO in qualities:
+        return TRAFFIC_DAY_INFERRED_ZERO
+    if str(collection_status or "") in TRAFFIC_COLLECTED_STATUSES:
+        return TRAFFIC_DAY_COLLECTED_UNKNOWN
+    return TRAFFIC_DAY_NOT_COLLECTED
+
+
+def simulate_inferred_zero_candidates(
+    shop_id: int,
+    start_day: str,
+    end_day: str,
+    *,
+    database: str | Path = DATABASE,
+    example_limit: int = 100,
+) -> dict:
+    """Report historical missing traffic cells without modifying the database.
+
+    Existing traffic-day rows do not preserve whether each missing cell came
+    from an omitted listing or a partial record. Consequently every structural
+    candidate remains blocked, even for a historically ``validated`` day.
+    """
+
+    _first, _last, days = _period_bounds(start_day, end_day)
+    shop = int(shop_id)
+    with connect_database(database) as conn:
+        eligible_by_day = _listings_eligible_for_days(conn, shop, days)
+        statuses = {
+            (str(marketplace_id), str(day)): str(status or "")
+            for marketplace_id, day, status in _optional_rows(
+                conn,
+                """SELECT marketplaceId, day, status
+                   FROM ebayListingTrafficDays
+                   WHERE shopId=? AND day>=? AND day<=?""",
+                (shop, days[0], days[-1]),
+            )
+        }
+        stored = {
+            (str(ebay_id), str(day), str(metric)): str(quality or "")
+            for ebay_id, day, metric, quality in _optional_rows(
+                conn,
+                """SELECT ebayId, day, metric, quality
+                   FROM ebayListingDailyMetricsVertical
+                   WHERE shopId=? AND day>=? AND day<=?
+                     AND metric IN (
+                       'impressions','total_impressions','views',
+                       'impressions_search','impressions_store','views_direct',
+                       'views_off_ebay','views_other_ebay','views_search','views_store'
+                     )""",
+                (shop, days[0], days[-1]),
+            )
+        }
+
+    summaries: dict[tuple[str, str], dict] = {}
+    listing_ids: set[str] = set()
+    examples = []
+    structural_cells = 0
+    for day in days:
+        for listing in eligible_by_day.get(day, []):
+            if listing.get("existenceState") != ONLINE_PROVEN or listing.get("restrictedOnDay"):
+                continue
+            item_id = str(listing["ebayId"])
+            marketplace_id = str(listing["marketplaceId"])
+            status = statuses.get((marketplace_id, day), "")
+            if status != "validated":
+                continue
+            for metric in sorted(INFERABLE_TRAFFIC_METRICS):
+                quality = stored.get((item_id, day, metric), "")
+                if quality == OBSERVED:
+                    continue
+                structural_cells += 1
+                listing_ids.add(item_id)
+                key = (marketplace_id, metric)
+                summary = summaries.setdefault(key, {
+                    "marketplaceId": marketplace_id,
+                    "metric": metric,
+                    "cells": 0,
+                    "listings": set(),
+                })
+                summary["cells"] += 1
+                summary["listings"].add(item_id)
+                if len(examples) < max(0, int(example_limit)):
+                    examples.append({
+                        "ebayId": item_id,
+                        "marketplaceId": marketplace_id,
+                        "day": day,
+                        "metric": metric,
+                        "status": status,
+                        "storedQuality": quality or "absent",
+                        "path": "daily_validated_legacy",
+                        "blockedBy": [
+                            "omission_semantics_unproven",
+                            "per_listing_omission_provenance_unavailable",
+                        ],
+                    })
+    by_metric = []
+    for summary in sorted(summaries.values(), key=lambda item: (item["marketplaceId"], item["metric"])):
+        by_metric.append({
+            **summary,
+            "listings": len(summary["listings"]),
+        })
+    return {
+        "shopId": shop,
+        "startDay": days[0],
+        "endDay": days[-1],
+        "mode": "read_only_simulation",
+        "gate": "NO_GO",
+        "structuralCandidateCells": structural_cells,
+        "structuralCandidateListings": len(listing_ids),
+        "writeEligibleCells": 0,
+        "reason": "eBay omission semantics and legacy per-listing omission provenance are unproven",
+        "byMarketplaceMetric": by_metric,
+        "examples": examples,
+        "truncated": structural_cells > len(examples),
+    }
 
 
 def listing_existence_evidence_on_day(
@@ -1179,7 +1427,7 @@ def listing_existence_evidence_on_day(
             "source": "marketplace_timezone_missing",
         }
     day_start, day_end = local_day_bounds(date.fromisoformat(day), zone_name)
-    if ended_at is not None and end_confirmed and ended_at < day_start:
+    if ended_at is not None and end_confirmed and ended_at <= day_start:
         return {
             "state": NOT_ONLINE,
             "reason": EXISTENCE_REASON_AFTER_CONFIRMED_END,
@@ -1238,6 +1486,126 @@ def listing_existence_on_day(
     )["state"]
 
 
+def listing_lifecycle_evidence_on_day(
+    day: str,
+    marketplace_id: str,
+    *,
+    start_events: list[dict] | tuple[dict, ...],
+    end_events: list[dict] | tuple[dict, ...],
+    first_observed_traffic_day: str | None = None,
+) -> dict:
+    """Resolve one day against all confirmed lifecycle events for a listing.
+
+    Repeated start evidence inside an open lifecycle is corroboration, not a
+    relist. A confirmed end closes the lifecycle; only a later confirmed start
+    opens another one. This allows historical days to survive the current
+    listing projection without inventing a cycle from local discovery.
+    """
+
+    zone_name = marketplace_time_zone(marketplace_id)
+    if not zone_name:
+        return listing_existence_evidence_on_day(
+            day,
+            marketplace_id,
+            published_at=None,
+            ended_at=None,
+            first_observed_traffic_day=first_observed_traffic_day,
+        )
+    day_start, day_end = local_day_bounds(date.fromisoformat(day), zone_name)
+    events = []
+    for raw in start_events or ():
+        moment = _utc_moment(raw.get("at")) if isinstance(raw, dict) else None
+        if moment is not None:
+            events.append((moment, 1, "start", str(raw.get("source") or "confirmed_start")))
+    for raw in end_events or ():
+        moment = _utc_moment(raw.get("at")) if isinstance(raw, dict) else None
+        if moment is not None and bool(raw.get("confirmed", True)):
+            events.append((moment, 0, "end", str(raw.get("source") or "confirmed_end")))
+    events.sort(key=lambda item: (item[0], item[1]))
+
+    intervals = []
+    opened = None
+    for moment, _order, kind, source in events:
+        if kind == "start":
+            if opened is None:
+                opened = (moment, source)
+            continue
+        if opened is not None and moment >= opened[0]:
+            intervals.append((opened[0], moment, opened[1], source))
+            opened = None
+    if opened is not None:
+        intervals.append((opened[0], None, opened[1], ""))
+
+    for started_at, ended_at, start_source, _end_source in intervals:
+        if started_at < day_end and (ended_at is None or ended_at > day_start):
+            return {
+                "state": ONLINE_PROVEN,
+                "reason": EXISTENCE_REASON_STARTED,
+                "source": start_source,
+            }
+    starts = [item[0] for item in events if item[2] == "start"]
+    confirmed_ends = [item for item in events if item[2] == "end"]
+    if starts and day_end <= min(starts):
+        return {
+            "state": NOT_ONLINE,
+            "reason": EXISTENCE_REASON_BEFORE_START,
+            "source": next(item[3] for item in events if item[2] == "start" and item[0] == min(starts)),
+        }
+    starts_before_day = [moment for moment in starts if moment < day_start]
+    ends_before_day = [item for item in confirmed_ends if item[0] < day_start]
+    starts_after_last_end = []
+    if ends_before_day:
+        last_end = max(ends_before_day, key=lambda item: item[0])
+        starts_after_last_end = [moment for moment in starts if last_end[0] < moment < day_end]
+        if not starts_after_last_end:
+            later_starts = [moment for moment in starts if moment >= day_end]
+            return {
+                "state": NOT_ONLINE,
+                "reason": (
+                    EXISTENCE_REASON_BETWEEN_CYCLES
+                    if later_starts and starts_before_day
+                    else EXISTENCE_REASON_AFTER_CONFIRMED_END
+                ),
+                "source": last_end[3],
+            }
+    if first_observed_traffic_day and first_observed_traffic_day <= day:
+        return {
+            "state": ONLINE_PROVEN,
+            "reason": EXISTENCE_REASON_TRAFFIC,
+            "source": "observed_traffic",
+        }
+    return {
+        "state": EXISTENCE_UNPROVEN,
+        "reason": EXISTENCE_REASON_NO_DATED_EVIDENCE,
+        "source": "",
+    }
+
+
+def listing_restriction_evidence_on_day(
+    day: str,
+    marketplace_id: str,
+    episodes: list[dict] | tuple[dict, ...],
+) -> dict:
+    """Return restriction evidence separately from listing existence."""
+
+    zone_name = marketplace_time_zone(marketplace_id)
+    if not zone_name:
+        return {"restricted": False, "source": "", "substatus": ""}
+    day_start, day_end = local_day_bounds(date.fromisoformat(day), zone_name)
+    for episode in episodes or ():
+        started = _utc_moment(episode.get("startedAt"))
+        cleared = _utc_moment(episode.get("clearedAt"))
+        if started is None:
+            continue
+        if started < day_end and (cleared is None or cleared > day_start):
+            return {
+                "restricted": True,
+                "source": str(episode.get("source") or "listing_policy_violation_detected"),
+                "substatus": str(episode.get("substatus") or "correctable"),
+            }
+    return {"restricted": False, "source": "", "substatus": ""}
+
+
 def qualify_traffic_metric(
     metric: str,
     *,
@@ -1250,6 +1618,7 @@ def qualify_traffic_metric(
     existence_state: str,
     collection_error: bool = False,
     rate_limited: bool = False,
+    omission_semantics_proven: bool = False,
     allow_inferred_zero: bool = TRAFFIC_INFERRED_ZERO_ENABLED,
 ) -> dict:
     """Classify one traffic value without persisting or inventing activity.
@@ -1275,6 +1644,7 @@ def qualify_traffic_metric(
         civil_day_complete,
         report_final,
         all_batches_succeeded,
+        omission_semantics_proven,
         existence_state == ONLINE_PROVEN,
         not collection_error,
         not rate_limited,
@@ -1894,6 +2264,12 @@ def _listing_eligibility_context(conn, shop_id: int) -> tuple[dict, dict, dict]:
         # seller can interpret. Expose the last commercial price instead.
         item["ebayPrice"] = historical_price if historical_price is not None else None
     ends: dict[str, datetime] = {}
+    lifecycle_start_events: dict[str, list[dict]] = {}
+    lifecycle_end_events: dict[str, list[dict]] = {}
+
+    def add_lifecycle_event(target: dict[str, list[dict]], item_id: str, event: dict) -> None:
+        target.setdefault(item_id, []).append(event)
+
     for ebay_id, title, market, state, occurred in _optional_rows(
         conn,
         """
@@ -1910,6 +2286,15 @@ def _listing_eligibility_context(conn, shop_id: int) -> tuple[dict, dict, dict]:
             previous = ends.get(key)
             if previous is None or moment < previous:
                 ends[key] = moment
+            add_lifecycle_event(
+                lifecycle_end_events,
+                key,
+                {
+                    "at": moment,
+                    "source": "listing_history.manual_ended",
+                    "confirmed": True,
+                },
+            )
         if key in catalog or str(market or "") in {"", "EBAY_UNKNOWN"}:
             continue
         if str(state or "") not in {"manual_ended", "restricted"}:
@@ -1927,21 +2312,36 @@ def _listing_eligibility_context(conn, shop_id: int) -> tuple[dict, dict, dict]:
             "ebayPrice": None,
             "ebayCurrency": "",
         }
-    for ebay_id, created in _optional_rows(
+    for ebay_id, created, details_json in _optional_rows(
         conn,
         """
-        SELECT subjectId, MIN(created) FROM ebayActivityEvents
-        WHERE shopId=? AND action='listing_ended_by_seller' GROUP BY subjectId
+        SELECT subjectId, created, detailsJson FROM ebayActivityEvents
+        WHERE shopId=? AND action='listing_ended_by_seller'
         """,
         (int(shop_id),),
     ):
-        moment = _utc_moment(created)
+        try:
+            end_details = json.loads(details_json or "{}")
+        except (TypeError, json.JSONDecodeError):
+            end_details = {}
+        moment = _utc_moment(end_details.get("endTime")) or _utc_moment(created)
         key = str(ebay_id or "")
         if not key or key not in catalog or moment is None:
             continue
         previous = ends.get(key)
         if previous is None or moment < previous:
             ends[key] = moment
+        add_lifecycle_event(
+            lifecycle_end_events,
+            key,
+            {
+                "at": moment,
+                "source": str(
+                    end_details.get("endSource") or "listing_ended_by_seller"
+                ),
+                "confirmed": bool(end_details.get("endConfirmed", True)),
+            },
+        )
     starts: dict[str, datetime] = {}
 
     def keep_lifecycle_start(item_id: str, moment: datetime) -> None:
@@ -1972,6 +2372,11 @@ def _listing_eligibility_context(conn, shop_id: int) -> tuple[dict, dict, dict]:
         item = catalog.get(str(ebay_id))
         if moment is None or item is None or str(marketplace_id or "") != item["marketplaceId"]:
             continue
+        add_lifecycle_event(
+            lifecycle_start_events,
+            str(ebay_id),
+            {"at": moment, "source": "ebayListingStartTimes.StartTime"},
+        )
         keep_lifecycle_start(str(ebay_id), moment)
     for created, marketplace_id, details in _optional_rows(
         conn,
@@ -1989,6 +2394,11 @@ def _listing_eligibility_context(conn, shop_id: int) -> tuple[dict, dict, dict]:
         moment = _utc_moment(created)
         if item is None or moment is None or str(marketplace_id or "") != item["marketplaceId"]:
             continue
+        add_lifecycle_event(
+            lifecycle_start_events,
+            item_id,
+            {"at": moment, "source": "activity.published"},
+        )
         keep_lifecycle_start(item_id, moment)
     for ebay_id, marketplace_id, published_at in _optional_rows(
         conn,
@@ -2004,7 +2414,75 @@ def _listing_eligibility_context(conn, shop_id: int) -> tuple[dict, dict, dict]:
         moment = _utc_moment(published_at)
         if item is None or moment is None or str(marketplace_id or "") != item["marketplaceId"]:
             continue
+        add_lifecycle_event(
+            lifecycle_start_events,
+            str(ebay_id),
+            {"at": moment, "source": "pending_offer.publishedAt"},
+        )
         keep_lifecycle_start(str(ebay_id), moment)
+
+    restriction_episodes: dict[str, dict[int, dict]] = {}
+    for ebay_id, created, details_json in _optional_rows(
+        conn,
+        """SELECT subjectId, created, detailsJson FROM ebayActivityEvents
+           WHERE shopId=? AND action='listing_policy_violation_detected'""",
+        (int(shop_id),),
+    ):
+        key = str(ebay_id or "")
+        if key not in catalog:
+            continue
+        try:
+            details = json.loads(details_json or "{}")
+        except (TypeError, json.JSONDecodeError):
+            details = {}
+        try:
+            started_at = int(details.get("firstDetectedAt") or created)
+        except (TypeError, ValueError):
+            continue
+        restriction_episodes.setdefault(key, {})[started_at] = {
+            "startedAt": started_at,
+            "clearedAt": None,
+            "source": "listing_policy_violation_detected",
+            "substatus": str(details.get("restrictionSubstatus") or "correctable"),
+        }
+    for ebay_id, created, details_json in _optional_rows(
+        conn,
+        """SELECT subjectId, created, detailsJson FROM ebayActivityEvents
+           WHERE shopId=? AND action='ebay_restriction_cleared'""",
+        (int(shop_id),),
+    ):
+        key = str(ebay_id or "")
+        if key not in catalog:
+            continue
+        try:
+            details = json.loads(details_json or "{}")
+            started_at = int(details.get("episodeStartedAt") or 0)
+            cleared_at = int(created)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            continue
+        if started_at <= 0:
+            continue
+        episode = restriction_episodes.setdefault(key, {}).setdefault(
+            started_at,
+            {
+                "startedAt": started_at,
+                "source": "restriction_history",
+                "substatus": "correctable",
+            },
+        )
+        episode["clearedAt"] = cleared_at
+
+    for item_id, item in catalog.items():
+        item["lifecycleStartEvents"] = sorted(
+            lifecycle_start_events.get(item_id, []), key=lambda event: event["at"]
+        )
+        item["lifecycleEndEvents"] = sorted(
+            lifecycle_end_events.get(item_id, []), key=lambda event: event["at"]
+        )
+        item["restrictionEpisodes"] = sorted(
+            restriction_episodes.get(item_id, {}).values(),
+            key=lambda episode: int(episode.get("startedAt") or 0),
+        )
     return catalog, ends, starts
 
 
@@ -2154,20 +2632,37 @@ def _eligible_from_context(
         if item["fromHistory"] and proven is None and item["ebayId"] not in recorded:
             continue
         ended = None if item["active"] else ends.get(item["ebayId"])
-        existence = listing_existence_on_day(
+        evidence = listing_lifecycle_evidence_on_day(
             day,
             item["marketplaceId"],
-            published_at=proven,
-            ended_at=ended,
+            start_events=(
+                item.get("lifecycleStartEvents")
+                or ([{"at": proven, "source": "confirmed_start"}] if proven else [])
+            ),
+            end_events=(
+                item.get("lifecycleEndEvents")
+                or (
+                    [{"at": ended, "source": "confirmed_end", "confirmed": True}]
+                    if ended else []
+                )
+            ),
             first_observed_traffic_day=first_observed.get(item["ebayId"]),
         )
+        existence = evidence["state"]
         if existence == NOT_ONLINE:
             continue
+        restriction = listing_restriction_evidence_on_day(
+            day, item["marketplaceId"], item.get("restrictionEpisodes") or []
+        )
         chosen.append({
             **item,
             "listedAt": 0 if proven is None else int(proven.timestamp()),
             "existenceState": existence,
+            "existenceReason": evidence["reason"],
+            "existenceSource": evidence["source"],
             "existed": existence == ONLINE_PROVEN,
+            "restrictedOnDay": restriction["restricted"],
+            "restrictionSubstatusOnDay": restriction["substatus"],
         })
     chosen.sort(key=lambda item: (item["marketplaceId"], item["ebayId"]))
     return chosen
@@ -2880,6 +3375,60 @@ def _score_window_records(
     restrictions = restrictions or {}
     for entry in catalog.values():
         item_id = str(entry["ebayId"])
+        eligible_days = [day for day in score_days if (item_id, day) in eligibility]
+        traffic_day_states = {
+            day: classify_traffic_day(
+                (
+                    metrics.get((item_id, day, IMPRESSIONS), (None, ""))[1],
+                    metrics.get((item_id, day, TOTAL_IMPRESSIONS), (None, ""))[1],
+                    metrics.get((item_id, day, VIEWS), (None, ""))[1],
+                ),
+                traffic_readings.get((str(entry["marketplaceId"]), day), ""),
+            )
+            for day in eligible_days
+        }
+        traffic_day_counts = {
+            "trafficObservedDays": sum(
+                state == TRAFFIC_DAY_OBSERVED for state in traffic_day_states.values()
+            ),
+            "trafficInferredZeroDays": sum(
+                state == TRAFFIC_DAY_INFERRED_ZERO for state in traffic_day_states.values()
+            ),
+            "trafficCollectedUnknownDays": sum(
+                state == TRAFFIC_DAY_COLLECTED_UNKNOWN for state in traffic_day_states.values()
+            ),
+            "trafficNotCollectedDays": sum(
+                state == TRAFFIC_DAY_NOT_COLLECTED for state in traffic_day_states.values()
+            ),
+        }
+        proven_start = starts.get(item_id)
+        zone_name = marketplace_time_zone(str(entry["marketplaceId"]))
+        publication_day = (
+            proven_start.astimezone(ZoneInfo(zone_name)).date()
+            if proven_start is not None and zone_name else None
+        )
+        end_existence = listing_existence_on_day(
+            end_day.isoformat(),
+            str(entry["marketplaceId"]),
+            published_at=proven_start,
+            ended_at=None,
+        )
+        listing_age_days = (
+            max(0, (end_day - publication_day).days + 1)
+            if publication_day is not None and end_existence == ONLINE_PROVEN
+            else None
+        )
+        collected_days = (
+            traffic_day_counts["trafficObservedDays"]
+            + traffic_day_counts["trafficInferredZeroDays"]
+            + traffic_day_counts["trafficCollectedUnknownDays"]
+        )
+        counter_base = {
+            **traffic_day_counts,
+            "listingAgeDays": listing_age_days,
+            "collectedDays": collected_days,
+            "eligibleDays": len(eligible_days),
+        }
         restriction = restrictions.get(item_id)
         if restriction is not None:
             detected_at = int(restriction.get("firstDetectedAt") or 0)
@@ -2898,9 +3447,10 @@ def _score_window_records(
                 "restrictionSubstatus": str(restriction.get("restrictionSubstatus") or "correctable"),
                 "restrictionClearanceCandidate": clearance_candidate,
                 "windowDaysUsed": 0,
+                "analyzedDays": 0,
+                **counter_base,
             })
             continue
-        eligible_days = [day for day in score_days if (item_id, day) in eligibility]
         observed_days = [
             day for day in eligible_days
             if any(metrics.get((item_id, day, name), (None, ""))[1] == OBSERVED for name in (IMPRESSIONS, VIEWS, UNITS_SOLD))
@@ -2912,10 +3462,11 @@ def _score_window_records(
                 "categoryId": entry.get("categoryId", ""),
                 "blockingReason": "COVERAGE_LT_50",
                 "windowDaysUsed": 0,
+                "analyzedDays": 0,
+                **counter_base,
             })
             continue
         window_start = max(date.fromisoformat(score_days[0]), date.fromisoformat(min(observed_days)))
-        proven_start = starts.get(item_id)
         if proven_start is not None:
             window_start = max(window_start, proven_start.date())
         if item_id in price_resets:
@@ -2930,32 +3481,27 @@ def _score_window_records(
         )
         known_days = [day for day in window_days if states.get(day, {}).get("known")]
         in_stock_days = [day for day in known_days if states[day]["available"]]
-        end_existence = listing_existence_on_day(
-            end_day.isoformat(),
-            str(entry["marketplaceId"]),
-            published_at=proven_start,
-            ended_at=None,
-        )
-        zone_name = marketplace_time_zone(str(entry["marketplaceId"]))
-        publication_day = (
-            proven_start.astimezone(ZoneInfo(zone_name)).date()
-            if proven_start is not None and zone_name else None
+        analyzed_days = sum(
+            any(
+                metrics.get((item_id, day, metric), (None, ""))[1]
+                in {OBSERVED, TRAFFIC_INFERRED_ZERO}
+                for metric in (IMPRESSIONS, VIEWS, UNITS_SOLD)
+            )
+            for day in in_stock_days
         )
         base = {
             "ebayId": item_id,
             "marketplaceId": entry["marketplaceId"],
             "categoryId": entry.get("categoryId", ""),
             "windowDaysUsed": len(window_days),
+            "analyzedDays": analyzed_days,
+            **counter_base,
             "knownAvailabilityDays": len(known_days),
             "inStockDays": len(in_stock_days),
             "availabilityRate": 0 if not known_days else len(in_stock_days) / len(known_days),
             "availabilityCoverage": 0 if not window_days else len(known_days) / len(window_days),
             "changedWithin60Days": item_id in recent_changes,
-            "activeDays": (
-                max(0, (end_day - publication_day).days + 1)
-                if publication_day is not None and end_existence == ONLINE_PROVEN
-                else None
-            ),
+            "activeDays": listing_age_days,
             "reasons": [],
             "anomalies": [],
         }
@@ -4890,53 +5436,36 @@ def collect_germany_pilot_lot(
             "stopped": "http", "calls": 1, "httpStatus": bad[-1].get("status"),
             "requested": len(chosen), "marketplace": market, "day": day,
         }
-    echoed = str(payload.get("marketplaceId") or payload.get("marketplace_id") or "")
-    if echoed and echoed != market:
+    evidence = traffic_report_batch_evidence(payload, market, day, chosen)
+    if not evidence["accepted"]:
+        kind = "report_open" if evidence["reason"] == "report_open" else "marketplace"
         record_traffic_audit(
-            shop_id, market, day, "marketplace",
-            title=f"Marketplace incorrecte pour {day}",
-            details={"status": "mismatch", "echoed": echoed, "lot": lot_number},
-            suffix=str(lot_number),
-            database=database,
-        )
-        return {"stopped": "marketplace", "reason": echoed, "calls": 1, "requested": len(chosen)}
-    if not traffic_report_matches_requested_day(payload, market, day):
-        record_traffic_audit(
-            shop_id, market, day, "marketplace",
-            title=f"Fenêtre Traffic incorrecte pour {market}",
+            shop_id, market, day, kind,
+            title=f"Rapport Traffic {market} inutilisable",
             details={
-                "status": "range_mismatch", "lot": lot_number,
+                "status": evidence["reason"],
+                "lot": lot_number,
+                "requested": evidence["requested"],
+                "returned": evidence["returned"],
+                "absent": len(evidence["absent"]),
+                "unexpected": len(evidence["unexpected"]),
+                "duplicates": len(evidence["duplicates"]),
                 "startDate": str(payload.get("startDate") or ""),
                 "endDate": str(payload.get("endDate") or ""),
+                "lastUpdatedDate": str(payload.get("lastUpdatedDate") or ""),
             },
             suffix=str(lot_number),
             database=database,
         )
         return {
-            "stopped": "range_mismatch", "calls": 1, "requested": len(chosen),
-            "startDate": str(payload.get("startDate") or ""),
-            "endDate": str(payload.get("endDate") or ""),
+            "stopped": evidence["reason"],
+            "calls": 1,
+            "requested": len(chosen),
+            "returned": evidence["returned"],
+            "unexpected": len(evidence["unexpected"]),
+            "duplicates": len(evidence["duplicates"]),
         }
-    if not traffic_report_is_final(payload, market, day):
-        record_traffic_audit(
-            shop_id, market, day, "report_open",
-            title=f"Rapport Traffic {market} non finalisé",
-            details={"status": "partial", "lot": lot_number, "lastUpdatedDate": str(payload.get("lastUpdatedDate") or "")},
-            suffix=str(lot_number),
-            database=database,
-        )
-        return {"stopped": "report_open", "calls": 1, "requested": len(chosen)}
-    reported = {row["ebay_id"]: row for row in parse_traffic_report(payload)}
-    foreign = [ebay_id for ebay_id in reported if ebay_id not in set(chosen)]
-    if foreign:
-        record_traffic_audit(
-            shop_id, market, day, "marketplace",
-            title=f"Rapport {market} hors du lot demandé",
-            details={"status": "unexpected_listing", "lot": lot_number, "count": len(foreign)},
-            suffix=str(lot_number),
-            database=database,
-        )
-        return {"stopped": "marketplace", "calls": 1, "requested": len(chosen), "unexpected": len(foreign)}
+    reported = {row["ebay_id"]: row for row in evidence["rows"]}
     rows = []
     observed_zeros = 0
     for ebay_id, row in reported.items():
@@ -5455,6 +5984,7 @@ def collect_germany_historical_day(
     returned_ids: set[str] = set()
     observed_zeros = 0
     last_payload: dict = {}
+    batch_evidence: list[dict] = []
     for lot_number, batch in enumerate(batches, start=1):
         try:
             payload = fetch_traffic_report(client, market, day, batch)
@@ -5489,24 +6019,20 @@ def collect_germany_historical_day(
                 "stopped": "http", "calls": lot_number, "httpStatus": bad[-1].get("status"),
                 "requested": len(chosen), "marketplace": market, "day": day,
             }
-        echoed = str(payload.get("marketplaceId") or payload.get("marketplace_id") or "")
-        if echoed and echoed != market:
-            record_traffic_audit(
-                shop_id, market, day, "marketplace",
-                title=f"Marketplace incorrecte pour {day}",
-                details={"status": "mismatch", "echoed": echoed, "lot": lot_number},
-                suffix=f"{day}-{lot_number}",
-                database=database,
-            )
-            return {"stopped": "marketplace", "reason": echoed, "calls": lot_number, "requested": len(chosen), "day": day}
-        if not traffic_report_matches_requested_day(payload, market, day) or not traffic_report_is_final(payload, market, day):
-            kind = "marketplace" if not traffic_report_matches_requested_day(payload, market, day) else "report_open"
+        evidence = traffic_report_batch_evidence(payload, market, day, batch)
+        if not evidence["accepted"]:
+            kind = "report_open" if evidence["reason"] == "report_open" else "marketplace"
             record_traffic_audit(
                 shop_id, market, day, kind,
                 title=f"Rapport Traffic {market} inutilisable",
                 details={
-                    "status": "range_mismatch" if kind == "marketplace" else "partial",
+                    "status": evidence["reason"],
                     "lot": lot_number,
+                    "requested": evidence["requested"],
+                    "returned": evidence["returned"],
+                    "absent": len(evidence["absent"]),
+                    "unexpected": len(evidence["unexpected"]),
+                    "duplicates": len(evidence["duplicates"]),
                     "startDate": str(payload.get("startDate") or ""),
                     "endDate": str(payload.get("endDate") or ""),
                     "lastUpdatedDate": str(payload.get("lastUpdatedDate") or ""),
@@ -5515,22 +6041,13 @@ def collect_germany_historical_day(
                 database=database,
             )
             return {
-                "stopped": "range_mismatch" if kind == "marketplace" else "report_open",
+                "stopped": evidence["reason"],
                 "calls": lot_number, "requested": len(chosen), "day": day,
                 "startDate": str(payload.get("startDate") or ""),
                 "endDate": str(payload.get("endDate") or ""),
             }
-        reported = {row["ebay_id"]: row for row in parse_traffic_report(payload)}
-        foreign = [ebay_id for ebay_id in reported if ebay_id not in set(batch)]
-        if foreign:
-            record_traffic_audit(
-                shop_id, market, day, "marketplace",
-                title=f"Rapport {market} hors du lot demandé",
-                details={"status": "unexpected_listing", "lot": lot_number, "count": len(foreign)},
-                suffix=f"{day}-{lot_number}",
-                database=database,
-            )
-            return {"stopped": "marketplace", "calls": lot_number, "requested": len(chosen), "unexpected": len(foreign), "day": day}
+        batch_evidence.append({key: value for key, value in evidence.items() if key != "rows"})
+        reported = {row["ebay_id"]: row for row in evidence["rows"]}
         fresh_rows = []
         returned_ids.update(reported)
         for ebay_id, row in reported.items():
@@ -5549,20 +6066,6 @@ def collect_germany_historical_day(
         written += int(merged["written"])
         divergences.extend(merged["divergences"])
         last_payload = payload
-        record_traffic_audit(
-            shop_id, market, day, "collected",
-            title=f"Collecte Traffic {market} enregistrée",
-            details={
-                "lot": lot_number, "requested": len(batch), "returned": len(reported),
-                "absent": len(batch) - len(reported), "httpStatus": 200,
-                "divergences": len(merged["divergences"]), "validated": False,
-                "startDate": str(payload.get("startDate") or ""),
-                "endDate": str(payload.get("endDate") or ""),
-            },
-            outcome="success",
-            suffix=f"{day}-{lot_number}",
-            database=database,
-        )
     covered = _germany_pilot_coverage(shop_id, day, chosen, database)
     with connect_database(database) as conn:
         placeholders = ",".join("?" * len(chosen))
@@ -5586,6 +6089,28 @@ def collect_germany_historical_day(
     kinds: dict[str, int] = {}
     for item in divergences:
         kinds[item["kind"]] = kinds.get(item["kind"], 0) + 1
+    record_traffic_audit(
+        shop_id, market, day, "collected",
+        title=f"Collecte Traffic {market} enregistrée",
+        details={
+            "status": day_status,
+            "requested": len(chosen),
+            "returned": len(returned_ids),
+            "absent": len(chosen) - len(returned_ids),
+            "batches": len(batch_evidence),
+            "unknownCells": sum(int(item["unknownCells"]) for item in batch_evidence),
+            "inferredZeros": 0,
+            "inferenceEligible": False,
+            "httpStatus": 200,
+            "divergences": len(divergences),
+            "validated": False,
+            "startDate": str(last_payload.get("startDate") or ""),
+            "endDate": str(last_payload.get("endDate") or ""),
+        },
+        outcome="success",
+        suffix=f"{day}-aggregate",
+        database=database,
+    )
     return {
         "stopped": "completed",
         "calls": len(batches),
@@ -5759,6 +6284,7 @@ def collect_germany_prepared_ids(
     returned_ids: set[str] = set()
     observed_zeros = 0
     last_payload: dict = {}
+    batch_evidence: list[dict] = []
     for lot_number, batch in enumerate(batches, start=1):
         try:
             payload = fetch_traffic_report(client, market, day, batch)
@@ -5787,26 +6313,20 @@ def collect_germany_prepared_ids(
                 database=database,
             )
             return {"stopped": "http", "calls": lot_number, "httpStatus": bad[-1].get("status"), "day": day, "requested": len(chosen)}
-        echoed = str(payload.get("marketplaceId") or payload.get("marketplace_id") or "")
-        if echoed and echoed != market:
-            record_traffic_audit(
-                shop_id, market, day, "marketplace",
-                title=f"Marketplace incorrecte pour {day}",
-                details={"status": "mismatch", "echoed": echoed, "lot": lot_number},
-                suffix=f"{day}-{lot_number}",
-                database=database,
-            )
-            return {"stopped": "marketplace", "reason": echoed, "calls": lot_number, "day": day, "requested": len(chosen)}
-        window_ok = traffic_report_matches_requested_day(payload, market, day)
-        final = traffic_report_is_final(payload, market, day)
-        if not window_ok or not final:
-            kind = "marketplace" if not window_ok else "report_open"
+        evidence = traffic_report_batch_evidence(payload, market, day, batch)
+        if not evidence["accepted"]:
+            kind = "report_open" if evidence["reason"] == "report_open" else "marketplace"
             record_traffic_audit(
                 shop_id, market, day, kind,
                 title=f"Rapport Traffic {market} inutilisable",
                 details={
-                    "status": "range_mismatch" if kind == "marketplace" else "partial",
+                    "status": evidence["reason"],
                     "lot": lot_number,
+                    "requested": evidence["requested"],
+                    "returned": evidence["returned"],
+                    "absent": len(evidence["absent"]),
+                    "unexpected": len(evidence["unexpected"]),
+                    "duplicates": len(evidence["duplicates"]),
                     "startDate": str(payload.get("startDate") or ""),
                     "endDate": str(payload.get("endDate") or ""),
                     "lastUpdatedDate": str(payload.get("lastUpdatedDate") or ""),
@@ -5815,21 +6335,13 @@ def collect_germany_prepared_ids(
                 database=database,
             )
             return {
-                "stopped": "range_mismatch" if kind == "marketplace" else "report_open",
+                "stopped": evidence["reason"],
                 "calls": lot_number, "day": day, "requested": len(chosen),
                 "startDate": str(payload.get("startDate") or ""),
                 "endDate": str(payload.get("endDate") or ""),
             }
-        reported = {row["ebay_id"]: row for row in parse_traffic_report(payload)}
-        if any(ebay_id not in set(batch) for ebay_id in reported):
-            record_traffic_audit(
-                shop_id, market, day, "marketplace",
-                title=f"Rapport {market} hors du lot demandé",
-                details={"status": "unexpected_listing", "lot": lot_number},
-                suffix=f"{day}-{lot_number}",
-                database=database,
-            )
-            return {"stopped": "marketplace", "calls": lot_number, "day": day, "requested": len(chosen)}
+        batch_evidence.append({key: value for key, value in evidence.items() if key != "rows"})
+        reported = {row["ebay_id"]: row for row in evidence["rows"]}
         fresh_rows = []
         returned_ids.update(reported)
         for ebay_id, row in reported.items():
@@ -5847,21 +6359,6 @@ def collect_germany_prepared_ids(
         preserved += int(merged["preserved"])
         divergences.extend(merged["divergences"])
         last_payload = payload
-        record_traffic_audit(
-            shop_id, market, day, "collected",
-            title=f"Collecte Traffic {market} enregistrée",
-            details={
-                "lot": lot_number, "requested": len(batch), "returned": len(reported),
-                "absent": len(batch) - len(reported), "httpStatus": 200,
-                "divergences": len(merged["divergences"]), "validated": False,
-                "startDate": str(payload.get("startDate") or ""),
-                "endDate": str(payload.get("endDate") or ""),
-                "lastUpdatedDate": str(payload.get("lastUpdatedDate") or ""),
-            },
-            outcome="success",
-            suffix=f"{day}-{lot_number}",
-            database=database,
-        )
     covered = _germany_pilot_coverage(shop_id, day, chosen, database)
     with connect_database(database) as conn:
         placeholders = ",".join("?" * len(chosen))
@@ -5886,6 +6383,29 @@ def collect_germany_prepared_ids(
     kinds: dict[str, int] = {}
     for item in divergences:
         kinds[item["kind"]] = kinds.get(item["kind"], 0) + 1
+    record_traffic_audit(
+        shop_id, market, day, "collected",
+        title=f"Collecte Traffic {market} enregistrée",
+        details={
+            "status": day_status,
+            "requested": len(chosen),
+            "returned": len(returned_ids),
+            "absent": len(chosen) - len(returned_ids),
+            "batches": len(batch_evidence),
+            "unknownCells": sum(int(item["unknownCells"]) for item in batch_evidence),
+            "inferredZeros": 0,
+            "inferenceEligible": False,
+            "httpStatus": 200,
+            "divergences": len(divergences),
+            "validated": False,
+            "startDate": str(last_payload.get("startDate") or ""),
+            "endDate": str(last_payload.get("endDate") or ""),
+            "lastUpdatedDate": str(last_payload.get("lastUpdatedDate") or ""),
+        },
+        outcome="success",
+        suffix=f"{day}-aggregate",
+        database=database,
+    )
     return {
         "stopped": "completed",
         "calls": len(batches),
@@ -6103,6 +6623,7 @@ def collect_shop_day(
         batches = [market_ids[start : start + TRAFFIC_BATCH] for start in range(0, len(market_ids), TRAFFIC_BATCH)]
         market_reported: dict[str, dict] = {}
         market_failed: set[str] = set()
+        batch_evidence = []
         final_payload = None
         open_report = False
         for batch in batches:
@@ -6121,7 +6642,8 @@ def collect_shop_day(
                     break
                 continue
             result["trafficCalls"] += 1
-            if not traffic_report_is_final(payload, market, day):
+            evidence = traffic_report_batch_evidence(payload, market, day, batch)
+            if not evidence["accepted"]:
                 open_report = True
                 _mark_traffic_day(
                     shop_id, market, day, payload, status="partial", updated=updated, database=database,
@@ -6130,10 +6652,20 @@ def collect_shop_day(
                     shop_id, market, day, updated=updated, database=database,
                 )
                 record_traffic_audit(
-                    shop_id, market, day, "report_open",
-                    title=f"Rapport Traffic {market} non finalisé",
+                    shop_id,
+                    market,
+                    day,
+                    "report_open" if evidence["reason"] == "report_open" else "marketplace",
+                    title=f"Rapport Traffic {market} non exploitable",
                     details={
                         "status": "partial",
+                        "reason": evidence["reason"],
+                        "requested": evidence["requested"],
+                        "returned": evidence["returned"],
+                        "absent": len(evidence["absent"]),
+                        "unexpected": len(evidence["unexpected"]),
+                        "duplicates": len(evidence["duplicates"]),
+                        "missingMetrics": evidence["missingMetrics"],
                         "startDate": str(payload.get("startDate") or ""),
                         "endDate": str(payload.get("endDate") or ""),
                         "lastUpdatedDate": str(payload.get("lastUpdatedDate") or ""),
@@ -6143,14 +6675,17 @@ def collect_shop_day(
                 result["trafficDays"].append({
                     "marketplace": market,
                     "day": day,
-                    "status": "report_open",
+                    "status": evidence["reason"],
+                    "requested": evidence["requested"],
+                    "returned": evidence["returned"],
                     "startDate": str(payload.get("startDate") or ""),
                     "endDate": str(payload.get("endDate") or ""),
                     "lastUpdatedDate": str(payload.get("lastUpdatedDate") or ""),
                 })
                 break
             final_payload = payload
-            for row in parse_traffic_report(payload):
+            batch_evidence.append({key: value for key, value in evidence.items() if key != "rows"})
+            for row in evidence["rows"]:
                 market_reported[row["ebay_id"]] = row
         if rate_limited or open_report or market_failed:
             continue
@@ -6166,16 +6701,45 @@ def collect_shop_day(
                 rows.append((int(shop_id), ebay_id, day, metric, None, MISSING, "ebay_analytics", int(updated)))
         _store_metric_rows(rows, database)
         _mark_traffic_day(shop_id, market, day, final_payload or {}, updated=updated, database=database)
+        absent_count = len(set(market_ids) - set(market_reported))
+        incomplete_batches = sum(
+            bool(item["missingMetrics"] or item["partialFields"] or item["absent"])
+            for item in batch_evidence
+        )
+        unknown_cells = sum(int(item["unknownCells"]) for item in batch_evidence)
         result["traffic"] += len(market_ids)
-        result["trafficDays"].append({"marketplace": market, "day": day, "status": "validated"})
+        result["trafficDays"].append({
+            "marketplace": market,
+            "day": day,
+            "status": "validated",
+            "requested": len(set(market_ids)),
+            "returned": len(market_reported),
+            "absent": absent_count,
+            "batches": len(batch_evidence),
+            "incompleteBatches": incomplete_batches,
+            "unknownCells": unknown_cells,
+            "inferredZeros": 0,
+            "inferenceEligible": False,
+        })
+        record_traffic_audit(
+            shop_id, market, day, "collected",
+            title=f"Collecte Traffic {market} enregistrée",
+            details={
+                "status": "validated",
+                "requested": len(set(market_ids)),
+                "returned": len(market_reported),
+                "absent": absent_count,
+                "batches": len(batch_evidence),
+                "incompleteBatches": incomplete_batches,
+                "unknownCells": unknown_cells,
+                "inferredZeros": 0,
+                "inferenceEligible": False,
+                "inferenceReason": "ebay_listing_omission_semantics_unverified",
+            },
+            outcome="success",
+            database=database,
+        )
         if only_marketplace:
-            record_traffic_audit(
-                shop_id, market, day, "collected",
-                title=f"Collecte Traffic {market} enregistrée",
-                details={"status": "validated"},
-                outcome="success",
-                database=database,
-            )
             for kind in ("missed", "quota", "report_open"):
                 close_traffic_audit(shop_id, market, day, kind, database=database)
             close_traffic_audit(shop_id, market, "", "marketplace", database=database)
@@ -6755,7 +7319,8 @@ def _collect_one_bounded_france_day(
                 "requested": len(listing_ids), "returned": 0, "absent": 0,
             }
         calls += 1
-        if not traffic_report_matches_requested_day(payload, market, day):
+        evidence = traffic_report_batch_evidence(payload, market, day, batch)
+        if not evidence["accepted"] and evidence["reason"] == "range_mismatch":
             return {
                 "day": day, "status": "range_mismatch", "calls": calls,
                 "reason": "the returned window is not the Paris day",
@@ -6763,7 +7328,7 @@ def _collect_one_bounded_france_day(
                 "startDate": str(payload.get("startDate") or ""),
                 "endDate": str(payload.get("endDate") or ""),
             }
-        if not traffic_report_is_final(payload, market, day):
+        if not evidence["accepted"] and evidence["reason"] == "report_open":
             _mark_traffic_day(
                 shop_id, market, day, payload, status="partial", updated=updated, database=database,
             )
@@ -6774,8 +7339,20 @@ def _collect_one_bounded_france_day(
                 "endDate": str(payload.get("endDate") or ""),
                 "lastUpdatedDate": str(payload.get("lastUpdatedDate") or ""),
             }
+        if not evidence["accepted"]:
+            return {
+                "day": day,
+                "status": "error",
+                "calls": calls,
+                "reason": evidence["reason"],
+                "requested": len(listing_ids),
+                "returned": evidence["returned"],
+                "absent": len(evidence["absent"]),
+                "unexpected": len(evidence["unexpected"]),
+                "duplicates": len(evidence["duplicates"]),
+            }
         final_payload = payload
-        for row in parse_traffic_report(payload):
+        for row in evidence["rows"]:
             reported[row["ebay_id"]] = row
     rows = []
     for ebay_id, row in reported.items():
@@ -6804,6 +7381,8 @@ def _collect_one_bounded_france_day(
         "absent": len(absent),
         "preservedObserved": preserved,
         "coverage": f"{len(returned_ids)}/{len(listing_ids)}",
+        "inferenceEligible": False,
+        "inferenceReason": "ebay_listing_omission_semantics_unverified",
         "totals": totals,
         "startDate": str((final_payload or {}).get("startDate") or ""),
         "endDate": str((final_payload or {}).get("endDate") or ""),

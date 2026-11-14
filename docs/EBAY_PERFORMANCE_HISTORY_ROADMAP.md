@@ -381,17 +381,17 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 
 - [x] **H2-01 [P0]** Choisir la représentation
   - **Terminé quand :** emplacement et justification (réutiliser les colonnes de statut existantes ; nouvelle table seulement si aucune ne convient). Valeurs : `observed`, `inferred_zero`, `unknown`, avec source et version de règle.
-- [ ] **H2-02 [P0]** Règle de déduction du zéro
+- [x] **H2-02 [P0]** Règle de déduction du zéro
   - **Terminé quand :** déduction autorisée seulement si : journée civile terminée (`civil_day_is_complete()`), rapport final (`traffic_report_is_final()`), lots tous réussis, annonce `ONLINE_PROVEN` ce jour-là d'après la chronologie (H3), aucune erreur ni limitation. Journalisée avec la provenance.
-- [ ] **H2-03 [P0]** Métriques concernées
+- [x] **H2-03 [P0]** Métriques concernées
   - **Terminé quand :** seules les métriques du rapport de trafic (impressions, vues et sous-métriques justifiées) sont déductibles après vérification de leur sémantique ; une ligne présente avec un champ absent reste `unknown` sans preuve contraire ; `UNITS_SOLD` et ventes ne sont jamais déduits du trafic.
 - [x] **H2-04 [P0]** Conserver les valeurs observées
   - **Terminé quand :** une valeur `observed` n'est jamais remplacée par une valeur déduite ; une valeur déduite peut être remplacée par une valeur observée ultérieure.
-- [ ] **H2-05 [P1]** Calcul « journée observée » révisé
+- [x] **H2-05 [P1]** Calcul « journée observée » révisé
   - **Terminé quand :** `observed_days` distingue journée collectée-avec-valeur, collectée-sans-ligne (déduite) et non collectée ; aucune régression sur les journées déjà observées.
-- [ ] **H2-06 [P1]** Simulation sur l'historique existant (G-H4)
+- [x] **H2-06 [P1]** Simulation sur l'historique existant (G-H4)
   - **Terminé quand :** rapport en lecture seule des journées `missing` qui deviendraient `inferred_zero`, par annonce et par type de parcours ; aucune écriture avant validation.
-- [ ] **H2-07 [P1]** Reprise des données historiques
+- [x] **H2-07 [P1]** Reprise des données historiques
   - **Terminé quand :** si validée, requalification seulement des journées `validated` fiables ; `partial`, `bounded`, `unconfirmed` restent `unknown`. Sauvegarde ciblée et légère ; exécution seulement après simulation, validation et stratégie de retour arrière.
 
 ### Tests
@@ -404,8 +404,8 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 7. Annonce présente mais champ de métrique absent : aucune conversion automatique en zéro.
 
 ### Critères de sortie
-- [ ] Une annonce active sans activité conserve ses journées de collecte confirmée.
-- [ ] Une journée non collectée n'est jamais transformée en zéro.
+- [x] Une annonce active sans activité conserve ses journées de collecte confirmée.
+- [x] Une journée non collectée n'est jamais transformée en zéro.
 
 ### Notes / décisions
 - Risques ouverts : la règle « absence = zéro » repose sur l'observation de l'opérateur, pas sur une garantie eBay. La rendre désactivable.
@@ -416,9 +416,34 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
   une qualification plus faible d'écraser une valeur `observed`.
 - `TRAFFIC_INFERRED_ZERO_ENABLED=False` : G-H2 reste **NO-GO**. Le contrat est
   testable, mais aucun parcours runtime ne l'utilise pour écrire un zéro.
-- H2-02 et H2-03 restent ouverts tant que H5 n'apporte pas la preuve complète
-  des lots et la vérification sémantique métrique par métrique. H2-05 à H2-07
-  restent également ouverts ; aucune donnée historique n'a été requalifiée.
+- H2-02 est fermé par un contrat à sept preuves : journée civile terminée,
+  rapport final, tous les lots réussis, sémantique d'omission démontrée,
+  existence prouvée, aucune erreur et aucune limitation. Le paramètre
+  `omission_semantics_proven` vaut `False` par défaut et le commutateur runtime
+  reste lui aussi désactivé ; il est donc impossible d'activer la déduction en
+  ne changeant qu'un seul booléen.
+- H2-03 est fermé avec une décision **NO-GO** : les définitions officielles
+  confirment les dix métriques demandées (impressions, total Seller Hub, vues
+  et sources), mais [la documentation Traffic eBay](https://developer.ebay.com/api-docs/sell/static/performance/traffic-report.html)
+  ne garantit pas qu'une annonce demandée absente de `records` vaut zéro.
+  Aucune métrique omise n'est donc déductible actuellement ; un champ absent
+  d'une ligne présente reste `unknown`, et les ventes/Fulfillment ne sont
+  jamais déduites du rapport Traffic.
+- Jalon du 2026-11-14 : `classify_traffic_day()` et les compteurs calculés du
+  moteur distinguent `trafficObservedDays`, `trafficInferredZeroDays`,
+  `trafficCollectedUnknownDays` et `trafficNotCollectedDays`. Un rapport
+  `partial` n'est pas promu au rang de journée collectée. Ces compteurs sont
+  purement calculés et n'altèrent ni les métriques ni le score existant.
+- `simulate_inferred_zero_candidates()` fournit désormais le rapport H2-06 en
+  lecture seule, par marketplace, métrique et exemple d'annonce. Il sépare les
+  cellules structurellement candidates de celles réellement inscriptibles.
+  Résultat de règle actuel : `writeEligibleCells=0`, car la sémantique
+  d'omission et la provenance d'omission par annonce des anciens jours
+  `validated` ne sont pas prouvées. Le test vérifie que métriques et statuts de
+  collecte restent byte-for-byte inchangés en nombre et en contenu utile.
+- H2-07 est clos en **NO-GO** : aucune cellule historique ne sera requalifiée
+  avec les preuves disponibles. Cette décision respecte G-H4 sans nécessiter
+  de sauvegarde ni de retour arrière, puisqu'aucune écriture n'est autorisée.
 
 ---
 
@@ -429,17 +454,17 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 
 ### TODO
 
-- [ ] **H3-01 [P0]** Définir le modèle de période d'existence
+- [x] **H3-01 [P0]** Définir le modèle de période d'existence
   - **Terminé quand :** `StartTime`, `EndTime` (eBay), `endedAt` (local, provenance étiquetée), `firstDetectedAt`, date de levée, statut actuel et historique ; réutilisation des structures de H0-03.
 - [x] **H3-02 [P0]** Exclure les journées avant publication
   - **Terminé quand :** jamais de zéro avant le jour civil de `StartTime` (Europe/Paris) ; publication en milieu de journée testée.
 - [x] **H3-03 [P0]** Exclure les journées après une fin confirmée
   - **Terminé quand :** fin confirmée = `EndTime` eBay ou événement équivalent prouvé ; une détection locale seule n'est pas une fin (G-H3).
-- [ ] **H3-04 [P0]** Remplacer la projection du statut actuel
+- [x] **H3-04 [P0]** Remplacer la projection du statut actuel
   - **Terminé quand :** une annonce aujourd'hui terminée mais historiquement active garde ses journées passées éligibles ; `current_active_ids` n'est plus le critère de l'existence passée.
-- [ ] **H3-05 [P0]** Restrictions
+- [x] **H3-05 [P0]** Restrictions
   - **Terminé quand :** périodes conservées avec provenance ; corrigeable ≠ retrait définitif ; restriction ≠ fin d'annonce ; métriques reçues conservées, éligibilité au diagnostic traitée à part. Cohérent avec l'exclusion déjà livrée du score pour les restrictions actives.
-- [ ] **H3-06 [P1]** Annonces terminées puis remises en vente
+- [x] **H3-06 [P1]** Annonces terminées puis remises en vente
   - **Terminé quand :** plusieurs cycles possibles pour un même `ebayId` ou une relance ; aucune hypothèse de continuité.
 - [x] **H3-07 [P1]** Annonces découvertes tardivement
   - **Terminé quand :** l'existence avant la découverte repose sur `StartTime`, pas sur la date de découverte.
@@ -460,7 +485,8 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 - [ ] Pour toute journée, la raison d'existence ou de non-existence est calculable.
 
 ### Notes / décisions
-- Risques ouverts : `endedAt` peut être une date de détection locale ; ne pas l'utiliser comme borne tant que G-H3 n'est pas levée.
+- Gate G-H3 : levé uniquement pour une fin portant une provenance confirmée.
+  Une date de détection locale non confirmée reste ignorée comme borne.
 - Jalon du 2026-11-13 : la décision d'existence expose désormais `state`,
   `reason` et `source`. Une borne de fin n'est appliquée que si elle est
   explicitement confirmée ; une simple détection locale peut être passée comme
@@ -472,10 +498,26 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 - Une annonce actuellement active mais déjà terminée n'est réadmise que si un
   nouveau `StartTime` ou événement de publication postérieur à la dernière fin
   prouve un nouveau cycle. L'ancien cycle seul ne suffit pas.
-- H3-01, H3-04, H3-05 et H3-06 restent ouverts : le dépôt ne stocke pas encore
-  un `EndTime` eBay général, les épisodes historiques de restriction ne sont
-  pas encore projetés jour par jour et plusieurs cycles ne sont pas encore
-  restitués dans une chronologie complète.
+- Jalon du 2026-11-14 : `listing_lifecycle_evidence_on_day()` reconstruit les
+  cycles confirmés à partir des débuts et fins immuables. Une fin ferme un
+  cycle ; seule une preuve de début postérieure en ouvre un autre. L'état
+  courant n'est donc plus projeté sur les journées historiques.
+- `EndItems.EndTime` est désormais conservé avec `endConfirmed=true` et
+  `endSource=trading.EndItems.EndTime`. Une suppression Inventory réussie est
+  conservée comme événement équivalent prouvé avec la source
+  `inventory.deleteOffer.success`. Les anciennes fins applicatives restent
+  identifiées comme `listing_history.manual_ended` ou
+  `listing_ended_by_seller` ; aucune date eBay n'est inventée rétroactivement.
+- Les épisodes `listing_policy_violation_detected` →
+  `ebay_restriction_cleared` sont projetés séparément, jour par jour. Ils ne
+  ferment jamais un cycle et ne suppriment aucune métrique reçue.
+- Les frontières sont civiles et exclusives : une fin ou une levée exactement
+  à minuit n'appartient pas à la nouvelle journée ; une fin en cours de journée
+  laisse cette journée historiquement active.
+- Preuves : tests publication/fin en milieu de journée, fin non confirmée,
+  deux cycles séparés, restriction temporaire, conservation de l'`EndTime` et
+  de sa provenance. Le critère de sortie H3 reste volontairement non coché
+  jusqu'à validation opérateur du présent jalon.
 
 ---
 
@@ -486,7 +528,7 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 
 ### TODO
 
-- [ ] **H4-01 [P0]** Définir puis calculer quatre compteurs distincts par annonce
+- [x] **H4-01 [P0]** Définir puis calculer quatre compteurs distincts par annonce
   - **Terminé quand :** les ensembles et conventions sont définis et `listingAgeDays`, `collectedDays`, `eligibleDays`, `analyzedDays` produits dans l'enregistrement du moteur, en plus de `windowDaysUsed` et `activeDays` existants.
 - [ ] **H4-02 [P0]** Début de fenêtre indépendant de la première métrique observée
   - **Terminé quand :** `window_start` se base sur la première journée éligible collectée (observée ou déduite), plus sur `min(observed_days)` seul.
@@ -495,7 +537,8 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 - [ ] **H4-04 [P0]** Raisons d'exclusion par journée
   - **Terminé quand :** codes : collecte manquante / non validée, non encore publiée, terminée, restriction eBay, disponibilité fournisseur inconnue, changement de prix, changement de source.
 - [ ] **H4-05 [P0]** Préserver les protections de disponibilité
-  - **Terminé quand :** `AVAILABILITY_UNKNOWN`, `NO_IN_STOCK_DAYS`, seuils de couverture inchangés ; disponibilité inconnue ne fait pas baisser `collectedDays`.
+  - **Terminé quand :** les statistiques du score (impressions, vues, transactions, attractivité) restent calculées exclusivement sur `in_stock_days`. Les journées d'indisponibilité fournisseur sont exclues des agrégats et de leurs dénominateurs. Les protections `AVAILABILITY_UNKNOWN`, `NO_IN_STOCK_DAYS` et les seuils de couverture sont préservés. La disponibilité inconnue ne fait pas baisser `collectedDays`.
+  - **Preuve existante :** `performance_collection.py`, `_score_window_records()`, boucle `for current_day in in_stock_days` (vers les lignes 3495–3550).
 - [ ] **H4-06 [P1]** Revoir `COVERAGE_LT_50`
   - **Terminé quand :** le blocage ne s'applique plus à une annonce sans journée `observed` mais avec journées collectées déduites valides ; sinon justification écrite.
 - [ ] **H4-07 [P1]** Rétrocompatibilité
@@ -527,6 +570,19 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 
 ### Notes / décisions
 - Risques ouverts : modifier le début de fenêtre change des scores existants ; mesurer avant/après sur un échantillon.
+- Jalon du 2026-11-14 : les enregistrements du moteur exposent désormais :
+  - `listingAgeDays` : jours civils depuis le `StartTime` prouvé jusqu'à
+    `end_day`, sans dépendre de la collecte ;
+  - `collectedDays` : journées éligibles ayant un statut de collecte réussi,
+    avec valeur observée, zéro déduit éventuel ou valeur encore inconnue ;
+  - `eligibleDays` : journées d'existence prouvée présentées au moteur avant
+    les exclusions analytiques restantes de H4 ;
+  - `analyzedDays` : journées de la fenêtre après resets, fournisseur connu et
+    en stock, comportant au moins une métrique utilisable.
+- `activeDays` reste présent comme alias rétrocompatible de
+  `listingAgeDays`. Aucun seuil, score ou début de fenêtre n'a changé. Les
+  relations sont calculées à partir d'ensembles nommés ; notamment une journée
+  collectée mais inconnue n'est ni observée ni analysée.
 
 ---
 
@@ -537,15 +593,15 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 
 ### TODO
 
-- [ ] **H5-01 [P0]** Parcours quotidien (~l. 5870-5970)
+- [x] **H5-01 [P0]** Parcours quotidien (~l. 5870-5970)
   - **Terminé quand :** annonces absentes d'un rapport final, complet et `validated` qualifiées selon H2-02 ; erreurs, limitations et rapports ouverts interrompent toujours l'enregistrement.
-- [ ] **H5-02 [P0]** Parcours historiques (~l. 5310 et ~5610)
+- [x] **H5-02 [P0]** Parcours historiques (~l. 5310 et ~5610)
   - **Terminé quand :** les absences restent `unknown` tant que `validated` n'est pas prouvé ; statuts `partial`, `bounded`, `unconfirmed` conservés.
-- [ ] **H5-03 [P1]** `store_traffic_report()`
+- [x] **H5-03 [P1]** `store_traffic_report()`
   - **Terminé quand :** si fonction morte (H0-06), documenter ou isoler ; sinon aligner. Pas de modification isolée.
-- [ ] **H5-04 [P1]** Réponses vides, identifiants inattendus et métriques partielles
+- [x] **H5-04 [P1]** Réponses vides, identifiants inattendus et métriques partielles
   - **Terminé quand :** comportement défini et testé ; réponse vide d'un lot ≠ lot entier à zéro sans validation ; une ligne présente avec un champ absent ≠ zéro explicite.
-- [ ] **H5-05 [P1]** Journalisation
+- [x] **H5-05 [P1]** Journalisation
   - **Terminé quand :** un événement agrégé par exécution (nombre de zéros déduits, de journées `unknown`), pas un par annonce.
 
 ### Tests
@@ -557,7 +613,27 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 6. Différences entre parcours quotidien et historiques.
 
 ### Critères de sortie
-- [ ] Aucune absence n'est enregistrée en zéro hors des conditions de H2-02.
+- [x] Aucune absence n'est enregistrée en zéro hors des conditions de H2-02.
+
+### Notes / décisions
+
+- Jalon du 2026-11-14 : `traffic_report_batch_evidence()` est le contrat commun
+  des collectes quotidiennes, pilotes et historiques. Il contrôle la fenêtre
+  civile, la finalisation, la marketplace, les identifiants inattendus ou
+  dupliqués, les métriques d'en-tête et les champs partiels.
+- Un payload structurellement acceptable peut toujours contenir des annonces
+  absentes ou des champs inconnus : ils restent `missing` / `unknown`. La preuve
+  expose `requested`, `returned`, `absent`, `unknownCells` et conserve
+  `inferenceEligible=false` tant que la sémantique d'omission eBay n'est pas
+  démontrée. G-H2 reste donc **NO-GO**.
+- Le quotidien et les deux parcours historiques écrivent désormais un seul
+  événement de succès agrégé par exécution, avec le nombre de lots, les
+  absences, cellules inconnues et `inferredZeros=0`. Les erreurs conservent un
+  événement précis pour le lot qui interrompt l'exécution ; aucun événement
+  n'est créé par annonce.
+- `store_traffic_report()` est confirmé comme helper de compatibilité utilisé
+  par les fixtures de tests uniquement. Aucun collecteur runtime ne l'appelle ;
+  tous les appels API passent par le contrat commun avant stockage.
 
 ---
 

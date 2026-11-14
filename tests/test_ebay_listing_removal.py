@@ -1,4 +1,6 @@
 import sqlite3
+import json
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -90,6 +92,49 @@ def test_require_compliance_keeps_the_business_reason_in_audit(tmp_path, monkeyp
 
     assert events[0]["after"]["endingReason"] == "RequireCompliance"
     assert events[0]["details"]["ebayEndingReason"] == "OtherListingError"
+
+
+def test_confirmed_ebay_end_time_is_preserved_with_its_provenance(tmp_path, monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        removal,
+        "purge_ended_listing_references",
+        lambda *args, **kwargs: {"removed": True},
+    )
+    monkeypatch.setattr(
+        removal,
+        "record_activity_event",
+        lambda *args, **kwargs: events.append(kwargs),
+    )
+    database = tmp_path / "removal.db"
+    ensure_core_parent_tables(database, shop_ids=(1,))
+
+    removal._record_local_removals(
+        1,
+        ["123"],
+        "NotAvailable",
+        database,
+        confirmed_ends={
+            "123": {
+                "endTime": "2026-11-14T08:15:30Z",
+                "endSource": "trading.EndItems.EndTime",
+            }
+        },
+    )
+
+    expected = int(datetime.fromisoformat("2026-11-14T08:15:30+00:00").timestamp())
+    with sqlite3.connect(database) as conn:
+        occurred_at, details_json = conn.execute(
+            "SELECT occurredAt, detailsJson FROM ebayListingHistory "
+            "WHERE shopId=1 AND ebayId='123' AND state='manual_ended'"
+        ).fetchone()
+    details = json.loads(details_json)
+    assert occurred_at == expected
+    assert details["endConfirmed"] is True
+    assert details["endSource"] == "trading.EndItems.EndTime"
+    assert details["endTime"] == "2026-11-14T08:15:30Z"
+    assert events[0]["created_at"] == expected
+    assert events[0]["details"]["endSource"] == "trading.EndItems.EndTime"
 
 
 def test_require_compliance_requires_an_operator_comment_before_any_lookup(tmp_path, monkeypatch):

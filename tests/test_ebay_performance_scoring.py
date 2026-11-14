@@ -430,6 +430,13 @@ def test_listing_existence_keeps_midday_boundaries_and_ignores_unconfirmed_end()
         "2026-10-11", "EBAY_DE", published_at=published, ended_at=ended,
         end_confirmed=False, end_source="local_detection",
     )
+    ended_at_local_midnight = listing_existence_evidence_on_day(
+        "2026-10-11",
+        "EBAY_DE",
+        published_at=published,
+        ended_at=datetime(2026, 10, 10, 22, tzinfo=timezone.utc),
+        end_source="application_end",
+    )
 
     assert publication_day["state"] == ONLINE_PROVEN
     assert publication_day["reason"] == EXISTENCE_REASON_STARTED
@@ -440,6 +447,7 @@ def test_listing_existence_keeps_midday_boundaries_and_ignores_unconfirmed_end()
         "source": "application_end",
     }
     assert local_detection_only["state"] == ONLINE_PROVEN
+    assert ended_at_local_midnight["state"] == NOT_ONLINE
 
 
 def test_h2_traffic_qualification_is_safe_by_default_and_versioned():
@@ -462,6 +470,7 @@ def test_h2_traffic_qualification_is_safe_by_default_and_versioned():
         civil_day_complete=True,
         report_final=True,
         all_batches_succeeded=True,
+        omission_semantics_proven=True,
         existence_state=ONLINE_PROVEN,
     )
     disabled = qualify_traffic_metric(IMPRESSIONS, **common)
@@ -511,11 +520,170 @@ def test_h2_traffic_qualification_requires_every_proof_for_inference():
         civil_day_complete=True,
         report_final=True,
         all_batches_succeeded=False,
+        omission_semantics_proven=True,
         existence_state=ONLINE_PROVEN,
         allow_inferred_zero=True,
     )
     assert result["quality"] == TRAFFIC_UNKNOWN
     assert result["reason"] == "proof_incomplete"
+
+    unproven_omission = qualify_traffic_metric(
+        IMPRESSIONS,
+        value=None,
+        stored_quality="missing",
+        listing_present_in_report=False,
+        civil_day_complete=True,
+        report_final=True,
+        all_batches_succeeded=True,
+        omission_semantics_proven=False,
+        existence_state=ONLINE_PROVEN,
+        allow_inferred_zero=True,
+    )
+    assert unproven_omission["quality"] == TRAFFIC_UNKNOWN
+    assert unproven_omission["reason"] == "proof_incomplete"
+
+
+def test_h2_day_classification_separates_value_unknown_and_no_collection():
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        OBSERVED,
+        TRAFFIC_DAY_COLLECTED_UNKNOWN,
+        TRAFFIC_DAY_INFERRED_ZERO,
+        TRAFFIC_DAY_NOT_COLLECTED,
+        TRAFFIC_DAY_OBSERVED,
+        TRAFFIC_INFERRED_ZERO,
+        classify_traffic_day,
+    )
+
+    assert classify_traffic_day((OBSERVED, "missing"), "validated") == TRAFFIC_DAY_OBSERVED
+    assert (
+        classify_traffic_day((TRAFFIC_INFERRED_ZERO, "missing"), "validated")
+        == TRAFFIC_DAY_INFERRED_ZERO
+    )
+    assert (
+        classify_traffic_day(("missing", "missing"), "validated")
+        == TRAFFIC_DAY_COLLECTED_UNKNOWN
+    )
+    assert (
+        classify_traffic_day(("missing", "missing"), "partial")
+        == TRAFFIC_DAY_NOT_COLLECTED
+    )
+    assert classify_traffic_day((), "") == TRAFFIC_DAY_NOT_COLLECTED
+
+
+def test_h4_engine_record_exposes_distinct_history_counters():
+    from datetime import date, datetime, timezone
+
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        IMPRESSIONS,
+        OBSERVED,
+        _score_window_records,
+    )
+
+    days = ["2026-10-01", "2026-10-02", "2026-10-03"]
+    records = _score_window_records(
+        catalog={
+            "111": {
+                "ebayId": "111",
+                "marketplaceId": "EBAY_FR",
+                "categoryId": "1",
+                "productId": None,
+            }
+        },
+        score_days=days,
+        eligibility={("111", day): True for day in days},
+        metrics={("111", days[0], IMPRESSIONS): ("4", OBSERVED)},
+        availability_history={},
+        transactions={},
+        starts={"111": datetime(2026, 9, 1, tzinfo=timezone.utc)},
+        price_resets={},
+        source_resets={},
+        recent_changes=set(),
+        traffic_readings={
+            ("EBAY_FR", days[0]): "validated",
+            ("EBAY_FR", days[1]): "validated",
+        },
+        end_day=date(2026, 10, 3),
+    )
+
+    record = records[0]
+    assert record["listingAgeDays"] == 33
+    assert record["collectedDays"] == 2
+    assert record["eligibleDays"] == 3
+    assert record["analyzedDays"] == 0
+    assert record["trafficObservedDays"] == 1
+    assert record["trafficCollectedUnknownDays"] == 1
+    assert record["trafficNotCollectedDays"] == 1
+
+
+def test_listing_lifecycle_supports_a_confirmed_end_and_relist_cycle():
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        EXISTENCE_REASON_BETWEEN_CYCLES,
+        NOT_ONLINE,
+        ONLINE_PROVEN,
+        listing_lifecycle_evidence_on_day,
+    )
+
+    starts = [
+        {"at": "2026-09-01T08:00:00Z", "source": "ebay.StartTime"},
+        {"at": "2026-10-15T08:00:00Z", "source": "ebay.relist.StartTime"},
+    ]
+    ends = [
+        {
+            "at": "2026-10-10T08:00:00Z",
+            "source": "trading.EndItems.EndTime",
+            "confirmed": True,
+        }
+    ]
+
+    first_cycle = listing_lifecycle_evidence_on_day(
+        "2026-10-09", "EBAY_DE", start_events=starts, end_events=ends
+    )
+    between = listing_lifecycle_evidence_on_day(
+        "2026-10-12", "EBAY_DE", start_events=starts, end_events=ends
+    )
+    second_cycle = listing_lifecycle_evidence_on_day(
+        "2026-10-16", "EBAY_DE", start_events=starts, end_events=ends
+    )
+
+    assert first_cycle["state"] == ONLINE_PROVEN
+    assert between["state"] == NOT_ONLINE
+    assert between["reason"] == EXISTENCE_REASON_BETWEEN_CYCLES
+    assert between["source"] == "trading.EndItems.EndTime"
+    assert second_cycle["state"] == ONLINE_PROVEN
+    assert second_cycle["source"] == "ebay.relist.StartTime"
+
+
+def test_restriction_episode_is_separate_from_listing_existence():
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        ONLINE_PROVEN,
+        listing_lifecycle_evidence_on_day,
+        listing_restriction_evidence_on_day,
+    )
+
+    lifecycle = listing_lifecycle_evidence_on_day(
+        "2026-10-06",
+        "EBAY_FR",
+        start_events=[{"at": "2026-09-01T08:00:00Z", "source": "ebay.StartTime"}],
+        end_events=[],
+    )
+    episodes = [{
+        "startedAt": "2026-10-05T08:00:00Z",
+        "clearedAt": "2026-10-07T08:00:00Z",
+        "source": "listing_policy_violation_detected",
+        "substatus": "correctable",
+    }]
+
+    assert lifecycle["state"] == ONLINE_PROVEN
+    assert listing_restriction_evidence_on_day(
+        "2026-10-06", "EBAY_FR", episodes
+    ) == {
+        "restricted": True,
+        "source": "listing_policy_violation_detected",
+        "substatus": "correctable",
+    }
+    assert not listing_restriction_evidence_on_day(
+        "2026-10-08", "EBAY_FR", episodes
+    )["restricted"]
 
 
 def test_new_status_uses_listing_age_not_measurement_window_length():

@@ -113,6 +113,7 @@ class EbayUpdateResult:
 @dataclass
 class EbayEndListingsResult:
     ended_item_ids: list[str] = field(default_factory=list)
+    ended_at: dict[str, str] = field(default_factory=dict)
     errors: dict[str, str] = field(default_factory=dict)
     calls: int = 0
 
@@ -329,6 +330,7 @@ class EbayClient:
                     result.errors[item_id] = "; ".join(errors)
                 elif _child_text(container, "EndTime"):
                     result.ended_item_ids.append(item_id)
+                    result.ended_at[item_id] = _child_text(container, "EndTime")
                 else:
                     result.errors[item_id] = "eBay did not confirm the listing end"
             for item_id in set(batch) - returned:

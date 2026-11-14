@@ -86,6 +86,66 @@ def test_current_remote_active_listing_wins_over_an_old_manual_end(tmp_path):
         assert _current_active_listing_ids(conn, 1) == {"111"}
 
 
+def test_h2_history_simulation_is_read_only_and_keeps_all_candidates_blocked(tmp_path):
+    from projects.seller_workspace.services.ebay.listing_start_time import START_TIME_SCHEMA
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        initialize_performance_collection,
+        simulate_inferred_zero_candidates,
+    )
+
+    database = _database(tmp_path)
+    upsert_discovered_listing(
+        _observation(ebay_id="111", marketplace_id="EBAY_FR", currency="EUR"),
+        observed_at=1,
+        database=database,
+    )
+    initialize_performance_collection(database)
+    with sqlite3.connect(database) as conn:
+        conn.executescript(START_TIME_SCHEMA)
+        conn.execute(
+            """INSERT INTO ebayListingStartTimes
+               (shopId, ebayId, marketplaceId, startTime, retrievedAt)
+               VALUES (1, '111', 'EBAY_FR', '2026-10-01T00:00:00+02:00', 1)"""
+        )
+        conn.execute(
+            """INSERT INTO ebayListingTrafficDays
+               (shopId, marketplaceId, day, timeZone, periodStart, periodEnd, status, updated)
+               VALUES (1, 'EBAY_FR', '2026-10-02', 'Europe/Paris', '', '', 'validated', 2)"""
+        )
+        _metric(conn, "111", "2026-10-02", "views", "0")
+        _metric(conn, "111", "2026-10-02", "impressions", None, "missing")
+        before_metrics = conn.execute(
+            """SELECT ebayId, day, metric, value, quality, source, updated
+               FROM ebayListingDailyMetricsVertical ORDER BY ebayId, day, metric"""
+        ).fetchall()
+        before_days = conn.execute(
+            """SELECT marketplaceId, day, status, updated
+               FROM ebayListingTrafficDays ORDER BY marketplaceId, day"""
+        ).fetchall()
+
+    report = simulate_inferred_zero_candidates(
+        1, "2026-10-02", "2026-10-02", database=database
+    )
+
+    assert report["gate"] == "NO_GO"
+    assert report["writeEligibleCells"] == 0
+    assert report["structuralCandidateListings"] == 1
+    assert report["structuralCandidateCells"] == 9
+    assert report["examples"][0]["blockedBy"] == [
+        "omission_semantics_unproven",
+        "per_listing_omission_provenance_unavailable",
+    ]
+    with sqlite3.connect(database) as conn:
+        assert conn.execute(
+            """SELECT ebayId, day, metric, value, quality, source, updated
+               FROM ebayListingDailyMetricsVertical ORDER BY ebayId, day, metric"""
+        ).fetchall() == before_metrics
+        assert conn.execute(
+            """SELECT marketplaceId, day, status, updated
+               FROM ebayListingTrafficDays ORDER BY marketplaceId, day"""
+        ).fetchall() == before_days
+
+
 def _observation(**overrides):
     values = dict(
         shop_id=1,
@@ -697,6 +757,71 @@ def test_traffic_source_metrics_are_parsed_without_deriving_missing_values():
     assert row["views_search"] == ("observed", "4")
     assert row["views_store"] == ("observed", "1")
     assert row["views_off_ebay"] == ("missing", None)
+
+
+def test_traffic_batch_evidence_distinguishes_omission_from_structural_failure():
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        TRAFFIC_METRICS,
+        traffic_report_batch_evidence,
+    )
+
+    payload = {
+        "startDate": "2026-10-08T22:00:00.000Z",
+        "endDate": "2026-10-09T21:59:59.000Z",
+        "lastUpdatedDate": "2026-10-09T22:00:00.000Z",
+        "header": {"metrics": [{"key": key} for key in TRAFFIC_METRICS]},
+        "records": [{
+            "dimensionValues": [{"value": "111"}],
+            "metricValues": [
+                {"value": "0", "applicable": True} for _key in TRAFFIC_METRICS
+            ],
+        }],
+    }
+    evidence = traffic_report_batch_evidence(
+        payload, "EBAY_DE", "2026-10-09", ["111", "222"]
+    )
+
+    assert evidence["accepted"] is True
+    assert evidence["reason"] == "listing_omissions_unverified"
+    assert evidence["absent"] == ["222"]
+    assert evidence["inferenceEligible"] is False
+    duplicate = {**payload, "records": payload["records"] * 2}
+    rejected = traffic_report_batch_evidence(
+        duplicate, "EBAY_DE", "2026-10-09", ["111"]
+    )
+    assert rejected["accepted"] is False
+    assert rejected["reason"] == "duplicate_listing"
+    assert rejected["duplicates"] == ["111"]
+
+
+def test_traffic_batch_evidence_keeps_partial_fields_unknown_without_rejecting_observations():
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        traffic_report_batch_evidence,
+    )
+
+    payload = {
+        "startDate": "2026-10-08T22:00:00.000Z",
+        "endDate": "2026-10-09T21:59:59.000Z",
+        "lastUpdatedDate": "2026-10-09T22:00:00.000Z",
+        "header": {"metrics": [
+            {"key": "LISTING_IMPRESSION_TOTAL"},
+            {"key": "LISTING_VIEWS_TOTAL"},
+        ]},
+        "records": [{
+            "dimensionValues": [{"value": "111"}],
+            "metricValues": [{"value": "4", "applicable": True}],
+        }],
+    }
+    evidence = traffic_report_batch_evidence(
+        payload, "EBAY_DE", "2026-10-09", ["111"]
+    )
+
+    assert evidence["accepted"] is True
+    assert evidence["reason"] == "partial_metrics"
+    assert evidence["partialFields"] == 1
+    assert evidence["missingMetrics"]
+    assert evidence["rows"][0]["views"] == ("missing", None)
+    assert evidence["inferenceEligible"] is False
 
 
 def test_daily_rates_use_only_observed_values_and_a_closed_zero_stays_zero(tmp_path):
@@ -2149,6 +2274,10 @@ def test_daily_france_keeps_absence_history_and_a_second_run(tmp_path):
     assert first["trafficCalls"] == 1
     assert calls == ["EBAY_FR"]
     assert first["trafficDays"][0]["status"] == "validated"
+    assert first["trafficDays"][0]["requested"] == 2
+    assert first["trafficDays"][0]["returned"] == 1
+    assert first["trafficDays"][0]["absent"] == 1
+    assert first["trafficDays"][0]["inferenceEligible"] is False
     second = collect_shop_day(
         1, "2026-10-10", Client(), "EBAY_FR", updated=11, database=database,
         include_orders=False, collected_at=moment, only_marketplace="EBAY_FR",
@@ -2182,6 +2311,51 @@ def test_daily_france_keeps_absence_history_and_a_second_run(tmp_path):
     assert by_day["2026-10-09"]["totalImpressions"]["label"] != "5"
 
 
+def test_daily_traffic_rejects_duplicate_or_unexpected_listing_rows(tmp_path):
+    from datetime import datetime, timezone
+
+    database = _database(tmp_path)
+    upsert_discovered_listing(
+        _observation(ebay_id="111", marketplace_id="EBAY_FR", currency="EUR"),
+        observed_at=1,
+        database=database,
+    )
+    moment = datetime(2026, 10, 11, 6, 20, tzinfo=timezone.utc)
+    duplicate_row = {
+        "dimensionValues": [{"value": "111"}],
+        "metricValues": [
+            {"value": "2", "applicable": True},
+            {"value": "1", "applicable": True},
+            {"value": "4", "applicable": True},
+        ],
+    }
+
+    class Duplicate:
+        def get_json(self, path, params=None, marketplace_id=None):
+            return _final_traffic([duplicate_row, duplicate_row])
+
+    result = collect_shop_day(
+        1,
+        "2026-10-10",
+        Duplicate(),
+        "EBAY_FR",
+        updated=10,
+        database=database,
+        include_orders=False,
+        collected_at=moment,
+        only_marketplace="EBAY_FR",
+    )
+
+    assert result["traffic"] == 0
+    assert result["trafficDays"][0]["status"] == "duplicate_listing"
+    with sqlite3.connect(database) as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM ebayListingDailyMetricsVertical "
+            "WHERE metric IN ('impressions', 'total_impressions', 'views')"
+        ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT status FROM ebayListingTrafficDays"
+        ).fetchone()[0] == "partial"
 def test_daily_uk_is_planned_for_the_latest_completed_london_day(tmp_path):
     from datetime import datetime, timezone
 

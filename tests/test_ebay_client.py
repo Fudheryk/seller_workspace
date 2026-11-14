@@ -306,6 +306,9 @@ def test_end_listings_uses_batches_of_ten_and_reports_partial_failures():
     result = client.end_listings([str(value) for value in range(12)], "OtherListingError")
 
     assert result.ended_item_ids == [str(value) for value in range(11)]
+    assert result.ended_at == {
+        str(value): "2026-09-03T08:00:00Z" for value in range(11)
+    }
     assert result.errors == {"11": "17: Listing cannot be ended"}
     assert result.calls == 2
     first = ElementTree.fromstring(session.calls[0][1]["data"])
