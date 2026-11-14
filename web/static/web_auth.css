@@ -778,6 +778,19 @@ body.detail-open { overflow: hidden; }
 .performance-advice-comment textarea { width: 100%; resize: vertical; padding: 9px; border: 1px solid #cad5e8; border-radius: 8px; color: #17213a; font: inherit; }
 .performance-advice-feedback .form-feedback { min-height: 18px; margin: 8px 0 4px; font-size: .75rem; }
 .performance-advice-feedback > .secondary-button { width: auto; min-height: 38px; margin: 0; padding: 0 13px; }
+.performance-advice-follow-up { margin-top: 20px; padding-top: 4px; border-top: 1px solid #e2e7f0; }
+.performance-advice-follow-up[hidden], .performance-advice-follow-up [hidden] { display: none; }
+.performance-follow-up-evidence { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 10px 0 14px; }
+.performance-follow-up-evidence p { display: grid; gap: 4px; margin: 0; padding: 10px; border: 1px solid #dce3ef; border-radius: 9px; background: #f8faff; }
+.performance-follow-up-evidence strong { color: #17213a; font-size: .76rem; }
+.performance-follow-up-evidence span { color: #53627c; font-size: .72rem; line-height: 1.4; }
+.performance-follow-up-action-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.performance-follow-up-action-fields label { display: grid; gap: 5px; color: #52617b; font-size: .76rem; font-weight: 700; }
+.performance-follow-up-action-fields select, .performance-follow-up-action-fields input { min-height: 38px; padding: 7px 9px; border: 1px solid #cad5e8; border-radius: 8px; background: #fff; color: #17213a; }
+.performance-follow-up-outcomes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 14px; margin: 12px 0 0; padding: 12px; border: 1px solid #dce3ef; border-radius: 9px; }
+.performance-follow-up-outcomes legend { padding: 0 5px; color: #4e5c76; font-size: .76rem; font-weight: 750; }
+.performance-follow-up-outcomes label { color: #485772; font-size: .76rem; }
+.performance-advice-follow-up .secondary-button { width: auto; min-height: 38px; margin: 0; padding: 0 13px; }
 .performance-component-cell strong { color: #24314d; font-size: .82rem; }
 .performance-component-cell small { margin-top: 2px; color: #768199; font-size: .7rem; font-weight: 500; line-height: 1.25; white-space: normal; }
 .performance-availability-cell { min-width: 112px; }
@@ -820,6 +833,7 @@ body.detail-open { overflow: hidden; }
 @media (max-width: 720px) {
   .performance-advice-summary { align-items: flex-start; flex-direction: column; }
   .performance-advice-feedback fieldset { grid-template-columns: 1fr; }
+  .performance-follow-up-evidence, .performance-follow-up-action-fields, .performance-follow-up-outcomes { grid-template-columns: 1fr; }
   .performance-tools {
     grid-template-columns: 1fr;
     grid-template-areas: "search" "market" "start" "end" "quick" "refunds";

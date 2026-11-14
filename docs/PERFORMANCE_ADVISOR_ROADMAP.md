@@ -23,8 +23,23 @@ Une case cochée signifie « prouvé ou décidé », pas « idée séduisante »
 - [x] Motifs structurés et commentaire facultatif.
 - [x] Événement versionné dans `ebayActivityEvents`, sans journal parallèle.
 - [x] Action prévue : suivi préparé à J+14.
-- [ ] Afficher et enregistrer le résultat réel à J+14.
+- [x] Afficher et enregistrer le résultat réel à J+14.
 - [ ] Revue humaine de fin de période avant toute modification des règles.
+
+## Gel actif de la V1
+
+- [x] `performance-advisor-v1` est gelée à compter du **14 novembre 2026**.
+- [ ] Date minimale de revue : **12 décembre 2026**, sous réserve d’avoir aussi
+  atteint les seuils d’échantillon ci-dessous.
+- [x] Pendant le gel, aucun seuil, poids, groupe, libellé de décision ou logique
+  de recommandation ne change.
+- [x] Restent autorisés : correction d’un défaut d’affichage, fiabilisation d’une
+  donnée sans changer sa signification, sécurité et observabilité.
+- [x] Toute évolution sémantique attend la revue humaine et utilisera une nouvelle
+  `ruleVersion` ; les événements V1 restent lisibles.
+
+État au démarrage du gel : `0` avis, `0` action prévue et `0` bilan dû. Le délai
+de 28 jours est un minimum calendaire, jamais un substitut aux 30 avis requis.
 
 ## Protocole de test V1
 
@@ -64,16 +79,21 @@ changer `ruleVersion` et conserver la lecture des retours V1.
 
 À proposer seulement si l’opérateur a coché « Je prévois d’appliquer ce conseil ».
 
-- [ ] `amélioration observée` ;
-- [ ] `aucun effet visible` ;
-- [ ] `résultat négatif` ;
-- [ ] `non mesurable` ;
-- [ ] indiquer si l’action a réellement été effectuée et sa date ;
-- [ ] afficher les volumes avant/après, jamais seulement un pourcentage ;
-- [ ] détecter les changements concurrents intervenus entre-temps ;
-- [ ] permettre une note courte ;
-- [ ] écrire un nouvel événement lié au feedback initial ;
-- [ ] ne pas modifier automatiquement la recommandation ni les seuils.
+- [x] `amélioration observée` ;
+- [x] `aucun effet visible` ;
+- [x] `résultat négatif` ;
+- [x] `non mesurable` ;
+- [x] indiquer si l’action a réellement été effectuée et sa date ;
+- [x] afficher les volumes avant/après, jamais seulement un pourcentage ;
+- [x] détecter les changements concurrents intervenus entre-temps ;
+- [x] permettre une note courte ;
+- [x] écrire un nouvel événement lié au feedback initial ;
+- [x] ne pas modifier automatiquement la recommandation ni les seuils.
+
+Le bilan est proposé par Item ID même si le conseil recalculé ou son identifiant
+a changé depuis l’avis initial. Il écrit `performance_advice_follow_up` dans
+`ebayActivityEvents`, avec le lien vers l’événement initial, les preuves brutes
+avant/après et les changements concurrents détectés côté serveur.
 
 Un second bilan à J+28 ne sera ajouté que si J+14 s’avère trop court pour les
 catégories observées. Il ne doit pas être créé par défaut.
@@ -205,9 +225,9 @@ Une annonce seule ne permet pas d’estimer la demande totale du marché.
 ### I. Expérimentation et apprentissage
 
 - [x] **I1 — Journal des décisions.** Feedback versionné dans le journal existant.
-- [ ] **I2 — Action effectuée.** Enregistrer date et nature réelle, distinctes de
+- [x] **I2 — Action effectuée.** Enregistrer date et nature réelle, distinctes de
   l’intention.
-- [ ] **I3 — Résultat J+14.** Priorité de la prochaine version.
+- [x] **I3 — Résultat J+14.** Bilan lié au feedback initial, sans modifier la règle.
 - [ ] **I4 — Tableau de calibration.** Agréger les résultats par règle, confiance,
   marketplace et motif, avec seuil minimal d’échantillon.
 - [ ] **I5 — Versions parallèles.** Reporter tout A/B test avant un volume suffisant.

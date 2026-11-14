@@ -104,7 +104,10 @@ def test_performance_essential_view_distinguishes_ebay_total_impressions():
     assert "Signaux observés, sans modification automatique" in javascript
     assert "priceEffectText" in javascript
     assert 'fetch("/api/shops/performance/feedback"' in javascript
+    assert 'fetch("/api/shops/performance/follow-up"' in javascript
     assert "actionPlanned" in javascript
+    assert "followUpEvidenceText" in javascript
+    assert "effectIsolable" in javascript
     assert 'thumbnail.className = "listing-thumbnail"' in javascript
     assert "row.imageUrl" in javascript
     css = (ROOT / "static" / "web_auth.css").read_text(encoding="utf-8")
@@ -128,6 +131,12 @@ def test_performance_essential_view_distinguishes_ebay_total_impressions():
     assert 'partial.push("Score global")' in javascript
     assert '"Cellules à couverture partielle"' in javascript
     assert '"Données manquantes", "Données partielles"' in javascript
+
+    html = (ROOT / "templates" / "web_performance.html").read_text(encoding="utf-8")
+    assert 'aria-labelledby="performanceAdviceFollowUpTitle"' in html
+    assert 'aria-label="Volumes avant et après"' in html
+    assert 'name="performanceFollowUpOutcome"' in html
+    assert 'id="performanceAdviceFollowUpStatus" class="form-feedback" role="status"' in html
     assert "confirmPartialPerformanceExport" in javascript
     assert "window.confirm" not in javascript[javascript.index("async function exportPerformancePeriod"):javascript.index("function ensureDayExport")]
     performance_html = (ROOT / "templates" / "web_performance.html").read_text(encoding="utf-8")

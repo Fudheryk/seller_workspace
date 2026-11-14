@@ -1,10 +1,41 @@
 from datetime import date, timedelta
 
+import projects.seller_workspace.services.ebay.performance_advisor as advisor
 from projects.seller_workspace.services.ebay.performance_advisor import (
     analyze_price_effect,
     build_performance_advice,
     summarize_advice,
 )
+
+
+def test_performance_advisor_v1_rule_contract_is_frozen_during_feedback_period():
+    assert {
+        "ruleVersion": advisor.RULE_VERSION,
+        "minimumAgeDays": advisor.MIN_AGE_DAYS,
+        "minimumAvailability": str(advisor.MIN_AVAILABILITY),
+        "minimumAvailabilityCoverage": str(advisor.MIN_AVAILABILITY_COVERAGE),
+        "minimumVisibilityImpressions": str(advisor.MIN_VISIBILITY_IMPRESSIONS),
+        "minimumAttractivenessViews": str(advisor.MIN_ATTRACTIVENESS_VIEWS),
+        "minimumConversionViews": str(advisor.MIN_CONVERSION_VIEWS),
+        "minimumCohortSize": advisor.MIN_COHORT_SIZE,
+        "priceChangeRatio": str(advisor.PRICE_CHANGE_RATIO),
+        "priceWindowDays": advisor.PRICE_WINDOW_DAYS,
+        "priceSettlingDays": advisor.PRICE_SETTLING_DAYS,
+        "minimumPriceWindowObservedDays": advisor.MIN_PRICE_WINDOW_OBSERVED_DAYS,
+    } == {
+        "ruleVersion": "performance-advisor-v1",
+        "minimumAgeDays": 30,
+        "minimumAvailability": "0.80",
+        "minimumAvailabilityCoverage": "0.80",
+        "minimumVisibilityImpressions": "300",
+        "minimumAttractivenessViews": "10",
+        "minimumConversionViews": "30",
+        "minimumCohortSize": 10,
+        "priceChangeRatio": "0.03",
+        "priceWindowDays": 14,
+        "priceSettlingDays": 2,
+        "minimumPriceWindowObservedDays": 10,
+    }
 
 
 def _score(**overrides):

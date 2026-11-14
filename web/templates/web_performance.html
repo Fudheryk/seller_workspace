@@ -117,6 +117,37 @@
           <p id="performanceAdviceFeedbackStatus" class="form-feedback" role="status"></p>
           <button id="performanceAdviceFeedbackSave" class="secondary-button" type="button">Enregistrer mon avis</button>
         </section>
+        <section id="performanceAdviceFollowUp" class="performance-advice-follow-up" aria-labelledby="performanceAdviceFollowUpTitle" hidden>
+          <h3 id="performanceAdviceFollowUpTitle">Bilan à J+14</h3>
+          <p id="performanceAdviceFollowUpSummary" class="muted-copy"></p>
+          <div class="performance-follow-up-evidence" aria-label="Volumes avant et après">
+            <p><strong>Avant</strong><span id="performanceAdviceFollowUpBefore">—</span></p>
+            <p><strong>Maintenant</strong><span id="performanceAdviceFollowUpNow">—</span></p>
+          </div>
+          <div id="performanceAdviceFollowUpForm" hidden>
+            <label class="performance-advice-action"><input id="performanceAdviceActionPerformed" type="checkbox"> Action réellement effectuée</label>
+            <div class="performance-follow-up-action-fields">
+              <label>Nature de l’action<select id="performanceAdviceActionType">
+                <option value="price">Prix</option>
+                <option value="listing_content">Titre, image ou fiche</option>
+                <option value="advertising">Publicité</option>
+                <option value="supplier_stock">Fournisseur ou disponibilité</option>
+                <option value="other">Autre</option>
+              </select></label>
+              <label>Date réelle<input id="performanceAdviceActionDate" type="date"></label>
+            </div>
+            <fieldset class="performance-follow-up-outcomes">
+              <legend>Résultat observé</legend>
+              <label><input type="radio" name="performanceFollowUpOutcome" value="improved"> Amélioration</label>
+              <label><input type="radio" name="performanceFollowUpOutcome" value="neutral"> Aucun effet visible</label>
+              <label><input type="radio" name="performanceFollowUpOutcome" value="negative"> Résultat négatif</label>
+              <label><input type="radio" name="performanceFollowUpOutcome" value="not_measurable"> Non mesurable</label>
+            </fieldset>
+            <label class="performance-advice-comment"><span>Note <small>facultative</small></span><textarea id="performanceAdviceFollowUpComment" maxlength="500" rows="2"></textarea></label>
+            <p id="performanceAdviceFollowUpStatus" class="form-feedback" role="status"></p>
+            <button id="performanceAdviceFollowUpSave" class="secondary-button" type="button">Enregistrer le bilan</button>
+          </div>
+        </section>
         <div class="dialog-actions"><button class="primary-button" value="close" data-local-action>Fermer</button></div>
       </form>
     </dialog>

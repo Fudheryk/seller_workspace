@@ -194,6 +194,96 @@ function priceEffectText(effect) {
   return `${raw}${trends.length ? ` · ${trends.join(" · ")}` : ". Volumes bruts affichés ; pourcentage masqué si le volume est trop faible."}`;
 }
 
+function adviceEvidence(row) {
+  const metric = (value, availability = false) => ({
+    state: value?.state || "",
+    label: value?.label || "—",
+    observedDays: availability ? (value?.knownDays || 0) : (value?.observedDays || 0),
+    inferredZeroDays: value?.inferredZeroDays || 0,
+    eligibleDays: value?.eligibleDays || 0,
+  });
+  return {
+    periodStart: startDay.value || "",
+    periodEnd: endDay.value || "",
+    impressions: metric(row.impressions),
+    views: metric(row.views),
+    unitsSold: metric(row.unitsSold),
+    availability: metric(row.availabilityRate, true),
+    score: {
+      state: row.diagnosticScore?.state || "",
+      value: row.diagnosticScore?.value ?? null,
+      confidence: row.diagnosticScore?.confidence || "",
+    },
+  };
+}
+
+function followUpEvidenceText(value) {
+  if (!value) return "—";
+  const pieces = [
+    `${value.impressions?.label || "—"} impr.`,
+    `${value.views?.label || "—"} vues`,
+    `${value.unitsSold?.label || "—"} vente(s)`,
+  ];
+  const period = value.periodStart && value.periodEnd
+    ? ` · ${civilLabel(value.periodStart)} → ${civilLabel(value.periodEnd)}`
+    : "";
+  return `${pieces.join(" · ")}${period}`;
+}
+
+function utcDateLabel(seconds) {
+  if (!Number(seconds)) return "date inconnue";
+  return new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeZone: "Europe/Paris" })
+    .format(new Date(Number(seconds) * 1000));
+}
+
+function updateFollowUpActionFields() {
+  const performed = document.querySelector("#performanceAdviceActionPerformed").checked;
+  const type = document.querySelector("#performanceAdviceActionType");
+  const actionDate = document.querySelector("#performanceAdviceActionDate");
+  type.disabled = !performed;
+  actionDate.disabled = !performed;
+  if (!performed) actionDate.value = "";
+}
+
+function renderAdviceFollowUp(row) {
+  const section = document.querySelector("#performanceAdviceFollowUp");
+  const followUp = row.performanceFollowUp;
+  section.hidden = !followUp;
+  if (!followUp) return;
+  document.querySelector("#performanceAdviceFollowUpBefore").textContent = followUpEvidenceText(followUp.baselineEvidence);
+  document.querySelector("#performanceAdviceFollowUpNow").textContent = followUpEvidenceText(adviceEvidence(row));
+  const summary = document.querySelector("#performanceAdviceFollowUpSummary");
+  const form = document.querySelector("#performanceAdviceFollowUpForm");
+  const statusLine = document.querySelector("#performanceAdviceFollowUpStatus");
+  statusLine.className = "form-feedback";
+  statusLine.textContent = "";
+  form.hidden = followUp.status === "completed" || !followUp.due;
+  if (followUp.status === "completed") {
+    const labels = {
+      improved: "Amélioration observée", neutral: "Aucun effet visible",
+      negative: "Résultat négatif", not_measurable: "Résultat non mesurable",
+    };
+    const result = followUp.result || {};
+    const caveat = result.effectIsolable === false
+      ? ` · ${result.concurrentChanges?.length || 0} changement(s) concurrent(s) détecté(s)`
+      : " · aucun changement concurrent détecté";
+    summary.textContent = `${labels[result.outcome] || "Bilan enregistré"}${caveat}.`;
+    return;
+  }
+  if (!followUp.due) {
+    summary.textContent = `Bilan disponible à partir du ${utcDateLabel(followUp.dueAt)}.`;
+    return;
+  }
+  summary.textContent = "Comparez les volumes bruts et indiquez ce qui a réellement été fait.";
+  document.querySelector("#performanceAdviceActionPerformed").checked = false;
+  document.querySelector("#performanceAdviceActionType").value = "price";
+  document.querySelector("#performanceAdviceActionDate").value = "";
+  document.querySelector("#performanceAdviceActionDate").max = new Date().toISOString().slice(0, 10);
+  document.querySelector("#performanceAdviceFollowUpComment").value = "";
+  for (const input of document.querySelectorAll('input[name="performanceFollowUpOutcome"]')) input.checked = false;
+  updateFollowUpActionFields();
+}
+
 function openAdviceDialog(row) {
   const advice = row.performanceAdvice || {};
   const dialog = document.querySelector("#performanceAdviceDialog");
@@ -221,6 +311,7 @@ function openAdviceDialog(row) {
   feedbackStatus.textContent = advice.operatorFeedback
     ? "Avis déjà enregistré. Vous pouvez le mettre à jour."
     : "";
+  renderAdviceFollowUp(row);
   dialog.showModal();
 }
 
@@ -265,6 +356,7 @@ async function saveAdviceFeedback() {
         reasons,
         comment: document.querySelector("#performanceAdviceComment").value.trim(),
         actionPlanned: document.querySelector("#performanceAdviceActionPlanned").checked,
+        evidence: adviceEvidence(adviceFeedbackRow),
         requestId: crypto.randomUUID().replaceAll("-", ""),
       }),
     });
@@ -289,10 +381,71 @@ async function saveAdviceFeedback() {
     followUpDueAt: payload.feedback.followUpDueAt,
     followUpStatus: payload.feedback.followUpStatus,
   };
+  adviceFeedbackRow.performanceFollowUp = payload.performanceFollowUp || null;
+  renderAdviceFollowUp(adviceFeedbackRow);
   statusLine.className = "form-feedback success";
   statusLine.textContent = payload.feedback.actionPlanned
     ? "Avis enregistré. Un bilan sera proposé dans 14 jours."
     : "Avis enregistré.";
+}
+
+async function saveAdviceFollowUp() {
+  const row = adviceFeedbackRow;
+  const followUp = row?.performanceFollowUp;
+  const statusLine = document.querySelector("#performanceAdviceFollowUpStatus");
+  const save = document.querySelector("#performanceAdviceFollowUpSave");
+  const outcome = document.querySelector('input[name="performanceFollowUpOutcome"]:checked')?.value || "";
+  const performed = document.querySelector("#performanceAdviceActionPerformed").checked;
+  const actionDate = document.querySelector("#performanceAdviceActionDate").value;
+  if (!row || !followUp?.due || !outcome) {
+    statusLine.className = "form-feedback error";
+    statusLine.textContent = "Choisissez le résultat observé.";
+    return;
+  }
+  if (performed && !actionDate) {
+    statusLine.className = "form-feedback error";
+    statusLine.textContent = "Indiquez la date réelle de l’action.";
+    return;
+  }
+  save.disabled = true;
+  statusLine.className = "form-feedback";
+  statusLine.textContent = "Enregistrement du bilan…";
+  let response;
+  try {
+    response = await fetch("/api/shops/performance/follow-up", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        shopId,
+        ebayId: row.ebayId,
+        marketplaceId: row.marketplaceId,
+        initialFeedbackEventId: followUp.initialFeedbackEventId,
+        outcome,
+        actionPerformed: performed,
+        actionType: performed ? document.querySelector("#performanceAdviceActionType").value : "not_performed",
+        actionDate,
+        comment: document.querySelector("#performanceAdviceFollowUpComment").value.trim(),
+        currentEvidence: adviceEvidence(row),
+        requestId: crypto.randomUUID().replaceAll("-", ""),
+      }),
+    });
+  } catch (_error) {
+    save.disabled = false;
+    statusLine.className = "form-feedback error";
+    statusLine.textContent = "Connexion interrompue pendant l’enregistrement.";
+    return;
+  }
+  const payload = await response.json().catch(() => ({}));
+  save.disabled = false;
+  if (!response.ok) {
+    statusLine.className = "form-feedback error";
+    statusLine.textContent = payload.error || "Impossible d’enregistrer ce bilan.";
+    return;
+  }
+  followUp.status = "completed";
+  followUp.result = payload.followUp;
+  renderAdviceFollowUp(row);
 }
 
 function adviceCell(parent, row) {
@@ -1855,6 +2008,8 @@ for (const button of document.querySelectorAll("#performanceAdviceFeedbackChoice
   button.addEventListener("click", () => setAdviceFeedback(button.dataset.feedback || ""));
 }
 document.querySelector("#performanceAdviceFeedbackSave")?.addEventListener("click", saveAdviceFeedback);
+document.querySelector("#performanceAdviceActionPerformed")?.addEventListener("change", updateFollowUpActionFields);
+document.querySelector("#performanceAdviceFollowUpSave")?.addEventListener("click", saveAdviceFollowUp);
 document.querySelector("#performanceSheetBack").addEventListener("click", () => {
   sheet.hidden = true;
   browse.hidden = false;

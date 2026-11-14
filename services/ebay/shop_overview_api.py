@@ -39,7 +39,9 @@ from projects.seller_workspace.services.ebay.activity import (
 from projects.seller_workspace.services.ebay.performance_feedback import (
     PerformanceFeedbackError,
     latest_performance_feedback,
+    performance_follow_ups_for_listings,
     record_performance_advice_feedback,
+    record_performance_advice_follow_up,
 )
 from projects.seller_workspace.services.ebay.automatic_sync import (
     configure_automatic_sync,
@@ -1125,11 +1127,17 @@ def shop_performance():
     feedback_by_id = latest_performance_feedback(
         shop_id, recommendation_ids, database=_database()
     )
+    follow_up_by_ebay_id = performance_follow_ups_for_listings(
+        shop_id,
+        [str(row.get("ebayId") or "") for row in page["rows"]],
+        database=_database(),
+    )
     for row in page["rows"]:
         advice = row.get("performanceAdvice") or {}
         advice["operatorFeedback"] = feedback_by_id.get(
             str(advice.get("recommendationId") or "")
         )
+        row["performanceFollowUp"] = follow_up_by_ebay_id.get(str(row.get("ebayId") or ""))
     return _cors(
         jsonify(
             {
@@ -1181,11 +1189,52 @@ def shop_performance_feedback():
             request_id=str(payload.get("requestId") or ""),
             actor=user.email,
             marketplace_id=str(payload.get("marketplaceId") or ""),
+            evidence=payload.get("evidence") if isinstance(payload.get("evidence"), dict) else None,
             database=_database(),
         )
     except PerformanceFeedbackError as exc:
         return _error(str(exc), 400)
-    return _cors(jsonify({"ok": True, "feedback": saved}))
+    follow_up = performance_follow_ups_for_listings(
+        shop_id, [str(payload.get("ebayId") or "")], database=_database()
+    ).get(str(payload.get("ebayId") or ""))
+    return _cors(jsonify({"ok": True, "feedback": saved, "performanceFollowUp": follow_up}))
+
+
+@shop_overview_api.post("/api/shops/performance/follow-up")
+def shop_performance_follow_up():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _error("a JSON object is required", 400)
+    shop_id = payload.get("shopId")
+    if isinstance(shop_id, bool) or not isinstance(shop_id, int) or shop_id <= 0:
+        return _error("shopId must be a positive integer", 400)
+    user = current_request_web_user(database=_database())
+    if user is None:
+        return _error("authentication required", 401)
+    if shop_id not in user.shop_ids:
+        return _error("shop is not available to this user", 403)
+    try:
+        saved = record_performance_advice_follow_up(
+            shop_id,
+            payload.get("ebayId"),
+            payload.get("initialFeedbackEventId"),
+            outcome=str(payload.get("outcome") or ""),
+            action_performed=payload.get("actionPerformed", False),
+            action_type=str(payload.get("actionType") or ""),
+            action_date=str(payload.get("actionDate") or ""),
+            comment=str(payload.get("comment") or ""),
+            current_evidence=(
+                payload.get("currentEvidence")
+                if isinstance(payload.get("currentEvidence"), dict) else None
+            ),
+            request_id=str(payload.get("requestId") or ""),
+            actor=user.email,
+            marketplace_id=str(payload.get("marketplaceId") or ""),
+            database=_database(),
+        )
+    except PerformanceFeedbackError as exc:
+        return _error(str(exc), 400)
+    return _cors(jsonify({"ok": True, "followUp": saved}))
 
 
 @shop_overview_api.post("/api/shops/sales")

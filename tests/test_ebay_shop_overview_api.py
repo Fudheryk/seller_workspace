@@ -1085,6 +1085,48 @@ def test_performance_feedback_requires_web_session_and_records_operator_event(tm
     assert row == ("seller@example.com", "performance_advice_feedback", "123456789012")
 
 
+def test_performance_follow_up_uses_authenticated_existing_journal_contract(tmp_path, monkeypatch):
+    app = _app(tmp_path)
+    database = app.config["EBAY_LISTING_DATABASE"]
+    create_web_user(
+        "seller@example.com", "a-long-test-password", [1], database=database
+    )
+    session = authenticate_web_user(
+        "seller@example.com", "a-long-test-password", database=database
+    )
+    calls = []
+
+    def record(shop_id, ebay_id, initial_id, **kwargs):
+        calls.append((shop_id, ebay_id, initial_id, kwargs))
+        return {"outcome": kwargs["outcome"], "followUpStatus": "completed"}
+
+    monkeypatch.setattr(shop_overview_api_module, "record_performance_advice_follow_up", record)
+    payload = {
+        "shopId": 1,
+        "ebayId": "123456789012",
+        "marketplaceId": "EBAY_FR",
+        "initialFeedbackEventId": 42,
+        "outcome": "neutral",
+        "actionPerformed": False,
+        "actionType": "not_performed",
+        "actionDate": "",
+        "comment": "Aucune action finalement effectuée.",
+        "currentEvidence": {"views": {"state": "observed", "label": "25"}},
+        "requestId": "follow-up-request-0001",
+    }
+
+    assert app.test_client().post("/api/shops/performance/follow-up", json=payload).status_code == 401
+    client = app.test_client()
+    client.set_cookie("w3line_web_session", session.token, domain="localhost")
+    response = client.post("/api/shops/performance/follow-up", json=payload)
+
+    assert response.status_code == 200
+    assert response.get_json()["followUp"]["outcome"] == "neutral"
+    assert calls[0][0:3] == (1, "123456789012", 42)
+    assert calls[0][3]["actor"] == "seller@example.com"
+    assert calls[0][3]["action_performed"] is False
+
+
 def test_system_health_api_is_authenticated_and_not_scoped_to_a_shop(tmp_path, monkeypatch):
     app = _app(tmp_path)
     database = app.config["EBAY_LISTING_DATABASE"]
