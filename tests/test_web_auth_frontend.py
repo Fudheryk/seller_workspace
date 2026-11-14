@@ -155,6 +155,7 @@ def test_performance_essential_view_distinguishes_ebay_total_impressions():
     assert 'value="advicePriority:desc"' in performance_html
     assert 'id="performanceAdviceDialog"' in performance_html
     assert 'id="performanceAdviceFeedbackChoices"' in performance_html
+    assert 'data-feedback="useful" data-local-action' in performance_html
     assert 'id="performanceAdviceFeedbackReasons"' in performance_html
     assert 'id="performanceExportTitle"' in performance_html
     assert "14/14 jours connus reste partiel" in performance_html
@@ -167,6 +168,8 @@ def test_performance_essential_view_distinguishes_ebay_total_impressions():
     assert '"Exporter la journée"' not in javascript
     assert "min-width: 2070px; table-layout: auto" in css
     assert "white-space: normal" in css
+    assert '.confirmation-dialog input[type="checkbox"]' in css
+    assert '.confirmation-dialog input[type="radio"]' in css
     assert "compact ? 14 : 20" in javascript
     assert "Âge ${counterValue(score?.listingAgeDays)}" in javascript
     assert "collectés ${counterValue(score?.collectedDays)}" in javascript

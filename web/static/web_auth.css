@@ -343,6 +343,8 @@ input[type="checkbox"]:focus { outline-offset: 2px; }
 .confirmation-dialog { width: min(520px, calc(100% - 32px)); padding: 26px; border: 0; border-radius: 12px; box-shadow: 0 24px 70px rgba(20, 25, 40, .28); }
 .confirmation-dialog::backdrop { background: rgba(17, 25, 48, .5); }
 .confirmation-dialog input { width: 100%; min-height: 44px; margin-top: 8px; padding: 0 12px; border: 1px solid #ccd6e7; border-radius: 7px; }
+.confirmation-dialog input[type="checkbox"],
+.confirmation-dialog input[type="radio"] { width: 16px; min-width: 16px; height: 16px; min-height: 16px; margin: 0; padding: 0; border: 0; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
 .performance-export-dialog { width: min(620px, calc(100% - 32px)); }
 .performance-export-dialog h2 { margin: 0 0 10px; }
@@ -773,7 +775,8 @@ body.detail-open { overflow: hidden; }
 .performance-advice-feedback legend { padding: 0 5px; color: #4e5c76; font-size: .76rem; font-weight: 750; }
 .performance-advice-feedback legend small, .performance-advice-comment small, .performance-advice-action small { color: #78849a; font-weight: 500; }
 .performance-advice-feedback fieldset label, .performance-advice-action { color: #485772; font-size: .76rem; }
-.performance-advice-action { display: flex; align-items: center; gap: 7px; margin-top: 12px; }
+.performance-advice-feedback fieldset label, .performance-follow-up-outcomes label { display: flex; align-items: center; gap: 7px; margin: 0; }
+.performance-advice-action { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 12px; }
 .performance-advice-action[hidden] { display: none; }
 .performance-advice-comment { display: grid; gap: 5px; margin-top: 12px; color: #52617b; font-size: .76rem; font-weight: 700; }
 .performance-advice-comment textarea { width: 100%; resize: vertical; padding: 9px; border: 1px solid #cad5e8; border-radius: 8px; color: #17213a; font: inherit; }
