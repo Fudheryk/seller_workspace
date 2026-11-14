@@ -71,6 +71,12 @@ def test_workspace_ui_adds_loaders_from_login_through_navigation():
     assert "Forgot password" not in html
 
 
+def test_performance_advice_close_is_not_left_in_loading_state():
+    html = (ROOT / "templates" / "web_performance.html").read_text(encoding="utf-8")
+
+    assert 'value="close" data-local-action>Fermer</button>' in html
+
+
 def test_global_health_has_detail_page_and_overview_score():
     templates = ROOT / "templates"
     overview = (templates / "web_shop_overview.html").read_text(encoding="utf-8")
