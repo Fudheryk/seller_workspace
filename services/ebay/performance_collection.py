@@ -4563,10 +4563,12 @@ def listing_month_performance(
     ebay_id: str,
     month: str,
     *,
+    end_month: str | None = None,
+    through_day: str | None = None,
     today: str | None = None,
     database: str | Path = DATABASE,
 ) -> dict | None:
-    """One listing, one UTC month, one row per calendar day.
+    """One listing over a UTC month range, one row per calendar day.
 
     Totals add observed values only. A missing day stays missing. A future day
     is not called missing. A civil day before the stored creation time is not
@@ -4574,7 +4576,17 @@ def listing_month_performance(
     Several listings of one product are not added together.
     """
 
-    days = _month_dates(month)
+    first_month = _month_dates(month)
+    last_month = _month_dates(end_month or month)
+    first_day = first_month[0]
+    last_day = last_month[-1]
+    if through_day:
+        try:
+            last_day = min(last_day, date.fromisoformat(str(through_day)))
+        except ValueError as exc:
+            raise PerformanceCollectionError("throughDay must use YYYY-MM-DD") from exc
+    _first, _last, day_values = _period_bounds(first_day.isoformat(), last_day.isoformat())
+    days = [date.fromisoformat(value) for value in day_values]
     current = date.fromisoformat(today) if today else datetime.now(timezone.utc).date()
     listing_id = str(ebay_id or "").strip()
     if not listing_id:
@@ -5003,6 +5015,7 @@ def listing_month_performance(
         partial = True
     result = {
         "month": month,
+        "period": {"startDay": days[0].isoformat(), "endDay": days[-1].isoformat()},
         "scope": "listing",
         "partial": partial,
         "coverage": coverage,
@@ -5087,7 +5100,7 @@ def listing_month_performance(
         result["diagnosticScore"] = {
             "state": "insufficient_data",
             "label": "—",
-            "reason": "Aucune journée terminée dans ce mois.",
+            "reason": "Aucune journée terminée dans cette période.",
         }
     return result
 

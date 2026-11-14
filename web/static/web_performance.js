@@ -24,7 +24,8 @@ const sheet = document.querySelector("#performanceSheet");
 const sheetTitle = document.querySelector("#performanceSheetTitle");
 const sheetIdentity = document.querySelector("#performanceSheetIdentity");
 const sheetListing = document.querySelector("#performanceSheetListing");
-const sheetMonth = document.querySelector("#performanceMonth");
+const sheetStartMonth = document.querySelector("#performanceSheetStartMonth");
+const sheetEndMonth = document.querySelector("#performanceSheetEndMonth");
 const sheetRows = document.querySelector("#performanceMonthRows");
 const sheetSummary = document.querySelector("#performanceMonthSummary");
 const sheetCoverage = document.querySelector("#performanceMonthCoverage");
@@ -87,6 +88,10 @@ function monthEnd(value) {
 
 function selectedPeriod() {
   return { startDay: monthStart(startMonth.value), endDay: monthEnd(endMonth.value) };
+}
+
+function selectedSheetPeriod() {
+  return { startDay: monthStart(sheetStartMonth.value), endDay: monthEnd(sheetEndMonth.value) };
 }
 
 function periodValidationMessage(period) {
@@ -639,7 +644,7 @@ function appendRow(row) {
   open.className = "activity-detail-button";
   open.dataset.localAction = "true";
   open.textContent = "Mois";
-  open.addEventListener("click", () => openPerformanceMonth(row.ebayId, endMonth.value));
+  open.addEventListener("click", () => openPerformanceMonth(row.ebayId));
   actions.append(open);
   if (url) {
     const link = document.createElement("a");
@@ -1380,7 +1385,7 @@ function performanceMonthCsv(payload) {
     csvLine(["Annonce", listing.title || ""]),
     csvLine(["Identifiant eBay", listing.ebayId || ""]),
     csvLine(["Marketplace", marketplaceLabel(listing.marketplaceId)]),
-    csvLine(["Mois", payload?.month || ""]),
+    csvLine(["Période", `${payload?.period?.startDay || ""} → ${payload?.period?.endDay || ""}`]),
     csvLine(["Devise", currency]),
     csvLine(["Fuseau du trafic", zone]),
     csvLine(["Fenêtre des ventes, frais et dépense pub", "UTC"]),
@@ -1433,7 +1438,7 @@ function performanceMonthCsv(payload) {
       change.value || "", change.previous || "", change.source || "",
     ]));
   }
-  if (!payload?.changes?.length) rows.push(csvLine(["Aucune modification observée sur ce mois."]));
+  if (!payload?.changes?.length) rows.push(csvLine(["Aucune modification observée sur cette période."]));
   return rows.join("\r\n");
 }
 
@@ -1449,11 +1454,12 @@ function downloadCsv(name, text) {
 
 function exportPerformanceMonth() {
   if (!monthPayload) {
-    status.textContent = "Le mois n’est pas chargé.";
+    status.textContent = "La période n’est pas chargée.";
     return;
   }
   const listing = monthPayload.listing || {};
-  const name = `performance-${listing.marketplaceId || "marketplace"}-${listing.ebayId || sheetEbayId}-${monthPayload.month || sheetMonth.value}.csv`;
+  const range = monthPayload.period || selectedSheetPeriod();
+  const name = `performance-${listing.marketplaceId || "marketplace"}-${listing.ebayId || sheetEbayId}-${range.startDay}_${range.endDay}.csv`;
   downloadCsv(name, performanceMonthCsv(monthPayload));
 }
 
@@ -1804,7 +1810,8 @@ function renderMonth(payload) {
     sheetListing.append(option);
   }
   sheetListing.disabled = choices.length < 2;
-  sheetMonth.value = payload.month;
+  sheetStartMonth.value = payload.period?.startDay?.slice(0, 7) || payload.month;
+  sheetEndMonth.value = payload.period?.endDay?.slice(0, 7) || payload.month;
   sheetSummary.replaceChildren();
   const coverage = payload.coverageByMetric || {};
   const currency = listing.currency || "";
@@ -1901,7 +1908,7 @@ function renderMonth(payload) {
   }
   if (!payload.changes?.length) {
     const item = document.createElement("li");
-    item.textContent = "Aucune modification observée sur ce mois.";
+    item.textContent = "Aucune modification observée sur cette période.";
     sheetChanges.append(item);
   }
   sheetRows.replaceChildren();
@@ -1912,8 +1919,8 @@ function renderMonth(payload) {
     }
     const when = document.createElement("td");
     when.className = "performance-date";
-    const [, month, dayNumber] = row.day.split("-");
-    when.textContent = `${dayNumber}/${month}`;
+    const [year, month, dayNumber] = row.day.split("-");
+    when.textContent = `${dayNumber}/${month}/${year.slice(2)}`;
     if (row.statusLabel === "Divergence historique" || row.statusLabel === "Provenance mixte" || row.statusLabel === "Validé") {
       when.title = row.statusLabel;
     }
@@ -1978,26 +1985,41 @@ function renderMonth(payload) {
 }
 
 async function loadPerformanceMonth() {
+  const period = selectedSheetPeriod();
+  const periodError = periodValidationMessage(period);
+  if (periodError) {
+    status.textContent = periodError;
+    return;
+  }
   monthPayload = null;
   const exportButton = monthExportButton();
   if (exportButton) exportButton.disabled = true;
-  status.textContent = "Chargement du mois…";
+  status.textContent = "Chargement de la période…";
   const response = await fetch("/api/shops/performance/month", {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ shopId, ebayId: sheetEbayId, month: sheetMonth.value }),
+    body: JSON.stringify({
+      shopId,
+      ebayId: sheetEbayId,
+      startMonth: sheetStartMonth.value,
+      endMonth: sheetEndMonth.value,
+      endDay: period.endDay,
+    }),
   });
   if (response.status === 401) { window.location.replace("/login"); return; }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    status.textContent = payload.error || "Impossible de charger le mois.";
+    status.textContent = payload.error || "Impossible de charger la période.";
     return;
   }
   monthPayload = payload;
   if (exportButton) exportButton.disabled = false;
   renderMonth(payload);
-  status.textContent = `${payload.month} · ${shopLabel}`;
+  startMonth.value = sheetStartMonth.value;
+  endMonth.value = sheetEndMonth.value;
+  savePerformancePeriod();
+  status.textContent = `${civilLabel(payload.period.startDay)} → ${civilLabel(payload.period.endDay)} · ${shopLabel}`;
   rememberPerformance("month");
 }
 
@@ -2013,9 +2035,8 @@ function rememberPerformance(view) {
     params.set("direction", sortDirection);
   }
   if (adviceGroup) params.set("advice", adviceGroup);
-  if (view === "month" && sheetEbayId && /^\d{4}-\d{2}$/.test(sheetMonth.value || "")) {
+  if (view === "month" && sheetEbayId) {
     params.set("ebayId", sheetEbayId);
-    params.set("month", sheetMonth.value);
   }
   const query = params.toString();
   const next = `${window.location.pathname}${query ? `?${query}` : ""}`;
@@ -2024,9 +2045,10 @@ function rememberPerformance(view) {
   }
 }
 
-function openPerformanceMonth(ebayId, month) {
+function openPerformanceMonth(ebayId) {
   sheetEbayId = ebayId;
-  sheetMonth.value = month || new Date().toISOString().slice(0, 7);
+  sheetStartMonth.value = startMonth.value;
+  sheetEndMonth.value = endMonth.value;
   browse.hidden = true;
   sheet.hidden = false;
   const periodExport = document.querySelector("#performancePeriodExport");
@@ -2092,15 +2114,8 @@ document.querySelector("#performanceSheetBack").addEventListener("click", () => 
   rememberPerformance("day");
   loadPerformance(true);
 });
-document.querySelector("#performanceMonthPrev").addEventListener("click", () => {
-  sheetMonth.value = shiftMonth(sheetMonth.value, -1);
-  loadPerformanceMonth();
-});
-document.querySelector("#performanceMonthNext").addEventListener("click", () => {
-  sheetMonth.value = shiftMonth(sheetMonth.value, 1);
-  loadPerformanceMonth();
-});
-sheetMonth.addEventListener("change", () => { if (!renderingMonth) loadPerformanceMonth(); });
+sheetStartMonth.addEventListener("change", () => { if (!renderingMonth) loadPerformanceMonth(); });
+sheetEndMonth.addEventListener("change", () => { if (!renderingMonth) loadPerformanceMonth(); });
 sheetListing.addEventListener("change", () => {
   if (renderingMonth) return;
   sheetEbayId = sheetListing.value;
@@ -2124,16 +2139,22 @@ const savedPeriod = readPerformancePeriod();
 const latestMonth = completedParisDay().slice(0, 7);
 const openingStartMonth = /^\d{4}-\d{2}-\d{2}$/.test(requestedStart)
   ? requestedStart.slice(0, 7)
-  : (/^\d{4}-\d{2}$/.test(savedPeriod.startMonth || "") ? savedPeriod.startMonth : shiftMonth(latestMonth, -2));
+  : (/^\d{4}-\d{2}$/.test(requestedMonth)
+    ? shiftMonth(requestedMonth, -2)
+    : (/^\d{4}-\d{2}$/.test(savedPeriod.startMonth || "") ? savedPeriod.startMonth : shiftMonth(latestMonth, -2)));
 const openingEndMonth = /^\d{4}-\d{2}-\d{2}$/.test(requestedEnd)
   ? requestedEnd.slice(0, 7)
-  : (/^\d{4}-\d{2}$/.test(savedPeriod.endMonth || "") ? savedPeriod.endMonth : latestMonth);
+  : (/^\d{4}-\d{2}$/.test(requestedMonth)
+    ? requestedMonth
+    : (/^\d{4}-\d{2}$/.test(savedPeriod.endMonth || "") ? savedPeriod.endMonth : latestMonth));
 startMonth.max = latestMonth;
 endMonth.max = latestMonth;
+sheetStartMonth.max = latestMonth;
+sheetEndMonth.max = latestMonth;
 startMonth.value = openingStartMonth <= latestMonth ? openingStartMonth : shiftMonth(latestMonth, -2);
 endMonth.value = openingEndMonth <= latestMonth ? openingEndMonth : latestMonth;
 loadPerformance(true).then(() => {
-  if (requestedEbayId && /^\d{4}-\d{2}$/.test(requestedMonth)) {
-    openPerformanceMonth(requestedEbayId, requestedMonth);
+  if (requestedEbayId) {
+    openPerformanceMonth(requestedEbayId);
   }
 });

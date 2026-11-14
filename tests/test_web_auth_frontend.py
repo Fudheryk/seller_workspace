@@ -146,6 +146,9 @@ def test_performance_essential_view_distinguishes_ebay_total_impressions():
     assert 'id="performanceAdviceSort"' in performance_html
     assert 'id="performanceStartMonth" type="month"' in performance_html
     assert 'id="performanceEndMonth" type="month"' in performance_html
+    assert 'id="performanceSheetStartMonth" type="month"' in performance_html
+    assert 'id="performanceSheetEndMonth" type="month"' in performance_html
+    assert 'id="performanceMonth"' not in performance_html
     assert 'id="performanceDay"' not in performance_html
     assert 'value="advicePriority:desc"' in performance_html
     assert 'id="performanceAdviceDialog"' in performance_html

@@ -853,7 +853,7 @@ summary.performance-quality { cursor: pointer; }
 .performance-score.score-low { background: #fde8e8; color: #b42318; }
 .performance-score.score-missing { background: #edf1f7; color: #68748d; }
 .performance-day label { color: #64708c; font-size: .82rem; white-space: nowrap; }
-.performance-sheet-tools { grid-template-columns: minmax(220px, 1fr) auto; }
+.performance-sheet-tools { grid-template-columns: minmax(220px, 1fr) minmax(150px, auto) minmax(150px, auto); }
 .performance-sheet-actions { display: flex; gap: 8px; align-items: center; }
 .performance-sheet-actions .secondary-button { width: auto; min-height: 40px; margin: 0; }
 .performance-sheet-actions .secondary-button:disabled { opacity: .55; cursor: default; }

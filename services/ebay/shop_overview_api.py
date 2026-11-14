@@ -1295,7 +1295,9 @@ def shop_performance_month():
         page = listing_month_performance(
             shop_id,
             str(payload.get("ebayId") or ""),
-            str(payload.get("month") or ""),
+            str(payload.get("startMonth") or payload.get("month") or ""),
+            end_month=str(payload.get("endMonth") or payload.get("month") or ""),
+            through_day=str(payload.get("endDay") or "") or None,
             database=_database(),
         )
     except PerformanceCollectionError as exc:

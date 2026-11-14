@@ -249,9 +249,9 @@ Une annonce seule ne permet pas d’estimer la demande totale du marché.
 - [ ] **J7 — Accessibilité.** Valider clavier, états textuels et lecteurs d’écran.
 - [x] **J8 — Filtre et tri.** Filtre explicite par groupe et tri avant pagination ;
   les pastilles de synthèse restent synchronisées avec le filtre.
-- [x] **J9 — Période mensuelle.** La vue principale utilise une plage de mois,
-  conserve la préférence dans le mécanisme de cookie existant et garde le détail
-  mensuel d’une annonce indépendant de cette plage.
+- [x] **J9 — Période mensuelle.** La vue principale et le détail d’une annonce
+  utilisent la même plage de mois ; la préférence est conservée dans le mécanisme
+  de cookie existant et reste identique lorsqu’on change d’annonce.
 
 ## Données disponibles et limites connues au début du test
 
