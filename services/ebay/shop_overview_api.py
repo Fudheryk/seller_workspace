@@ -1308,6 +1308,16 @@ def shop_performance_month():
         raise
     if page is None:
         return _error("listing was not found for this shop", 404)
+    advice = page.get("performanceAdvice") or {}
+    recommendation_id = str(advice.get("recommendationId") or "")
+    if recommendation_id:
+        advice["operatorFeedback"] = latest_performance_feedback(
+            shop_id, [recommendation_id], database=_database()
+        ).get(recommendation_id)
+        page["performanceAdvice"] = advice
+    page["performanceFollowUp"] = performance_follow_ups_for_listings(
+        shop_id, [str(payload.get("ebayId") or "")], database=_database()
+    ).get(str(payload.get("ebayId") or ""))
     return _cors(jsonify({"ok": True, "shopId": shop_id, **page}))
 
 

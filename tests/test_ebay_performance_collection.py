@@ -420,6 +420,8 @@ def test_listing_month_lists_every_day_and_sums_only_observed_values(tmp_path):
     assert period["period"] == {"startDay": "2026-09-01", "endDay": "2026-10-09"}
     assert period["dayCount"] == 39
     assert period["totals"]["impressions"] == "0"
+    assert period["performanceAdvice"]["ruleVersion"] == "performance-advisor-v1"
+    assert period["performanceAdviceMetrics"]["impressions"]["state"] == "observed"
     other = listing_month_performance(1, "222", "2026-10", today="2026-10-09", database=database)
     assert other["rows"][0]["impressions"]["label"] == "99"
     assert listing_month_performance(2, "111", "2026-10", today="2026-10-09", database=database) is None

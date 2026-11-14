@@ -27,6 +27,8 @@ Une case cochée signifie « prouvé ou décidé », pas « idée séduisante »
 - [x] Filtrer par type de conseil et trier globalement par priorité, confiance ou type.
 - [x] Sélectionner la période par mois, avec trois mois par défaut et préférence
   mémorisée par shop indépendamment de l’annonce consultée.
+- [x] Afficher le conseil dans le détail d’une annonce et ouvrir le même dialogue
+  de preuve, feedback et suivi que depuis le tableau principal.
 - [ ] Revue humaine de fin de période avant toute modification des règles.
 
 ## Gel actif de la V1

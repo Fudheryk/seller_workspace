@@ -63,6 +63,10 @@
             <div class="performance-day"><label for="performanceSheetStartMonth">Du mois</label><input id="performanceSheetStartMonth" type="month" aria-label="Premier mois du détail"></div>
             <div class="performance-day"><label for="performanceSheetEndMonth">Au mois</label><input id="performanceSheetEndMonth" type="month" aria-label="Dernier mois du détail"></div>
           </div>
+          <section id="performanceSheetAdvice" class="performance-sheet-advice" aria-label="Conseil de performance pour cette annonce" hidden>
+            <div><span>Conseil</span><strong id="performanceSheetAdviceLabel">—</strong><small id="performanceSheetAdviceEvidence"></small></div>
+            <button id="performanceSheetAdviceOpen" class="activity-detail-button" type="button" data-local-action>Voir le détail</button>
+          </section>
           <div class="aspect-marketplace-summary" id="performanceMonthSummary"></div>
           <p id="performanceMonthCoverage" class="muted-copy"></p>
           <p id="performanceRefundSync" class="muted-copy"></p>

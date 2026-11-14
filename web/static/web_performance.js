@@ -30,6 +30,10 @@ const sheetRows = document.querySelector("#performanceMonthRows");
 const sheetSummary = document.querySelector("#performanceMonthSummary");
 const sheetCoverage = document.querySelector("#performanceMonthCoverage");
 const sheetChanges = document.querySelector("#performanceChanges");
+const sheetAdvice = document.querySelector("#performanceSheetAdvice");
+const sheetAdviceLabel = document.querySelector("#performanceSheetAdviceLabel");
+const sheetAdviceEvidence = document.querySelector("#performanceSheetAdviceEvidence");
+const sheetAdviceOpen = document.querySelector("#performanceSheetAdviceOpen");
 let sheetEbayId = "";
 let monthPayload = null;
 let renderingMonth = false;
@@ -1812,6 +1816,29 @@ function renderMonth(payload) {
   sheetListing.disabled = choices.length < 2;
   sheetStartMonth.value = payload.period?.startDay?.slice(0, 7) || payload.month;
   sheetEndMonth.value = payload.period?.endDay?.slice(0, 7) || payload.month;
+  const advice = payload.performanceAdvice || null;
+  sheetAdvice.hidden = !advice;
+  if (advice) {
+    sheetAdvice.className = `performance-sheet-advice tone-${advice.tone || "muted"}`;
+    sheetAdviceLabel.textContent = advice.label || "Données insuffisantes";
+    sheetAdviceEvidence.textContent = advice.shortEvidence || "Détail indisponible";
+    const metrics = payload.performanceAdviceMetrics || {};
+    const adviceRow = {
+      ebayId: listing.ebayId,
+      marketplaceId: listing.marketplaceId,
+      title: listing.title,
+      diagnosticScore: payload.diagnosticScore,
+      performanceAdvice: advice,
+      performanceFollowUp: payload.performanceFollowUp || null,
+      impressions: metrics.impressions,
+      views: metrics.views,
+      unitsSold: metrics.unitsSold,
+      availabilityRate: metrics.availabilityRate,
+    };
+    sheetAdviceOpen.onclick = () => openAdviceDialog(adviceRow);
+  } else {
+    sheetAdviceOpen.onclick = null;
+  }
   sheetSummary.replaceChildren();
   const coverage = payload.coverageByMetric || {};
   const currency = listing.currency || "";

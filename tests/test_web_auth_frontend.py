@@ -148,6 +148,8 @@ def test_performance_essential_view_distinguishes_ebay_total_impressions():
     assert 'id="performanceEndMonth" type="month"' in performance_html
     assert 'id="performanceSheetStartMonth" type="month"' in performance_html
     assert 'id="performanceSheetEndMonth" type="month"' in performance_html
+    assert 'id="performanceSheetAdvice"' in performance_html
+    assert 'id="performanceSheetAdviceOpen"' in performance_html
     assert 'id="performanceMonth"' not in performance_html
     assert 'id="performanceDay"' not in performance_html
     assert 'value="advicePriority:desc"' in performance_html
@@ -160,6 +162,7 @@ def test_performance_essential_view_distinguishes_ebay_total_impressions():
     assert 'const PERFORMANCE_PERIOD_COOKIE = `performancePeriod_${shopId}`' in javascript
     assert "document.cookie" in javascript
     assert "shiftMonth(latestMonth, -2)" in javascript
+    assert "sheetAdviceOpen.onclick = () => openAdviceDialog(adviceRow)" in javascript
     assert "for (let page = 0; page < 20" not in javascript
     assert '"Exporter la journée"' not in javascript
     assert "min-width: 2070px; table-layout: auto" in css

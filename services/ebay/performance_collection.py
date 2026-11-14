@@ -5088,20 +5088,27 @@ def listing_month_performance(
             offset=0,
             database=database,
         )
-        result["diagnosticScore"] = next(
-            (
-                item.get("diagnosticScore")
-                for item in scored["rows"]
-                if item["ebayId"] == listing_id
-            ),
-            {"state": "insufficient_data", "label": "—", "reason": "Annonce hors de la page de cohorte."},
+        scored_listing = next(
+            (item for item in scored["rows"] if item["ebayId"] == listing_id),
+            None,
         )
+        result["diagnosticScore"] = (
+            scored_listing.get("diagnosticScore") if scored_listing else
+            {"state": "insufficient_data", "label": "—", "reason": "Annonce hors de la page de cohorte."}
+        )
+        result["performanceAdvice"] = scored_listing.get("performanceAdvice") if scored_listing else None
+        result["performanceAdviceMetrics"] = {
+            key: scored_listing.get(key)
+            for key in ("impressions", "views", "unitsSold", "availabilityRate")
+        } if scored_listing else {}
     else:
         result["diagnosticScore"] = {
             "state": "insufficient_data",
             "label": "—",
             "reason": "Aucune journée terminée dans cette période.",
         }
+        result["performanceAdvice"] = None
+        result["performanceAdviceMetrics"] = {}
     return result
 
 

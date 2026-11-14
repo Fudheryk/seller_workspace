@@ -834,6 +834,7 @@ body.detail-open { overflow: hidden; }
 }
 @media (max-width: 720px) {
   .performance-advice-summary { align-items: flex-start; flex-direction: column; }
+  .performance-sheet-advice { align-items: flex-start; flex-direction: column; }
   .performance-advice-feedback fieldset { grid-template-columns: 1fr; }
   .performance-follow-up-evidence, .performance-follow-up-action-fields, .performance-follow-up-outcomes { grid-template-columns: 1fr; }
   .performance-tools {
@@ -854,6 +855,13 @@ summary.performance-quality { cursor: pointer; }
 .performance-score.score-missing { background: #edf1f7; color: #68748d; }
 .performance-day label { color: #64708c; font-size: .82rem; white-space: nowrap; }
 .performance-sheet-tools { grid-template-columns: minmax(220px, 1fr) minmax(150px, auto) minmax(150px, auto); }
+.performance-sheet-advice { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 13px; padding: 11px 13px; border: 1px solid #dce4f1; border-radius: 9px; background: #f8faff; }
+.performance-sheet-advice > div { display: grid; gap: 2px; }
+.performance-sheet-advice span, .performance-sheet-advice small { color: #71809b; font-size: .7rem; }
+.performance-sheet-advice strong { color: #174fce; font-size: .84rem; }
+.performance-sheet-advice.tone-opportunity strong { color: #087a47; }
+.performance-sheet-advice.tone-warning strong { color: #9a6000; }
+.performance-sheet-advice.tone-muted strong { color: #6f7b92; }
 .performance-sheet-actions { display: flex; gap: 8px; align-items: center; }
 .performance-sheet-actions .secondary-button { width: auto; min-height: 40px; margin: 0; }
 .performance-sheet-actions .secondary-button:disabled { opacity: .55; cursor: default; }
