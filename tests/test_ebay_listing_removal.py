@@ -52,6 +52,36 @@ def test_low_visibility_keeps_the_business_reason_in_audit(tmp_path, monkeypatch
     assert events[0]["details"]["ebayEndingReason"] == "OtherListingError"
 
 
+def test_unsupported_supplier_monitoring_keeps_the_business_reason_in_audit(tmp_path, monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        removal,
+        "purge_ended_listing_references",
+        lambda *args, **kwargs: {"removed": True},
+    )
+    monkeypatch.setattr(
+        removal,
+        "record_activity_event",
+        lambda *args, **kwargs: events.append(kwargs),
+    )
+
+    database = tmp_path / "removal.db"
+    ensure_core_parent_tables(database, shop_ids=(1,))
+    removal._record_local_removals(
+        1,
+        ["125"],
+        "SupplierMonitoringUnsupported",
+        database,
+        operator_comment="Amazon Germany is outside the current Supplier Monitor scope",
+    )
+
+    assert events[0]["after"]["endingReason"] == "SupplierMonitoringUnsupported"
+    assert events[0]["details"]["ebayEndingReason"] == "NotAvailable"
+    assert events[0]["details"]["operatorComment"] == (
+        "Amazon Germany is outside the current Supplier Monitor scope"
+    )
+
+
 def test_cost_too_high_keeps_the_business_reason_in_audit(tmp_path, monkeypatch):
     events = []
     monkeypatch.setattr(

@@ -373,6 +373,7 @@ def _manual_reason_label(value: object) -> str:
         "Ineffective": "Ineffective product (many impressions, no views)",
         "LowVisibility": "Ineffective product (few impressions, no views)",
         "LowAvailability": "Low availability (frequently unavailable)",
+        "SupplierMonitoringUnsupported": "Supplier monitoring is not supported for this source",
         "CostTooHigh": "Cost too high",
         "RequireCompliance": "Require compliance",
         "OtherListingError": "Duplicate or listing error",

@@ -305,6 +305,7 @@ def test_listings_frontend_uses_the_authenticated_listings_contract():
     assert 'value="Ineffective">Ineffective product (many impressions, no views)' in html
     assert 'value="LowVisibility">Ineffective product (few impressions, no views)' in html
     assert 'value="LowAvailability">Low availability (frequently unavailable)' in html
+    assert 'value="SupplierMonitoringUnsupported">Supplier monitoring is not supported for this source' in html
     assert 'value="CostTooHigh">Cost too high' in html
     assert 'value="RequireCompliance">Require compliance' in html
     assert 'id="markupUndoBar"' in html
