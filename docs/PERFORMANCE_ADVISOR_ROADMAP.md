@@ -24,6 +24,7 @@ Une case cochée signifie « prouvé ou décidé », pas « idée séduisante »
 - [x] Événement versionné dans `ebayActivityEvents`, sans journal parallèle.
 - [x] Action prévue : suivi préparé à J+14.
 - [x] Afficher et enregistrer le résultat réel à J+14.
+- [x] Filtrer par type de conseil et trier globalement par priorité, confiance ou type.
 - [ ] Revue humaine de fin de période avant toute modification des règles.
 
 ## Gel actif de la V1
@@ -244,6 +245,8 @@ Une annonce seule ne permet pas d’estimer la demande totale du marché.
 - [x] **J5 — Feedback discret.** Aucun avis demandé au chargement.
 - [ ] **J6 — Suivi.** Regrouper les bilans dus seulement si leur nombre justifie un écran.
 - [ ] **J7 — Accessibilité.** Valider clavier, états textuels et lecteurs d’écran.
+- [x] **J8 — Filtre et tri.** Filtre explicite par groupe et tri avant pagination ;
+  les pastilles de synthèse restent synchronisées avec le filtre.
 
 ## Données disponibles et limites connues au début du test
 

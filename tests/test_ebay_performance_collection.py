@@ -3057,6 +3057,39 @@ def test_period_performance_aggregates_observed_days_and_scores_against_category
     assert all(row["performanceAdvice"]["group"] == selected_group for row in filtered["rows"])
 
 
+def test_performance_advice_sort_orders_all_rows_by_priority_confidence_and_type():
+    from projects.seller_workspace.services.ebay.performance_collection import _sort_performance_rows
+
+    rows = [
+        {
+            "ebayId": "watch",
+            "performanceAdvice": {"group": "watch", "confidence": "high", "actionable": False},
+        },
+        {
+            "ebayId": "listing",
+            "performanceAdvice": {"group": "listing", "confidence": "medium", "actionable": True},
+        },
+        {
+            "ebayId": "price",
+            "performanceAdvice": {"group": "price", "confidence": "high", "actionable": True},
+        },
+        {
+            "ebayId": "missing",
+            "performanceAdvice": {"group": "insufficient", "confidence": "none", "actionable": False},
+        },
+    ]
+
+    assert [row["ebayId"] for row in _sort_performance_rows(rows, "advicePriority", "desc")] == [
+        "price", "listing", "watch", "missing",
+    ]
+    assert [row["ebayId"] for row in _sort_performance_rows(rows, "adviceConfidence", "desc")][:2] == [
+        "watch", "price",
+    ]
+    assert [row["ebayId"] for row in _sort_performance_rows(rows, "adviceType", "asc")] == [
+        "price", "listing", "watch", "missing",
+    ]
+
+
 def test_period_performance_exposes_and_sorts_supplier_availability_rate(tmp_path):
     from datetime import datetime, timezone
 

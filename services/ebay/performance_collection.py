@@ -3113,6 +3113,7 @@ _PERFORMANCE_SORT_FIELDS = {
     "visibility", "attractiveness", "conversion", "availabilityRate",
     "impressions", "totalImpressions", "views", "unitsSold", "unitsNet",
     "sellingFee", "unitsCancelled", "unitsRefunded", "refundAmount", "clickRate", "conversionRate",
+    "advicePriority", "adviceConfidence", "adviceType",
 }
 
 
@@ -3151,6 +3152,17 @@ def _performance_sort_value(row: dict, field: str):
             return Decimal(str(price.get("value"))) if isinstance(price, dict) else None
         except InvalidOperation:
             return None
+    advice = row.get("performanceAdvice") or {}
+    if field == "advicePriority":
+        confidence = {"high": 3, "medium": 2, "low": 1, "none": 0}.get(advice.get("confidence"), 0)
+        group = {
+            "price": 4, "listing": 3, "visibility": 2, "watch": 1, "insufficient": 0,
+        }.get(advice.get("group"), 0)
+        return (100 if advice.get("actionable") is True else 0) + confidence * 10 + group
+    if field == "adviceConfidence":
+        return {"high": 3, "medium": 2, "low": 1, "none": 0}.get(advice.get("confidence"), 0)
+    if field == "adviceType":
+        return {"price": 1, "listing": 2, "visibility": 3, "watch": 4, "insufficient": 5}.get(advice.get("group"), 6)
     return _performance_metric_decimal(row.get(field))
 
 

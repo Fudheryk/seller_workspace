@@ -583,7 +583,7 @@ body.detail-open { overflow: hidden; }
   grid-template-columns: minmax(260px, 1.4fr) minmax(140px, .55fr) minmax(180px, .7fr) minmax(180px, .7fr);
   grid-template-areas:
     "search market start end"
-    "quick refunds refunds refunds";
+    "quick refunds advice advice-sort";
   align-items: end;
 }
 .performance-filter-search { grid-area: search; }
@@ -592,6 +592,8 @@ body.detail-open { overflow: hidden; }
 .performance-filter-end { grid-area: end; }
 .performance-filter-quick { grid-area: quick; }
 .performance-filter-refunds { grid-area: refunds; }
+.performance-filter-advice { grid-area: advice; }
+.performance-filter-advice-sort { grid-area: advice-sort; }
 .performance-tools > input,
 .performance-tools > select,
 .performance-tools .performance-day input,
@@ -827,7 +829,8 @@ body.detail-open { overflow: hidden; }
     grid-template-areas:
       "search market"
       "start end"
-      "quick refunds";
+      "quick refunds"
+      "advice advice-sort";
   }
 }
 @media (max-width: 720px) {
@@ -836,7 +839,7 @@ body.detail-open { overflow: hidden; }
   .performance-follow-up-evidence, .performance-follow-up-action-fields, .performance-follow-up-outcomes { grid-template-columns: 1fr; }
   .performance-tools {
     grid-template-columns: 1fr;
-    grid-template-areas: "search" "market" "start" "end" "quick" "refunds";
+    grid-template-areas: "search" "market" "start" "end" "quick" "refunds" "advice" "advice-sort";
   }
   .performance-daily-table .performance-listing-cell,
   .performance-daily-table thead th:first-child { width: 250px; min-width: 250px; max-width: 250px; }

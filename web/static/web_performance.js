@@ -13,6 +13,8 @@ const day = document.querySelector("#performanceDay");
 const startDay = document.querySelector("#performanceStartDay");
 const endDay = document.querySelector("#performanceEndDay");
 const marketplace = document.querySelector("#performanceMarketplace");
+const adviceType = document.querySelector("#performanceAdviceType");
+const adviceSort = document.querySelector("#performanceAdviceSort");
 const more = document.querySelector("#performanceMore");
 const refresh = document.querySelector("#refreshPerformance");
 const detailToggle = document.querySelector("#performanceDetailToggle");
@@ -44,7 +46,9 @@ let requestSortDirection = sortDirection;
 let loadedRows = [];
 let loadedCards = [];
 let loadedSelectedDay = "";
-let adviceGroup = "";
+const ADVICE_GROUPS = new Set(["", "price", "listing", "visibility", "watch", "insufficient"]);
+let adviceGroup = incomingPerformance.get("advice") || "";
+if (!ADVICE_GROUPS.has(adviceGroup)) adviceGroup = "";
 let adviceFeedbackValue = "";
 let adviceFeedbackRow = null;
 const PERFORMANCE_PAGE_SIZE = 100;
@@ -653,6 +657,18 @@ function performanceSortValue(row, key) {
     const value = Number(row[key]?.value);
     return Number.isFinite(value) ? value : null;
   }
+  if (key === "advicePriority") {
+    const advice = row.performanceAdvice || {};
+    const confidence = { high: 3, medium: 2, low: 1, none: 0 }[advice.confidence] || 0;
+    const group = { price: 4, listing: 3, visibility: 2, watch: 1, insufficient: 0 }[advice.group] || 0;
+    return (advice.actionable === true ? 100 : 0) + confidence * 10 + group;
+  }
+  if (key === "adviceConfidence") {
+    return { high: 3, medium: 2, low: 1, none: 0 }[row.performanceAdvice?.confidence] || 0;
+  }
+  if (key === "adviceType") {
+    return { price: 1, listing: 2, visibility: 3, watch: 4, insufficient: 5 }[row.performanceAdvice?.group] || 6;
+  }
   return observedNumber(row[key]);
 }
 
@@ -752,6 +768,10 @@ function makeSortable(header, key) {
   button.addEventListener("click", () => {
     sortDirection = sortBy === key && sortDirection === "asc" ? "desc" : "asc";
     sortBy = key;
+    if (adviceSort) {
+      const selected = `${sortBy}:${sortDirection}`;
+      adviceSort.value = [...adviceSort.options].some((option) => option.value === selected) ? selected : "";
+    }
     ensureDailyRateColumns();
     renderLoadedRows();
     rememberPerformance("day");
@@ -965,6 +985,7 @@ function renderAdviceSummary(payload) {
     button.textContent = `${label} ${count}`;
     button.addEventListener("click", () => {
       adviceGroup = value;
+      if (adviceType) adviceType.value = value;
       loadPerformance(true);
     });
     filters.append(button);
@@ -1947,6 +1968,7 @@ function rememberPerformance(view) {
     params.set("sort", sortBy);
     params.set("direction", sortDirection);
   }
+  if (adviceGroup) params.set("advice", adviceGroup);
   if (view === "month" && sheetEbayId && /^\d{4}-\d{2}$/.test(sheetMonth.value || "")) {
     params.set("ebayId", sheetEbayId);
     params.set("month", sheetMonth.value);
@@ -1991,6 +2013,17 @@ startDay.addEventListener("change", loadSelectedPeriod);
 endDay.addEventListener("change", loadSelectedPeriod);
 marketplace.addEventListener("change", () => {
   chosenMarketplace = marketplace.value;
+  loadPerformance(true);
+});
+adviceType?.addEventListener("change", () => {
+  adviceGroup = adviceType.value;
+  loadPerformance(true);
+});
+adviceSort?.addEventListener("change", () => {
+  const [field = "", direction = "asc"] = adviceSort.value.split(":");
+  sortBy = field;
+  sortDirection = direction === "desc" ? "desc" : "asc";
+  ensureDailyRateColumns();
   loadPerformance(true);
 });
 more.addEventListener("click", () => loadPerformance(false));
@@ -2038,6 +2071,9 @@ document.querySelector("#logoutButton").addEventListener("click", async () => {
   window.location.replace("/login");
 });
 ensureRefundAttachment();
+if ([...adviceType.options].some((option) => option.value === adviceGroup)) adviceType.value = adviceGroup;
+const initialAdviceSort = `${sortBy}:${sortDirection}`;
+if ([...adviceSort.options].some((option) => option.value === initialAdviceSort)) adviceSort.value = initialAdviceSort;
 ensureMonthExport();
 ensureDayExport();
 const requestedDay = incomingPerformance.get("day") || "";

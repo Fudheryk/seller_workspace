@@ -142,6 +142,9 @@ def test_performance_essential_view_distinguishes_ebay_total_impressions():
     performance_html = (ROOT / "templates" / "web_performance.html").read_text(encoding="utf-8")
     assert 'id="performanceExportDialog"' in performance_html
     assert 'id="performanceAdviceSummary"' in performance_html
+    assert 'id="performanceAdviceType"' in performance_html
+    assert 'id="performanceAdviceSort"' in performance_html
+    assert 'value="advicePriority:desc"' in performance_html
     assert 'id="performanceAdviceDialog"' in performance_html
     assert 'id="performanceAdviceFeedbackChoices"' in performance_html
     assert 'id="performanceAdviceFeedbackReasons"' in performance_html
