@@ -138,6 +138,13 @@ def test_performance_essential_view_distinguishes_ebay_total_impressions():
     assert "min-width: 2070px; table-layout: auto" in css
     assert "white-space: normal" in css
     assert "compact ? 14 : 20" in javascript
+    assert "Âge ${counterValue(score?.listingAgeDays)}" in javascript
+    assert "collectés ${counterValue(score?.collectedDays)}" in javascript
+    assert "éligibles ${counterValue(score?.eligibleDays)}" in javascript
+    assert "analysés ${counterValue(score?.analyzedDays)}" in javascript
+    assert "Conseil : 180 jours maximum" in javascript
+    assert "COLLECTION_NOT_VALIDATED" in javascript
+    assert "SUPPLIER_AVAILABILITY_UNKNOWN" in javascript
 
 
 def test_sales_page_uses_month_shop_marketplace_filters_and_persistent_preferences():

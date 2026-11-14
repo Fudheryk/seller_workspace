@@ -299,6 +299,25 @@ def test_score_window_resets_on_price_or_supplier_product_change_and_keeps_raw_h
         end_day=date(2026, 10, 4),
     )
     assert records[0]["windowDaysUsed"] == 2
+    assert records[0]["windowStart"] == "2026-10-03"
+    assert records[0]["collectedDays"] == 4
+    assert records[0]["windowReductionReasons"] == [
+        {
+            "code": "PRICE_CHANGE",
+            "day": "2026-10-02",
+            "source": "ebayListingFieldChanges.sale_price",
+        },
+        {
+            "code": "SOURCE_CHANGE",
+            "day": "2026-10-03",
+            "source": "ebayActivityEvents.listing_source_changed",
+        },
+    ]
+    assert records[0]["exclusionReasonsByDay"]["2026-10-01"] == [
+        "PRICE_CHANGE",
+        "SOURCE_CHANGE",
+    ]
+    assert records[0]["exclusionReasonsByDay"]["2026-10-02"] == ["SOURCE_CHANGE"]
     assert records[0]["transactions"] == 2
     assert records[0]["transactions"] != 6  # two order lines, not six units
     assert len(metrics) == 12  # raw history remains untouched
@@ -613,6 +632,198 @@ def test_h4_engine_record_exposes_distinct_history_counters():
     assert record["trafficObservedDays"] == 1
     assert record["trafficCollectedUnknownDays"] == 1
     assert record["trafficNotCollectedDays"] == 1
+    assert "COLLECTION_MISSING" in record["exclusionReasonsByDay"]["2026-10-03"]
+
+
+def test_h4_window_starts_on_first_observed_or_explicitly_inferred_traffic_day():
+    from datetime import date, datetime, timezone
+
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        IMPRESSIONS,
+        OBSERVED,
+        TRAFFIC_INFERRED_ZERO,
+        _score_window_records,
+    )
+
+    days = ["2026-10-01", "2026-10-02", "2026-10-03"]
+    common = dict(
+        catalog={
+            "111": {
+                "ebayId": "111",
+                "marketplaceId": "EBAY_FR",
+                "categoryId": "1",
+                "productId": None,
+            }
+        },
+        score_days=days,
+        eligibility={("111", day): True for day in days},
+        availability_history={},
+        transactions={},
+        starts={"111": datetime(2026, 9, 1, tzinfo=timezone.utc)},
+        price_resets={},
+        source_resets={},
+        recent_changes=set(),
+        traffic_readings={("EBAY_FR", day): "validated" for day in days},
+        end_day=date(2026, 10, 3),
+    )
+    observed_only = _score_window_records(
+        **common,
+        metrics={("111", days[2], IMPRESSIONS): ("4", OBSERVED)},
+    )[0]
+    with_inferred = _score_window_records(
+        **common,
+        metrics={
+            ("111", days[0], IMPRESSIONS): ("0", TRAFFIC_INFERRED_ZERO),
+            ("111", days[2], IMPRESSIONS): ("4", OBSERVED),
+        },
+    )[0]
+
+    assert observed_only["windowDaysUsed"] == 1
+    assert with_inferred["windowDaysUsed"] == 3
+    assert with_inferred["trafficInferredZeroDays"] == 1
+
+
+def test_h4_score_aggregates_only_confirmed_in_stock_days_without_lowering_collection():
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        _score_window_records,
+    )
+
+    days = ["2026-10-01", "2026-10-02"]
+    day1 = int(datetime(2026, 10, 1, tzinfo=timezone.utc).timestamp())
+    day2 = int(datetime(2026, 10, 2, tzinfo=timezone.utc).timestamp())
+    day3 = int(datetime(2026, 10, 3, tzinfo=timezone.utc).timestamp())
+    metrics = {
+        ("111", days[0], "impressions"): ("10", "observed"),
+        ("111", days[0], "views"): ("2", "observed"),
+        ("111", days[0], "units_sold"): ("1", "observed"),
+        ("111", days[1], "impressions"): ("1000", "observed"),
+        ("111", days[1], "views"): ("500", "observed"),
+        ("111", days[1], "units_sold"): ("20", "observed"),
+    }
+    record = _score_window_records(
+        catalog={
+            "111": {
+                "ebayId": "111",
+                "marketplaceId": "EBAY_DE",
+                "categoryId": "tools",
+                "productId": 7,
+            }
+        },
+        score_days=days,
+        eligibility={("111", day): True for day in days},
+        metrics=metrics,
+        availability_history={
+            7: [
+                {"available": True, "created": day1, "updated": day2 - 1},
+                {"available": False, "created": day2, "updated": day3 - 1},
+            ]
+        },
+        transactions={("111", days[0]): 1, ("111", days[1]): 20},
+        starts={},
+        price_resets={},
+        source_resets={},
+        recent_changes=set(),
+        traffic_readings={("EBAY_DE", day): "validated" for day in days},
+        end_day=date(2026, 10, 2),
+    )[0]
+
+    assert record["collectedDays"] == 2
+    assert record["knownAvailabilityDays"] == 2
+    assert record["inStockDays"] == 1
+    assert record["impressionsInternal"] == Decimal("10")
+    assert record["viewsTotal"] == Decimal("2")
+    assert record["transactions"] == 1
+    assert record["exclusionReasonsByDay"]["2026-10-02"] == [
+        "SUPPLIER_OUT_OF_STOCK"
+    ]
+
+
+def test_h4_valid_inferred_zero_days_satisfy_core_metric_coverage():
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        TRAFFIC_INFERRED_ZERO,
+        _score_window_records,
+    )
+
+    days = [f"2026-10-0{index}" for index in range(1, 6)]
+    start = int(datetime(2026, 10, 1, tzinfo=timezone.utc).timestamp())
+    end = int(datetime(2026, 10, 6, tzinfo=timezone.utc).timestamp())
+    metrics = {}
+    for index, day in enumerate(days):
+        quality = TRAFFIC_INFERRED_ZERO if index < 3 else "observed"
+        metrics[("111", day, "impressions")] = ("0" if index < 3 else "10", quality)
+        metrics[("111", day, "views")] = ("0" if index < 3 else "2", quality)
+        metrics[("111", day, "units_sold")] = ("0", "observed")
+    record = _score_window_records(
+        catalog={
+            "111": {
+                "ebayId": "111", "marketplaceId": "EBAY_DE",
+                "categoryId": "tools", "productId": 7,
+            }
+        },
+        score_days=days,
+        eligibility={("111", day): True for day in days},
+        metrics=metrics,
+        availability_history={7: [{"available": True, "created": start, "updated": end}]},
+        transactions={},
+        starts={"111": datetime(2026, 10, 1, tzinfo=timezone.utc)},
+        price_resets={},
+        source_resets={},
+        recent_changes=set(),
+        traffic_readings={("EBAY_DE", day): "validated" for day in days},
+        end_day=date(2026, 10, 5),
+    )[0]
+
+    assert record["trafficInferredZeroDays"] == 3
+    assert record["metricCoverage"]["impressions"] == 1.0
+    assert record["metricCoverage"]["views"] == 1.0
+    assert set(record["availableComponents"]) == {"conversion", "visibility"}
+    assert record["blockingReason"] == ""
+
+
+def test_h4_exclusion_reasons_distinguish_lifecycle_states():
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        EXISTENCE_REASON_AFTER_CONFIRMED_END,
+        EXISTENCE_REASON_BETWEEN_CYCLES,
+        EXISTENCE_REASON_STARTED,
+        _score_window_records,
+    )
+
+    days = ["2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04"]
+    record = _score_window_records(
+        catalog={
+            "111": {
+                "ebayId": "111", "marketplaceId": "EBAY_FR",
+                "categoryId": "tools", "productId": None,
+            }
+        },
+        score_days=days,
+        eligibility={("111", days[0]): True},
+        metrics={
+            ("111", days[0], "impressions"): ("1", "observed"),
+            ("111", days[2], "impressions"): ("1", "observed"),
+        },
+        availability_history={},
+        transactions={},
+        starts={"111": datetime(2026, 10, 1, tzinfo=timezone.utc)},
+        price_resets={},
+        source_resets={},
+        recent_changes=set(),
+        traffic_readings={("EBAY_FR", day): "validated" for day in days},
+        end_day=date(2026, 10, 4),
+        lifecycle_evidence={
+            ("111", days[0]): {"reason": EXISTENCE_REASON_STARTED},
+            ("111", days[1]): {"reason": EXISTENCE_REASON_BETWEEN_CYCLES},
+            ("111", days[2]): {"reason": EXISTENCE_REASON_STARTED},
+            ("111", days[3]): {"reason": EXISTENCE_REASON_AFTER_CONFIRMED_END},
+        },
+        restricted_days={("111", days[2])},
+    )[0]
+
+    assert record["exclusionReasonsByDay"][days[1]] == [
+        "BETWEEN_CONFIRMED_LIFECYCLES"
+    ]
+    assert record["exclusionReasonsByDay"][days[3]] == ["LISTING_ENDED"]
+    assert record["exclusionReasonsByDay"][days[2]] == ["EBAY_RESTRICTION"]
 
 
 def test_listing_lifecycle_supports_a_confirmed_end_and_relist_cycle():
@@ -711,3 +922,52 @@ def test_active_restriction_has_no_score_cohort_or_review_signal():
     assert result["restrictionSubstatus"] == "correctable"
     assert result["bottleneck"] is None
     assert result["reviewCandidate"] is False
+
+
+def test_score_contract_preserves_window_counters_reductions_and_exclusions():
+    target = _record(
+        99,
+        listingAgeDays=120,
+        collectedDays=25,
+        eligibleDays=20,
+        analyzedDays=8,
+        windowStart="2026-11-01",
+        windowEnd="2026-11-08",
+        windowReductionReasons=[{"code": "PRICE_CHANGE", "day": "2026-11-01"}],
+        exclusionReasonsByDay={
+            "2026-10-30": ["PRICE_CHANGE", "SUPPLIER_OUT_OF_STOCK"],
+            "2026-10-31": ["PRICE_CHANGE"],
+        },
+    )
+    result = score_listings([target, *[_record(index) for index in range(1, 11)]])["1099"]
+
+    assert result["listingAgeDays"] == 120
+    assert result["collectedDays"] == 25
+    assert result["eligibleDays"] == 20
+    assert result["analyzedDays"] == 8
+    assert result["windowStart"] == "2026-11-01"
+    assert result["windowEnd"] == "2026-11-08"
+    assert result["windowReductionReasons"] == [
+        {"code": "PRICE_CHANGE", "day": "2026-11-01"}
+    ]
+    assert result["exclusionReasonCounts"] == {
+        "PRICE_CHANGE": 2,
+        "SUPPLIER_OUT_OF_STOCK": 1,
+    }
+
+
+def test_unavailable_score_keeps_unknown_counters_unknown():
+    result = score_listings([_record(
+        99,
+        blockingReason="COVERAGE_LT_50",
+        listingAgeDays=None,
+        collectedDays=None,
+        eligibleDays=None,
+        analyzedDays=None,
+    )])["1099"]
+
+    assert result["state"] == "unavailable"
+    assert result["listingAgeDays"] is None
+    assert result["collectedDays"] is None
+    assert result["eligibleDays"] is None
+    assert result["analyzedDays"] is None

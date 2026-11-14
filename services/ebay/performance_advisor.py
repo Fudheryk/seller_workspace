@@ -163,7 +163,9 @@ def build_performance_advice(record: dict, score: dict, price_effect: dict | Non
     """Return one restrained, explainable recommendation for a listing."""
 
     effect = price_effect or {"state": "none", "ruleVersion": RULE_VERSION}
-    age = record.get("activeDays")
+    age = record.get("listingAgeDays")
+    if age is None:
+        age = record.get("activeDays")
     availability = _number(record.get("availabilityRate"))
     availability_coverage = _number(record.get("availabilityCoverage"))
     impressions = _number(record.get("impressionsInternal"))
@@ -180,6 +182,15 @@ def build_performance_advice(record: dict, score: dict, price_effect: dict | Non
     }
     for reason in record.get("reasons") or ():
         message = collection_gaps.get(str(reason))
+        if message and message not in common_caveats:
+            common_caveats.append(message)
+    reduction_messages = {
+        "PRICE_CHANGE": "La fenêtre d’analyse commence au dernier changement important de prix ; les journées antérieures restent conservées.",
+        "SOURCE_CHANGE": "La fenêtre d’analyse commence au dernier changement de fournisseur ; les journées antérieures restent conservées.",
+        "RESTRICTION_CLEARED": "La fenêtre d’analyse commence à la levée de la dernière restriction eBay ; les journées antérieures restent conservées.",
+    }
+    for reduction in record.get("windowReductionReasons") or ():
+        message = reduction_messages.get(str(reduction.get("code") or ""))
         if message and message not in common_caveats:
             common_caveats.append(message)
 
@@ -202,7 +213,7 @@ def build_performance_advice(record: dict, score: dict, price_effect: dict | Non
     if int(age) < MIN_AGE_DAYS:
         return _result(
             "NEW_LISTING", "watch", "Laisser mûrir", "neutral", "low",
-            f"{int(age)} j d’historique", "L’annonce est trop récente pour distinguer une tendance du lancement.",
+            f"{int(age)} j depuis la publication", "L’annonce est trop récente pour distinguer une tendance du lancement.",
             actionable=False, reasons=[f"Ancienneté inférieure à {MIN_AGE_DAYS} jours."],
             caveats=common_caveats, price_effect=effect,
         )

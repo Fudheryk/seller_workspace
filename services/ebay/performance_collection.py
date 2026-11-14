@@ -3325,13 +3325,32 @@ def _latest_price_resets(conn, shop_id: int, through: date) -> dict[str, date]:
 
 
 def _source_resets(conn, shop_id: int, through: date) -> dict[str, date]:
+    """Return supplier-source changes only; restriction clearance is distinct."""
+
     cutoff = int(datetime.combine(through + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc).timestamp())
     return {
         str(ebay_id): date.fromisoformat(day_from_timestamp(int(changed_at)))
         for ebay_id, changed_at in _optional_rows(
             conn,
             """SELECT subjectId, MAX(created) FROM ebayActivityEvents
-               WHERE shopId=? AND action IN ('listing_source_changed','ebay_restriction_cleared') AND created<?
+               WHERE shopId=? AND action='listing_source_changed' AND created<?
+               GROUP BY subjectId""",
+            (int(shop_id), cutoff),
+        )
+        if str(ebay_id or "") and int(changed_at or 0) > 0
+    }
+
+
+def _restriction_clearance_resets(conn, shop_id: int, through: date) -> dict[str, date]:
+    """Return the latest proven restriction clearance as its own regime change."""
+
+    cutoff = int(datetime.combine(through + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc).timestamp())
+    return {
+        str(ebay_id): date.fromisoformat(day_from_timestamp(int(changed_at)))
+        for ebay_id, changed_at in _optional_rows(
+            conn,
+            """SELECT subjectId, MAX(created) FROM ebayActivityEvents
+               WHERE shopId=? AND action='ebay_restriction_cleared' AND created<?
                GROUP BY subjectId""",
             (int(shop_id), cutoff),
         )
@@ -3368,11 +3387,17 @@ def _score_window_records(
     traffic_readings: dict[tuple[str, str], str],
     end_day: date,
     restrictions: dict[str, dict] | None = None,
+    restriction_resets: dict[str, date] | None = None,
+    lifecycle_evidence: dict[tuple[str, str], dict] | None = None,
+    restricted_days: set[tuple[str, str]] | None = None,
 ) -> list[dict]:
     """Build pure-engine inputs, restricting every numerator to in-stock days."""
 
     records = []
     restrictions = restrictions or {}
+    restriction_resets = restriction_resets or {}
+    lifecycle_evidence = lifecycle_evidence or {}
+    restricted_days = restricted_days or set()
     for entry in catalog.values():
         item_id = str(entry["ebayId"])
         eligible_days = [day for day in score_days if (item_id, day) in eligibility]
@@ -3428,11 +3453,44 @@ def _score_window_records(
             "listingAgeDays": listing_age_days,
             "collectedDays": collected_days,
             "eligibleDays": len(eligible_days),
+            "windowEnd": end_day.isoformat(),
         }
+        day_exclusions: dict[str, list[str]] = {day: [] for day in score_days}
+        for current_day in score_days:
+            current_date = date.fromisoformat(current_day)
+            lifecycle = lifecycle_evidence.get((item_id, current_day), {})
+            lifecycle_reason = str(lifecycle.get("reason") or "")
+            if lifecycle_reason == EXISTENCE_REASON_BEFORE_START or (
+                not lifecycle and publication_day is not None and current_date < publication_day
+            ):
+                day_exclusions[current_day].append("NOT_YET_PUBLISHED")
+                continue
+            if lifecycle_reason == EXISTENCE_REASON_BETWEEN_CYCLES:
+                day_exclusions[current_day].append("BETWEEN_CONFIRMED_LIFECYCLES")
+                continue
+            if lifecycle_reason == EXISTENCE_REASON_AFTER_CONFIRMED_END:
+                day_exclusions[current_day].append("LISTING_ENDED")
+                continue
+            if (item_id, current_day) in restricted_days:
+                day_exclusions[current_day].append("EBAY_RESTRICTION")
+                continue
+            if current_day not in eligible_days:
+                day_exclusions[current_day].append("EXISTENCE_UNPROVEN")
+                continue
+            traffic_state = traffic_day_states.get(current_day, TRAFFIC_DAY_NOT_COLLECTED)
+            if traffic_state == TRAFFIC_DAY_NOT_COLLECTED:
+                day_exclusions[current_day].append(
+                    "COLLECTION_NOT_VALIDATED"
+                    if traffic_readings.get((str(entry["marketplaceId"]), current_day), "")
+                    else "COLLECTION_MISSING"
+                )
         restriction = restrictions.get(item_id)
         if restriction is not None:
             detected_at = int(restriction.get("firstDetectedAt") or 0)
             detected_day = day_from_timestamp(detected_at) if detected_at else ""
+            for current_day in eligible_days:
+                if not detected_day or current_day >= detected_day:
+                    day_exclusions[current_day].append("EBAY_RESTRICTION")
             clearance_candidate = any(
                 day > detected_day
                 and any(metrics.get((item_id, day, name), (None, ""))[1] == OBSERVED
@@ -3448,14 +3506,18 @@ def _score_window_records(
                 "restrictionClearanceCandidate": clearance_candidate,
                 "windowDaysUsed": 0,
                 "analyzedDays": 0,
+                "exclusionReasonsByDay": {
+                    day: list(dict.fromkeys(reasons))
+                    for day, reasons in day_exclusions.items() if reasons
+                },
                 **counter_base,
             })
             continue
-        observed_days = [
-            day for day in eligible_days
-            if any(metrics.get((item_id, day, name), (None, ""))[1] == OBSERVED for name in (IMPRESSIONS, VIEWS, UNITS_SOLD))
+        qualified_traffic_days = [
+            day for day, state in traffic_day_states.items()
+            if state in {TRAFFIC_DAY_OBSERVED, TRAFFIC_DAY_INFERRED_ZERO}
         ]
-        if not observed_days:
+        if not qualified_traffic_days:
             records.append({
                 "ebayId": item_id,
                 "marketplaceId": entry["marketplaceId"],
@@ -3463,16 +3525,44 @@ def _score_window_records(
                 "blockingReason": "COVERAGE_LT_50",
                 "windowDaysUsed": 0,
                 "analyzedDays": 0,
+                "exclusionReasonsByDay": {
+                    day: list(dict.fromkeys(reasons))
+                    for day, reasons in day_exclusions.items() if reasons
+                },
                 **counter_base,
             })
             continue
-        window_start = max(date.fromisoformat(score_days[0]), date.fromisoformat(min(observed_days)))
-        if proven_start is not None:
-            window_start = max(window_start, proven_start.date())
-        if item_id in price_resets:
-            window_start = max(window_start, price_resets[item_id])
-        if item_id in source_resets:
-            window_start = max(window_start, source_resets[item_id])
+        window_start = max(
+            date.fromisoformat(score_days[0]),
+            date.fromisoformat(min(qualified_traffic_days)),
+        )
+        if publication_day is not None:
+            window_start = max(window_start, publication_day)
+        window_reductions = []
+        reset_events = (
+            ("PRICE_CHANGE", "ebayListingFieldChanges.sale_price", price_resets.get(item_id)),
+            ("SOURCE_CHANGE", "ebayActivityEvents.listing_source_changed", source_resets.get(item_id)),
+            (
+                "RESTRICTION_CLEARED",
+                "ebayActivityEvents.ebay_restriction_cleared",
+                restriction_resets.get(item_id),
+            ),
+        )
+        for code, source, reset_day in sorted(
+            reset_events,
+            key=lambda item: item[2] or date.min,
+        ):
+            if reset_day is None or reset_day <= window_start:
+                continue
+            window_start = reset_day
+            window_reductions.append({
+                "code": code,
+                "day": reset_day.isoformat(),
+                "source": source,
+            })
+            for current_day in eligible_days:
+                if date.fromisoformat(current_day) < reset_day:
+                    day_exclusions[current_day].append(code)
         window_days = [day for day in eligible_days if date.fromisoformat(day) >= window_start]
         product_id = entry.get("productId")
         states = daily_availability(
@@ -3481,6 +3571,12 @@ def _score_window_records(
         )
         known_days = [day for day in window_days if states.get(day, {}).get("known")]
         in_stock_days = [day for day in known_days if states[day]["available"]]
+        for current_day in window_days:
+            state = states.get(current_day, {})
+            if not state.get("known"):
+                day_exclusions[current_day].append("SUPPLIER_AVAILABILITY_UNKNOWN")
+            elif not state.get("available"):
+                day_exclusions[current_day].append("SUPPLIER_OUT_OF_STOCK")
         analyzed_days = sum(
             any(
                 metrics.get((item_id, day, metric), (None, ""))[1]
@@ -3494,6 +3590,12 @@ def _score_window_records(
             "marketplaceId": entry["marketplaceId"],
             "categoryId": entry.get("categoryId", ""),
             "windowDaysUsed": len(window_days),
+            "windowStart": window_start.isoformat(),
+            "windowReductionReasons": window_reductions,
+            "exclusionReasonsByDay": {
+                day: list(dict.fromkeys(reasons))
+                for day, reasons in day_exclusions.items() if reasons
+            },
             "analyzedDays": analyzed_days,
             **counter_base,
             "knownAvailabilityDays": len(known_days),
@@ -3516,19 +3618,19 @@ def _score_window_records(
             continue
 
         totals = {IMPRESSIONS: Decimal(0), VIEWS: Decimal(0), UNITS_SOLD: Decimal(0)}
-        observed = {IMPRESSIONS: 0, VIEWS: 0, UNITS_SOLD: 0}
+        usable = {IMPRESSIONS: 0, VIEWS: 0, UNITS_SOLD: 0}
         transaction_total = 0
         attractiveness_days = []
         for current_day in in_stock_days:
             for name in totals:
                 value, quality = metrics.get((item_id, current_day, name), (None, ""))
-                if quality != OBSERVED or value is None:
+                if quality not in {OBSERVED, TRAFFIC_INFERRED_ZERO} or value is None:
                     continue
                 try:
                     totals[name] += Decimal(str(value))
                 except InvalidOperation:
                     continue
-                observed[name] += 1
+                usable[name] += 1
             if metrics.get((item_id, current_day, UNITS_SOLD), (None, ""))[1] == OBSERVED:
                 transaction_total += int(transactions.get((item_id, current_day), 0))
             source_cells = [
@@ -3545,14 +3647,14 @@ def _score_window_records(
             else:
                 attractiveness_days.append({"day": current_day, "quality": MISSING})
         coverage = {
-            name: Decimal(observed[name]) / Decimal(len(in_stock_days))
+            name: Decimal(usable[name]) / Decimal(len(in_stock_days))
             for name in totals
         }
         available_components = set()
-        if observed[IMPRESSIONS] and coverage[IMPRESSIONS] >= Decimal("0.50"):
+        if usable[IMPRESSIONS] and coverage[IMPRESSIONS] >= Decimal("0.50"):
             available_components.add("visibility")
         if (
-            observed[VIEWS] and observed[UNITS_SOLD]
+            usable[VIEWS] and usable[UNITS_SOLD]
             and coverage[VIEWS] >= Decimal("0.50")
             and coverage[UNITS_SOLD] >= Decimal("0.50")
         ):
@@ -3588,8 +3690,8 @@ def _score_window_records(
             # relative to all confirmed in-stock days above, but compute V
             # only from the days on which impressions were actually read.
             "visibilityRate": (
-                totals[IMPRESSIONS] / Decimal(observed[IMPRESSIONS])
-                if observed[IMPRESSIONS] else Decimal(0)
+                totals[IMPRESSIONS] / Decimal(usable[IMPRESSIONS])
+                if usable[IMPRESSIONS] else Decimal(0)
             ),
             "viewsTotal": totals[VIEWS],
             "transactions": transaction_total,
@@ -3712,8 +3814,10 @@ def list_shop_period_performance(
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     catalog: dict[str, dict] = {}
+    score_catalog: dict[str, dict] = {}
     eligibility: dict[tuple[str, str], bool] = {}
     score_eligibility: dict[tuple[str, str], bool] = {}
+    score_restricted_days: set[tuple[str, str]] = set()
     with connect_database(database) as conn:
         listing_metadata = {
             str(ebay_id): (str(category_id or ""), str(category_name or ""), product_id)
@@ -3731,7 +3835,17 @@ def list_shop_period_performance(
                     str(item["ebayId"]) in current_active_ids
                     and item.get("existenceState") == ONLINE_PROVEN
                 ):
-                    score_eligibility[(str(item["ebayId"]), current_day)] = True
+                    item_id = str(item["ebayId"])
+                    score_catalog.setdefault(item_id, {
+                        **item,
+                        "categoryId": listing_metadata.get(item_id, ("", "", None))[0],
+                        "categoryName": listing_metadata.get(item_id, ("", "", None))[1],
+                        "productId": listing_metadata.get(item_id, ("", "", None))[2],
+                    })
+                    if item.get("restrictedOnDay"):
+                        score_restricted_days.add((item_id, current_day))
+                    else:
+                        score_eligibility[(item_id, current_day)] = True
         for current_day in days:
             for item in eligible_by_day.get(current_day, []):
                 key = item["ebayId"]
@@ -3787,8 +3901,30 @@ def list_shop_period_performance(
             )
         }
         _context_catalog, _ends, listing_starts = _listing_eligibility_context(conn, shop)
+        lifecycle_evidence = {}
+        for item_id in score_catalog:
+            context_item = _context_catalog.get(item_id, {})
+            proven_start = listing_starts.get(item_id)
+            confirmed_end = _ends.get(item_id)
+            for current_day in score_days:
+                lifecycle_evidence[(item_id, current_day)] = listing_lifecycle_evidence_on_day(
+                    current_day,
+                    str(score_catalog[item_id]["marketplaceId"]),
+                    start_events=(
+                        context_item.get("lifecycleStartEvents")
+                        or ([{"at": proven_start, "source": "confirmed_start"}] if proven_start else [])
+                    ),
+                    end_events=(
+                        context_item.get("lifecycleEndEvents")
+                        or (
+                            [{"at": confirmed_end, "source": "confirmed_end", "confirmed": True}]
+                            if confirmed_end else []
+                        )
+                    ),
+                )
         price_resets = _latest_price_resets(conn, shop, last)
         source_resets = _source_resets(conn, shop, last)
+        restriction_resets = _restriction_clearance_resets(conn, shop, last)
         recent_changes = _recent_content_changes(conn, shop, last)
         concurrent_changes: dict[str, set[str]] = {}
         change_start = int(datetime.combine(score_first, datetime.min.time(), tzinfo=timezone.utc).timestamp())
@@ -3894,7 +4030,7 @@ def list_shop_period_performance(
             "periodCoverage": coverage,
         })
     score_records = _score_window_records(
-        catalog=catalog,
+        catalog=score_catalog,
         score_days=score_days,
         eligibility=score_eligibility,
         metrics=metrics,
@@ -3907,6 +4043,9 @@ def list_shop_period_performance(
         traffic_readings=readings,
         end_day=last,
         restrictions=restrictions,
+        restriction_resets=restriction_resets,
+        lifecycle_evidence=lifecycle_evidence,
+        restricted_days=score_restricted_days,
     )
     scores = score_listings(score_records)
     records_by_id = {str(item["ebayId"]): item for item in score_records}

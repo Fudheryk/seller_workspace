@@ -77,6 +77,21 @@ def test_new_listing_and_low_availability_never_receive_actionable_price_advice(
     assert unavailable["actionable"] is False
 
 
+def test_advisor_uses_listing_age_and_explains_window_reduction():
+    advice = build_performance_advice(
+        _record(
+            listingAgeDays=12,
+            activeDays=120,
+            windowReductionReasons=[{"code": "PRICE_CHANGE", "day": "2026-11-01"}],
+        ),
+        _score(),
+    )
+
+    assert advice["code"] == "NEW_LISTING"
+    assert advice["shortEvidence"] == "12 j depuis la publication"
+    assert any("changement important de prix" in item for item in advice["caveats"])
+
+
 def test_unsold_listing_routes_to_visibility_listing_or_price_by_observed_volume():
     visibility = build_performance_advice(_record(impressionsInternal=299, viewsTotal=2), _score())
     listing = build_performance_advice(_record(impressionsInternal=500, viewsTotal=8), _score())

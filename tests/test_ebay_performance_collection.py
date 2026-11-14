@@ -2912,6 +2912,23 @@ def test_period_performance_aggregates_observed_days_and_scores_against_category
     assert page["adviceSummary"]["ruleVersion"] == "performance-advisor-v1"
     assert sum(page["adviceSummary"]["groups"].values()) == page["total"]
     assert context_loads == [1, 1]
+    shorter = list_shop_period_performance(
+        1,
+        start_day="2026-10-14",
+        end_day="2026-10-14",
+        marketplace_id="EBAY_DE",
+        limit=10,
+        database=database,
+    )
+    by_id = {row["ebayId"]: row for row in page["rows"]}
+    shorter_by_id = {row["ebayId"]: row for row in shorter["rows"]}
+    assert shorter_by_id["100"]["impressions"]["observedDays"] == 1
+    assert by_id["100"]["impressions"]["observedDays"] == 2
+    assert shorter_by_id["100"]["diagnosticScore"] == by_id["100"]["diagnosticScore"]
+    assert (
+        shorter_by_id["100"]["performanceAdvice"]["code"]
+        == by_id["100"]["performanceAdvice"]["code"]
+    )
     with sqlite3.connect(database) as conn:
         assert conn.execute(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ebayActivityEvents'"

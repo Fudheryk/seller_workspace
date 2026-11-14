@@ -107,6 +107,17 @@ function diagnosticLabel(value) {
     AVAILABILITY_UNKNOWN: "Disponibilité fournisseur insuffisamment couverte",
     NO_IN_STOCK_DAYS: "Aucun jour disponible confirmé",
     COHORT_TOO_SMALL: "Cohorte de comparaison trop petite",
+    NOT_YET_PUBLISHED: "Annonce non encore publiée",
+    BETWEEN_CONFIRMED_LIFECYCLES: "Entre deux cycles de publication confirmés",
+    LISTING_ENDED: "Annonce terminée",
+    EBAY_RESTRICTION: "Restriction eBay",
+    COLLECTION_MISSING: "Collecte absente",
+    COLLECTION_NOT_VALIDATED: "Collecte non validée",
+    SUPPLIER_AVAILABILITY_UNKNOWN: "Disponibilité fournisseur inconnue",
+    SUPPLIER_OUT_OF_STOCK: "Fournisseur indisponible",
+    PRICE_CHANGE: "Fenêtre réduite après un changement de prix",
+    SOURCE_CHANGE: "Fenêtre réduite après un changement de fournisseur",
+    RESTRICTION_CLEARED: "Fenêtre réduite après la levée d’une restriction",
   }[value] || value;
 }
 
@@ -149,6 +160,19 @@ function scoreCell(parent, score) {
     meta.title = details;
     item.append(meta);
   }
+  const counterValue = (value) => Number.isInteger(Number(value)) && value !== null && value !== "" ? `${Number(value)} j` : "—";
+  const counters = document.createElement("small");
+  counters.className = "performance-window-context";
+  counters.textContent = `Âge ${counterValue(score?.listingAgeDays)} · collectés ${counterValue(score?.collectedDays)} · éligibles ${counterValue(score?.eligibleDays)} · analysés ${counterValue(score?.analyzedDays)}`;
+  const reductions = (score?.windowReductionReasons || []).map((reason) => diagnosticLabel(reason.code)).join(" · ");
+  const exclusions = Object.entries(score?.exclusionReasonCounts || {})
+    .filter(([, count]) => Number(count) > 0)
+    .map(([reason, count]) => `${diagnosticLabel(reason)} : ${count} j`)
+    .join(" · ");
+  const end = score?.windowEnd ? civilLabel(score.windowEnd) : "date inconnue";
+  const start = score?.windowStart ? civilLabel(score.windowStart) : "début non déterminé";
+  counters.title = `Période des statistiques : sélection courante. Conseil : 180 jours maximum jusqu’au ${end}; fenêtre retenue depuis ${start}; ${counterValue(score?.analyzedDays)} réellement analysés.${reductions ? ` Réduction : ${reductions}.` : ""}${exclusions ? ` Exclusions : ${exclusions}.` : ""}`;
+  item.append(counters);
   parent.append(item);
   return item;
 }

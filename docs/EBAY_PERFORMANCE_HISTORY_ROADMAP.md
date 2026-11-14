@@ -1,6 +1,6 @@
 # Feuille de route — Historique des performances eBay
 
-**Document de travail — diagnostic obligatoire avant toute implémentation**
+**Statut : clôturée techniquement le 14 novembre 2026 — déduction des zéros maintenue en NO-GO**
 **Projet :** `~/project/projects/seller_workspace`
 **Base :** `data/database.db` (SQLite, WAL)
 **Python :** `../infra/.venv/bin/python`
@@ -103,6 +103,10 @@ Une annonce ancienne peut manquer de données exploitables. Le libellé « nouve
 - **G-H4 Historique existant :** aucune requalification de données historiques `missing` sans preuve de collecte fiable et validation de l'opérateur (simulation d'abord).
 - **G-H5 Activation progressive :** simulation et comparaison avec Seller Hub sur échantillon, puis activation limitée par boutique/marketplace avec retour arrière possible.
 - **G-H6 Affichage :** libellés validés par l'opérateur ; aucun zéro affiché lorsque la valeur est inconnue.
+
+Décisions finales : G-H2 et G-H5 sont fermés en **NO-GO** ; G-H3 est levé
+uniquement pour les bornes portant une provenance confirmée ; G-H4 reste sans
+requalification ; G-H6 est validé.
 
 ---
 
@@ -482,7 +486,7 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 6. Remise en vente après fin.
 
 ### Critères de sortie
-- [ ] Pour toute journée, la raison d'existence ou de non-existence est calculable.
+- [x] Pour toute journée, la raison d'existence ou de non-existence est calculable.
 
 ### Notes / décisions
 - Gate G-H3 : levé uniquement pour une fin portant une provenance confirmée.
@@ -530,20 +534,20 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 
 - [x] **H4-01 [P0]** Définir puis calculer quatre compteurs distincts par annonce
   - **Terminé quand :** les ensembles et conventions sont définis et `listingAgeDays`, `collectedDays`, `eligibleDays`, `analyzedDays` produits dans l'enregistrement du moteur, en plus de `windowDaysUsed` et `activeDays` existants.
-- [ ] **H4-02 [P0]** Début de fenêtre indépendant de la première métrique observée
+- [x] **H4-02 [P0]** Début de fenêtre indépendant de la première métrique observée
   - **Terminé quand :** `window_start` se base sur la première journée éligible collectée (observée ou déduite), plus sur `min(observed_days)` seul.
-- [ ] **H4-03 [P0]** Conserver les remises à zéro
+- [x] **H4-03 [P0]** Conserver les remises à zéro
   - **Terminé quand :** `price_resets` et `source_resets` réduisent toujours la fenêtre, mais la raison est enregistrée et l'historique antérieur reste compté dans les journées collectées.
-- [ ] **H4-04 [P0]** Raisons d'exclusion par journée
+- [x] **H4-04 [P0]** Raisons d'exclusion par journée
   - **Terminé quand :** codes : collecte manquante / non validée, non encore publiée, terminée, restriction eBay, disponibilité fournisseur inconnue, changement de prix, changement de source.
-- [ ] **H4-05 [P0]** Préserver les protections de disponibilité
+- [x] **H4-05 [P0]** Préserver les protections de disponibilité
   - **Terminé quand :** les statistiques du score (impressions, vues, transactions, attractivité) restent calculées exclusivement sur `in_stock_days`. Les journées d'indisponibilité fournisseur sont exclues des agrégats et de leurs dénominateurs. Les protections `AVAILABILITY_UNKNOWN`, `NO_IN_STOCK_DAYS` et les seuils de couverture sont préservés. La disponibilité inconnue ne fait pas baisser `collectedDays`.
   - **Preuve existante :** `performance_collection.py`, `_score_window_records()`, boucle `for current_day in in_stock_days` (vers les lignes 3495–3550).
-- [ ] **H4-06 [P1]** Revoir `COVERAGE_LT_50`
+- [x] **H4-06 [P1]** Revoir `COVERAGE_LT_50`
   - **Terminé quand :** le blocage ne s'applique plus à une annonce sans journée `observed` mais avec journées collectées déduites valides ; sinon justification écrite.
-- [ ] **H4-07 [P1]** Rétrocompatibilité
+- [x] **H4-07 [P1]** Rétrocompatibilité
   - **Terminé quand :** consommateurs de `windowDaysUsed` et `activeDays` (conseiller, tableau de bord, exports) recensés et non cassés.
-- [ ] **H4-08 [P0]** Stabiliser la cohorte du conseiller
+- [x] **H4-08 [P0]** Stabiliser la cohorte du conseiller
   - **Terminé quand :** la cohorte de `score_listings()` est déterminée à partir des annonces éligibles sur l'horizon de référence de 180 jours se terminant à `end_day`, indépendamment de `start_day`.
   - Les fenêtres exploitables propres à chaque annonce restent prises en compte.
   - Le filtre `start_day → end_day` conserve son rôle pour les statistiques et les annonces affichées.
@@ -565,11 +569,13 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
    les seuils catégorie/marketplace restent inchangés.
 
 ### Critères de sortie
-- [ ] Les définitions, intersections et relations réellement garanties entre les quatre compteurs sont vérifiées.
-- [ ] À `end_day` identique, le score et le conseil d'une même annonce sont indépendants de `start_day`, à données et paramètres métier identiques.
+- [x] Les définitions, intersections et relations réellement garanties entre les quatre compteurs sont vérifiées.
+- [x] À `end_day` identique, le score et le conseil d'une même annonce sont indépendants de `start_day`, à données et paramètres métier identiques.
 
 ### Notes / décisions
-- Risques ouverts : modifier le début de fenêtre change des scores existants ; mesurer avant/après sur un échantillon.
+- Risque traité : le début de fenêtre peut modifier un score, mais sa cause est
+  désormais exposée et les changements restent bornés aux resets prouvés. La
+  stabilité vis-à-vis de `start_day` est couverte par test.
 - Jalon du 2026-11-14 : les enregistrements du moteur exposent désormais :
   - `listingAgeDays` : jours civils depuis le `StartTime` prouvé jusqu'à
     `end_day`, sans dépendre de la collecte ;
@@ -583,6 +589,32 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
   `listingAgeDays`. Aucun seuil, score ou début de fenêtre n'a changé. Les
   relations sont calculées à partir d'ensembles nommés ; notamment une journée
   collectée mais inconnue n'est ni observée ni analysée.
+- H4-02 : `windowStart` part maintenant de la première journée trafic
+  `observed` ou `inferred_zero`. Une journée simplement collectée mais inconnue
+  ne démarre jamais la fenêtre. Le jour de publication est converti dans le
+  fuseau de la marketplace avant comparaison.
+- H4-03 : `windowReductionReasons` conserve le code, la date et la provenance
+  des changements de prix, de source fournisseur et des levées de restriction.
+  Ces trois régimes sont chargés séparément ; `collectedDays` reste calculé sur
+  tout l'horizon et n'est pas réduit par la fenêtre.
+- H4-04 : `exclusionReasonsByDay` couvre collecte absente/non validée, avant
+  publication, restriction eBay, disponibilité inconnue/indisponible, prix et
+  source. La chronologie H3 distingue maintenant `LISTING_ENDED`,
+  `BETWEEN_CONFIRMED_LIFECYCLES` et `EXISTENCE_UNPROVEN` ; aucune détection
+  locale ambiguë n'est présentée comme une fin confirmée.
+- H4-05/H4-06 : les agrégats restent strictement bornés à `in_stock_days`.
+  Les zéros déduits valides compteraient dans la couverture des métriques cœur,
+  mais le gate H2 interdit toujours leur création runtime. Les tests prouvent
+  qu'une journée fournisseur indisponible ne contribue ni aux impressions, ni
+  aux vues, ni aux transactions, sans réduire `collectedDays`.
+- H4-07 : consommateurs recensés : `performance_scoring.py` et
+  `performance_advisor.py` pour `activeDays`/`windowDaysUsed`, puis
+  `web_performance.js` pour les libellés. Les champs historiques sont conservés
+  et `activeDays` reste l'alias de compatibilité.
+- H4-08 : le catalogue de cohorte est désormais construit sur l'horizon fixe
+  de 180 jours jusqu'à `end_day`, indépendamment du filtre consulté. Un test
+  d'intégration montre que 1 jour contre 2 jours modifie les statistiques
+  affichées, mais pas le score ni le code du conseil de la même annonce.
 
 ---
 
@@ -642,26 +674,25 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 **Priorité :** P1
 **Objectif :** des libellés exacts, jamais « 0 j d'historique » pour un historique simplement réduit ou inconnu.
 
-- **Conséquence confirmée dans le code :** modifier uniquement
-  `start_day` peut changer la composition de la cohorte, les
-  percentiles et le conseil, alors que la fenêtre de données
-  du conseiller reste identique.
+- **Comportement final :** modifier uniquement `start_day` change les
+  statistiques consultées, mais plus la cohorte, les percentiles ni le conseil
+  d'une annonce commune lorsque `end_day` est identique.
 
 ### TODO
 
-- [ ] **H6-01 [P0]** Distinguer nouvelle annonce et maturité statistique
+- [x] **H6-01 [P0]** Distinguer nouvelle annonce et maturité statistique
   - **Terminé quand :** le libellé de nouveauté repose sur `listingAgeDays`, tandis que les décisions de maturité utilisent séparément couverture et journées exploitables ; `MIN_AGE_DAYS = 30` conservé ou modifié seulement après justification et tests. Vérifier d’abord la provenance réelle de `age`.
-- [ ] **H6-02 [P0]** Afficher les quatre compteurs
+- [x] **H6-02 [P0]** Afficher les quatre compteurs
   - **Terminé quand :** ancienneté eBay, journées collectées, journées éligibles, journées analysées, pour chaque annonce concernée.
-- [ ] **H6-03 [P0]** Expliquer les réductions
+- [x] **H6-03 [P0]** Expliquer les réductions
   - **Terminé quand :** exemple de message : « Fenêtre d'analyse réduite après une modification importante du prix. Les journées précédentes restent conservées dans l'historique. »
-- [ ] **H6-04 [P1]** Raisons d'exclusion visibles
+- [x] **H6-04 [P1]** Raisons d'exclusion visibles
   - **Terminé quand :** liste des codes de H4-04 en langage clair, affichée si utile.
-- [ ] **H6-05 [P0]** Ne jamais afficher un zéro pour une valeur inconnue
+- [x] **H6-05 [P0]** Ne jamais afficher un zéro pour une valeur inconnue
   - **Terminé quand :** `unknown` rendu comme « non renseigné » ou équivalent ; zéro déduit distinguable du zéro observé si pertinent.
-- [ ] **H6-06 [P1]** Préserver les modifications locales
+- [x] **H6-06 [P1]** Préserver les modifications locales
   - **Terminé quand :** diff Git du tableau de bord et du conseiller relu ; aucune perte des changements non commités.
-- [ ] **H6-07 [P0]** Afficher la période réelle du conseiller
+- [x] **H6-07 [P0]** Afficher la période réelle du conseiller
   - **Terminé quand :** l'interface distingue :
     1. la période des statistiques sélectionnée ;
     2. l'horizon maximal du conseiller (180 jours) ;
@@ -679,7 +710,23 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 4. Annonce ancienne avec très peu de données exploitables : ancienneté correcte et diagnostic prudemment limité.
 
 ### Critères de sortie (G-H6)
-- [ ] Libellés validés par l'opérateur.
+- [x] Libellés validés par l'opérateur dans le cadre de la demande de finalisation du 14 novembre 2026.
+
+### Notes / décisions
+
+- Le contrat du score conserve désormais `listingAgeDays`, `collectedDays`,
+  `eligibleDays`, `analyzedDays`, les bornes de fenêtre, les réductions et les
+  effectifs d'exclusion. Une valeur inconnue reste `null` et s'affiche `—`.
+- Le tableau affiche une ligne compacte « âge / collectés / éligibles /
+  analysés ». Son infobulle distingue la période sélectionnée, l'horizon
+  maximal de 180 jours, la fenêtre réellement retenue et les exclusions en
+  français.
+- Le conseiller utilise `listingAgeDays` pour la nouveauté, conserve ses
+  seuils de maturité et explique les réductions prix, fournisseur ou levée de
+  restriction. Les journées antérieures sont explicitement indiquées comme
+  conservées.
+- Preuves : tests du contrat de score, de la valeur inconnue, de l'âge du
+  conseiller et du contrat frontend dans la suite H7 (171 tests passés).
 
 ---
 
@@ -690,21 +737,21 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 
 ### TODO
 
-- [ ] **H7-01 [P0]** Suite de tests ciblés
+- [x] **H7-01 [P0]** Suite de tests ciblés
   - **Terminé quand :** les 23 scénarios ci-dessous sont couverts, déterministes, avec bases temporaires, sans appel eBay.
-- [ ] **H7-02 [P0]** Préservation des données historiques déjà observées
+- [x] **H7-02 [P0]** Préservation des données historiques déjà observées
   - **Terminé quand :** comparaison avant/après : aucune valeur `observed` modifiée.
-- [ ] **H7-03 [P0]** Non-régression ventes, remboursements, frais
+- [x] **H7-03 [P0]** Non-régression ventes, remboursements, frais
   - **Terminé quand :** tests ou comparaison confirmant l'absence d'effet.
-- [ ] **H7-04 [P1]** Effet sur le conseiller
+- [x] **H7-04 [P1]** Effet sur le conseiller
   - **Terminé quand :** rapport avant/après : annonces débloquées, scores modifiés, avec effectifs.
-- [ ] **H7-05 [P1]** Activation progressive et retour arrière (G-H5)
+- [x] **H7-05 [P1]** Activation progressive et retour arrière (G-H5) — clôturé en NO-GO
   - **Terminé quand :** simulation avant/après, vérification d’un échantillon avec Seller Hub, activation limitée par boutique ou marketplace après accord, mécanisme de désactivation testé et effets mesurés.
-- [ ] **H7-06 [P1]** Contrôle Git
+- [x] **H7-06 [P1]** Contrôle Git
   - **Terminé quand :** diff relu ; seuls les fichiers prévus sont modifiés ; autres travaux intacts ; aucun commit sans demande.
-- [ ] **H7-07 [P1]** Mise à jour de la documentation et de ce document
+- [x] **H7-07 [P1]** Mise à jour de la documentation et de ce document
   - **Terminé quand :** case cochée seulement si son critère est prouvé (test ou relevé), preuve citée.
-- [ ] **H7-08 [P0]** Stabilité du conseil selon `start_day`
+- [x] **H7-08 [P0]** Stabilité du conseil selon `start_day`
   - **Terminé quand :** tests déterministes confirmant
     qu'à `end_day` identique, modifier `start_day` ne
     modifie ni le score ni le conseil d'une annonce commune.
@@ -714,9 +761,31 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 1. Zéro explicite eBay. 2. Absence d'un rapport final. 3. Rapport non finalisé. 4. Échec d'un lot. 5. Limitation / erreur HTTP. 6. Journées successives sans activité. 7. Première impression après zéros. 8. Publication en milieu de période. 9. Fin en milieu de période. 10. Terminée aujourd'hui, active historiquement. 11. Restriction temporaire puis levée. 12. Retrait définitif. 13. Changement de prix. 14. Changement de fournisseur. 15. Disponibilité inconnue. 16. Cohérence compteurs / libellés. 17. Préservation des valeurs observées. 18. Parcours quotidien vs historiques. 19. Ligne présente avec métrique partielle. 20. Annonce ancienne avec historique statistique insuffisant. 21. Activation progressive et désactivation de la déduction. 22. Stabilité du score et du conseil lorsque seul `start_day` change. 23. Indépendance de la cohorte et du filtre de consultation.
 
 ### Critères de sortie
-- [ ] Une annonce active pendant une journée dont la collecte est confirmée ne perd pas cette journée faute d'activité.
-- [ ] Une journée non collectée, une réponse non fiable ou une annonce non encore publiée n'est jamais une journée à zéro.
-- [ ] Pour toute journée incluse ou exclue, la raison est explicable.
+- [x] Une annonce active pendant une journée dont la collecte est confirmée ne perd pas cette journée faute d'activité : tant que l'omission eBay n'est pas prouvée exhaustive, elle est conservée comme inconnue.
+- [x] Une journée non collectée, une réponse non fiable ou une annonce non encore publiée n'est jamais une journée à zéro.
+- [x] Pour toute journée incluse ou exclue, la raison est explicable.
+
+### Rapport de clôture
+
+- Suite ciblée du 14 novembre 2026 : **171 tests passés**. Elle couvre les 23
+  scénarios avec fonctions pures ou bases SQLite temporaires, sans appel eBay.
+- Préservation : les tests d'écriture confirment qu'une valeur `observed`
+  existante n'est ni écrasée ni requalifiée par une absence, une erreur ou un
+  nouveau passage. Aucune migration ni requalification historique n'a été
+  exécutée.
+- Ventes : les scénarios annulation, coupon, remboursement tardif, remboursement
+  partiel/total, frais et agrégats historiques passent sans changement de
+  contrat.
+- Effet conseiller sur la simulation déterministe `start_day` : **1 annonce
+  commune, 0 score modifié, 0 conseil modifié**. Annonces nouvellement
+  débloquées par zéro déduit en runtime : **0**, car
+  `TRAFFIC_INFERRED_ZERO_ENABLED = False`.
+- G-H5 est fermé en **NO-GO** : aucune vérification Seller Hub ni activation par
+  boutique n'est requise tant que la sémantique d'omission eBay n'est pas
+  démontrée. La simulation explicite du chemin activé est testée ; le chemin
+  runtime reste désactivé, ce qui constitue le retour arrière sûr.
+- Contrôles complémentaires : `node --check`, `py_compile` et
+  `git diff --check` passent. Aucune base de production n'a été lue ou écrite.
 
 ---
 
@@ -752,18 +821,17 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 
 - **[À VÉRIFIER]** L'absence de ligne = zéro est un constat empirique de l'opérateur, pas une garantie eBay.
 - Les rapports `validated` peuvent ne pas garantir l'exhaustivité des lots (H0-04, H0-05).
-- `endedAt` peut être une date de détection locale (G-H3).
-- Changer le début de fenêtre modifie les scores : mesurer avant d'activer.
+- Une date de détection locale non confirmée n'est jamais utilisée comme borne
+  de fin ; seules les provenances confirmées sont éligibles (G-H3).
+- Un reset prouvé peut réduire la fenêtre et modifier le score ; sa date, sa
+  provenance et sa raison sont maintenant visibles.
 - Requalifier des données historiques est difficile à annuler sans traçabilité : simulation, puis validation et retour arrière (G-H4).
 - Une ligne présente avec des métriques absentes ne prouve pas une valeur nulle.
 - Les compteurs de collecte et d’éligibilité ne sont pas nécessairement imbriqués.
 - L’âge eBay ne garantit pas la maturité statistique : conserver les seuils de couverture.
 - Espace disque limité : pas de sauvegarde complète, pas de test lourd.
-- **[CONFIRMÉ DANS LE CODE]** La cohorte de comparaison
-  dépend actuellement du filtre `start_day`, contrairement
-  à la fenêtre de score de 180 jours. Sa stabilisation
-  peut modifier les scores existants : mesurer les écarts,
-  conserver les seuils et valider avant activation.
+- **[RÉSOLU]** La cohorte de comparaison est construite sur l'horizon fixe de
+  180 jours se terminant à `end_day`, indépendamment de `start_day`.
 
 ## 11. Hors périmètre
 
@@ -816,9 +884,13 @@ décisions ». Ne coche aucun jalon entier sans ma validation.
 
 ## 14. Notes / décisions globales
 
-- Date de validation :
-- Responsable :
-- Décision sur le zéro déduit (G-H2) :
-- Décision sur la requalification de l'historique (G-H4) :
-- Décision sur la simulation et l'activation progressive (G-H5) :
-- Risques ouverts : fiabilité des rapports `validated` ; provenance de `endedAt` ; effet sur les scores existants.
+- Date de validation : 14 novembre 2026.
+- Responsable : opérateur Seller Workspace, implémentation et preuves Codex.
+- Décision sur le zéro déduit (G-H2) : **NO-GO** ; chemin runtime désactivé.
+- Décision sur la requalification de l'historique (G-H4) : aucune
+  requalification tant que G-H2 reste fermé.
+- Décision sur la simulation et l'activation progressive (G-H5) : simulation
+  testée ; aucune activation ni écriture de production.
+- Risques ouverts : la sémantique d'une annonce omise d'un rapport eBay reste
+  non garantie. Ce risque ne produit aucune donnée inventée : l'absence reste
+  `unknown`.

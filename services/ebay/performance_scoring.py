@@ -194,6 +194,7 @@ def _unavailable(record: dict, reason: str) -> dict:
         "availabilityRate": record.get("availabilityRate"),
         "availabilityCoverage": record.get("availabilityCoverage"),
         "anomalies": list(record.get("anomalies") or []),
+        **_window_context(record),
     }
     if reason == "EBAY_RESTRICTION_ACTIVE":
         result.update({
@@ -205,6 +206,27 @@ def _unavailable(record: dict, reason: str) -> dict:
             "restrictionClearanceCandidate": bool(record.get("restrictionClearanceCandidate")),
         })
     return result
+
+
+def _window_context(record: dict) -> dict:
+    """Keep analysis-window evidence intact across the scoring boundary."""
+
+    exclusion_counts: dict[str, int] = {}
+    for reasons in (record.get("exclusionReasonsByDay") or {}).values():
+        for reason in set(reasons or ()):
+            code = str(reason or "")
+            if code:
+                exclusion_counts[code] = exclusion_counts.get(code, 0) + 1
+    return {
+        "listingAgeDays": record.get("listingAgeDays"),
+        "collectedDays": record.get("collectedDays"),
+        "eligibleDays": record.get("eligibleDays"),
+        "analyzedDays": record.get("analyzedDays"),
+        "windowStart": record.get("windowStart"),
+        "windowEnd": record.get("windowEnd"),
+        "windowReductionReasons": list(record.get("windowReductionReasons") or []),
+        "exclusionReasonCounts": exclusion_counts,
+    }
 
 
 def _prepare_record(source: dict) -> dict:
@@ -414,6 +436,7 @@ def score_listings(records: list[dict]) -> dict[str, dict]:
             "reasons": list(dict.fromkeys(reasons)),
             "warnings": warnings,
             "anomalies": list(record.get("anomalies") or []),
+            **_window_context(record),
             "explanation": (
                 "Visibilité partielle V+C ; pas un score global. "
                 "Aucune action automatique. Poids et lissages initiaux non calibrés."
