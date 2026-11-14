@@ -170,6 +170,7 @@ def test_performance_essential_view_distinguishes_ebay_total_impressions():
     assert "white-space: normal" in css
     assert '.confirmation-dialog input[type="checkbox"]' in css
     assert '.confirmation-dialog input[type="radio"]' in css
+    assert 'id="performanceAdviceComment" maxlength="1500"' in performance_html
     assert "compact ? 14 : 20" in javascript
     assert "Âge ${counterValue(score?.listingAgeDays)}" in javascript
     assert "collectés ${counterValue(score?.collectedDays)}" in javascript

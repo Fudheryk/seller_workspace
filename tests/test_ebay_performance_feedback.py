@@ -274,3 +274,19 @@ def test_feedback_rejects_unknown_or_forged_recommendations(tmp_path, change, me
             actor="seller@example.com",
             database=database,
         )
+
+
+def test_feedback_note_is_limited_to_1500_characters(tmp_path):
+    database = _database(tmp_path)
+
+    with pytest.raises(PerformanceFeedbackError, match="comment is too long"):
+        record_performance_advice_feedback(
+            1,
+            "123",
+            _advice(),
+            feedback="useful",
+            comment="x" * 1501,
+            request_id="feedback-request-limit1",
+            actor="seller@example.com",
+            database=database,
+        )

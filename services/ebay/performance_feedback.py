@@ -29,7 +29,8 @@ FEEDBACK_REASONS = frozenset({
     "other",
 })
 FOLLOW_UP_SECONDS = 14 * 24 * 60 * 60
-MAX_COMMENT_LENGTH = 500
+MAX_FEEDBACK_COMMENT_LENGTH = 1500
+MAX_FOLLOW_UP_COMMENT_LENGTH = 500
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{12,80}$")
 _ADVICE_CODES = frozenset({
     "INSUFFICIENT_DATA", "NEW_LISTING", "STOCK_LIMITING", "KEEP_MONITORING",
@@ -136,7 +137,7 @@ def record_performance_advice_feedback(
         raise PerformanceFeedbackError("unsupported feedback reason")
     if len(normalized_reasons) > 5:
         raise PerformanceFeedbackError("at most five feedback reasons are allowed")
-    if len(note) > MAX_COMMENT_LENGTH:
+    if len(note) > MAX_FEEDBACK_COMMENT_LENGTH:
         raise PerformanceFeedbackError("feedback comment is too long")
     if not _REQUEST_ID.fullmatch(str(request_id or "")):
         raise PerformanceFeedbackError("invalid feedback requestId")
@@ -375,7 +376,7 @@ def record_performance_advice_follow_up(
         action_date = ""
     elif kind and not action_date:
         raise PerformanceFeedbackError("actionDate is required when an action was performed")
-    if len(note) > MAX_COMMENT_LENGTH:
+    if len(note) > MAX_FOLLOW_UP_COMMENT_LENGTH:
         raise PerformanceFeedbackError("follow-up comment is too long")
     if not _REQUEST_ID.fullmatch(str(request_id or "")):
         raise PerformanceFeedbackError("invalid follow-up requestId")
