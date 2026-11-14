@@ -7,6 +7,8 @@ from decimal import Decimal, InvalidOperation
 
 OBSERVED = "observed"
 MISSING = "missing"
+INFERRED_ZERO = "inferred_zero"
+INFERRED_ZERO_RULE_VERSION = "h2-v1"
 DAILY_METRICS_RETENTION_DAYS = 180
 
 SOURCE_CODES = {
@@ -61,6 +63,20 @@ CREATE TABLE IF NOT EXISTS ebayListingDailyMetrics (
 );
 CREATE INDEX IF NOT EXISTS idx_ebayListingDailyMetrics_shop_day_ebay
 ON ebayListingDailyMetrics(shopId, day, ebayId);
+CREATE TABLE IF NOT EXISTS ebayListingDailyMetricInferences (
+    shopId INTEGER NOT NULL,
+    ebayId TEXT NOT NULL,
+    day TEXT NOT NULL,
+    metric TEXT NOT NULL,
+    ruleVersion TEXT NOT NULL,
+    updated INTEGER NOT NULL,
+    PRIMARY KEY (shopId, ebayId, day, metric),
+    FOREIGN KEY (shopId, ebayId, day)
+        REFERENCES ebayListingDailyMetrics(shopId, ebayId, day)
+        ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_ebayListingDailyMetricInferences_shop_day
+ON ebayListingDailyMetricInferences(shopId, day, ebayId);
 """
 
 
@@ -74,10 +90,24 @@ def _vertical_select(metric: str, prefix: str) -> str:
         value_expression = f"CAST({prefix}Value AS TEXT)"
     else:
         value_expression = f"CAST({prefix}Value AS TEXT)"
+    inference = (
+        "EXISTS(SELECT 1 FROM ebayListingDailyMetricInferences iz "
+        "WHERE iz.shopId=ebayListingDailyMetrics.shopId "
+        "AND iz.ebayId=ebayListingDailyMetrics.ebayId "
+        "AND iz.day=ebayListingDailyMetrics.day "
+        f"AND iz.metric='{metric}')"
+    )
     return f"""
 SELECT shopId, ebayId, day, '{metric}' AS metric,
-       CASE WHEN {prefix}Value IS NULL THEN NULL ELSE {value_expression} END AS value,
-       CASE {prefix}State WHEN 1 THEN 'observed' WHEN 0 THEN 'missing' END AS quality,
+       CASE
+         WHEN {prefix}State=0 AND {inference} THEN '0'
+         WHEN {prefix}Value IS NULL THEN NULL ELSE {value_expression}
+       END AS value,
+       CASE
+         WHEN {prefix}State=1 THEN 'observed'
+         WHEN {prefix}State=0 AND {inference} THEN 'inferred_zero'
+         WHEN {prefix}State=0 THEN 'missing'
+       END AS quality,
        CASE {prefix}Source
          WHEN 1 THEN 'ebay_analytics' WHEN 2 THEN 'ebay_fulfillment'
          WHEN 3 THEN 'api' WHEN 4 THEN 'ebay_listing'
@@ -102,6 +132,9 @@ CREATE VIEW IF NOT EXISTS ebayListingDailyMetricsVertical AS
 def initialize_daily_metrics_schema(conn) -> None:
     """Create the horizontal table and its read-only vertical adapter."""
 
+    inference_table_existed = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ebayListingDailyMetricInferences'"
+    ).fetchone() is not None
     conn.executescript(SCHEMA)
     columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(ebayListingDailyMetrics)")}
     upgraded = False
@@ -119,10 +152,11 @@ def initialize_daily_metrics_schema(conn) -> None:
                 upgraded = True
     # The compatibility view is generated from METRICS and must follow additive
     # schema upgrades. Recreating a view does not touch stored metric rows.
-    view_exists = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='view' AND name='ebayListingDailyMetricsVertical'"
+    view_row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='view' AND name='ebayListingDailyMetricsVertical'"
     ).fetchone()
-    if upgraded or view_exists is None:
+    view_supports_inference = bool(view_row and "inferred_zero" in str(view_row[0] or ""))
+    if upgraded or not view_supports_inference or not inference_table_existed:
         conn.execute("DROP VIEW IF EXISTS ebayListingDailyMetricsVertical")
         conn.executescript(VERTICAL_SCHEMA)
 
@@ -131,6 +165,8 @@ def quality_to_state(quality: str) -> int:
     if quality == OBSERVED:
         return 1
     if quality == MISSING:
+        return 0
+    if quality == INFERRED_ZERO:
         return 0
     raise ValueError(f"unsupported persisted metric quality: {quality}")
 
@@ -220,7 +256,27 @@ def upsert_daily_metric(
             source_to_code(source), int(updated),
         ),
     )
-    return conn.total_changes > before
+    changed = conn.total_changes > before
+    if not changed:
+        return False
+    inference_key = (int(shop_id), str(ebay_id), str(day), str(metric))
+    if quality == INFERRED_ZERO:
+        conn.execute(
+            """INSERT INTO ebayListingDailyMetricInferences
+                   (shopId, ebayId, day, metric, ruleVersion, updated)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(shopId, ebayId, day, metric) DO UPDATE SET
+                   ruleVersion=excluded.ruleVersion,
+                   updated=excluded.updated""",
+            (*inference_key, INFERRED_ZERO_RULE_VERSION, int(updated)),
+        )
+    else:
+        conn.execute(
+            """DELETE FROM ebayListingDailyMetricInferences
+               WHERE shopId=? AND ebayId=? AND day=? AND metric=?""",
+            inference_key,
+        )
+    return True
 
 
 def upsert_daily_metrics(conn, rows, *, protect_observed: bool = False) -> int:
@@ -241,10 +297,18 @@ def prune_daily_metrics(conn, *, today: str | None = None) -> int:
     before = conn.total_changes
     if today is None:
         conn.execute(
+            "DELETE FROM ebayListingDailyMetricInferences WHERE day < date('now', ?)",
+            (f"-{DAILY_METRICS_RETENTION_DAYS} days",),
+        )
+        conn.execute(
             "DELETE FROM ebayListingDailyMetrics WHERE day < date('now', ?)",
             (f"-{DAILY_METRICS_RETENTION_DAYS} days",),
         )
     else:
+        conn.execute(
+            "DELETE FROM ebayListingDailyMetricInferences WHERE day < date(?, ?)",
+            (str(today), f"-{DAILY_METRICS_RETENTION_DAYS} days"),
+        )
         conn.execute(
             "DELETE FROM ebayListingDailyMetrics WHERE day < date(?, ?)",
             (str(today), f"-{DAILY_METRICS_RETENTION_DAYS} days"),

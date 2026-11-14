@@ -577,7 +577,7 @@ Le moteur pur vit dans `performance_scoring.py` et ne lit ni n’écrit SQLite. 
 | Fenêtre score distincte de l’historique brut | Repartir après un changement majeur sans perdre la preuve | Accepté |
 | Score partiel V+C | Donner un signal prudent avant la ventilation des vues | Accepté ; confiance ≤ moyenne, aucun goulot fort |
 | `REVIEW_CANDIDATE` strict | Revue humaine seulement sur preuves complètes | Accepté |
-| Déduction `inferred_zero` pour une ligne Analytics absente | Test B3 sur 823 `ELIGIBLE_ABSENCE` : voisinage positif des deux côtés dans 28,19 % des 188 cellules FR et 15,75 % des 635 cellules DE, au-dessus du seuil de 10 % ; concentration par lots et catégories non aléatoire ; les vrais zéros observés ont un comportement différent. Le critère ventes contradictoires passe (0/823), mais ne compense pas les critères échoués. | **Rejeté** ; `MISSING ≠ 0`, aucune partie C |
+| Déduction `inferred_zero` pour une ligne Analytics absente | Test B3 sur 823 `ELIGIBLE_ABSENCE` : voisinage positif des deux côtés dans 28,19 % des 188 cellules FR et 15,75 % des 635 cellules DE, au-dessus du seuil de 10 % ; concentration par lots et catégories non aléatoire ; les vrais zéros observés ont un comportement différent. Le critère ventes contradictoires passe (0/823), mais ne compense pas les critères échoués. | Rejet empirique initial **remplacé le 14/11/2026 par une décision opérateur explicite** : activation future uniquement sur rapport final/complet, existence prouvée, provenance `h2-v1`; aucun legacy requalifié. |
 
 La stabilité entre relectures n’a pas pu être validée : l’archive
 conserve les lignes présentes à chaque lecture, mais pas la liste exhaustive
@@ -585,7 +585,9 @@ des identifiants absents. Elle ne permet donc pas de mesurer correctement le
 passage « absent puis présent ». La question `inferred_zero` ne pourra être
 réouverte qu’après archivage de la liste des absents à chaque lecture et un
 mois complet de données de disponibilité. La table
-`ebayListingAvailabilityDays` n’est pas créée.
+`ebayListingAvailabilityDays` n’est pas créée. La décision opérateur ultérieure
+accepte ce risque pour les nouveaux rapports répondant au contrat strict ; elle
+ne modifie pas rétroactivement les résultats de cette étude.
 
 #### Répartition réelle après implémentation — shop 1, données au 16 octobre 2026
 

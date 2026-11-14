@@ -782,9 +782,9 @@ def test_traffic_batch_evidence_distinguishes_omission_from_structural_failure()
     )
 
     assert evidence["accepted"] is True
-    assert evidence["reason"] == "listing_omissions_unverified"
+    assert evidence["reason"] == "complete_report_omission"
     assert evidence["absent"] == ["222"]
-    assert evidence["inferenceEligible"] is False
+    assert evidence["inferenceEligible"] is True
     duplicate = {**payload, "records": payload["records"] * 2}
     rejected = traffic_report_batch_evidence(
         duplicate, "EBAY_DE", "2026-10-09", ["111"]
@@ -2309,6 +2309,89 @@ def test_daily_france_keeps_absence_history_and_a_second_run(tmp_path):
     assert by_day["2026-10-09"]["impressions"]["label"] == "5"
     assert by_day["2026-10-09"]["impressions"]["quality"] == "unconfirmed"
     assert by_day["2026-10-09"]["totalImpressions"]["label"] != "5"
+
+
+def test_daily_validated_complete_report_infers_only_absent_online_listing(tmp_path):
+    from datetime import datetime, timezone
+
+    from projects.seller_workspace.services.ebay.listing_start_time import START_TIME_SCHEMA
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        TRAFFIC_METRICS,
+        initialize_performance_collection,
+        list_shop_day_performance,
+        list_shop_period_performance,
+    )
+
+    database = _database(tmp_path)
+    for ebay_id in ("111", "222"):
+        upsert_discovered_listing(
+            _observation(ebay_id=ebay_id, marketplace_id="EBAY_FR", currency="EUR"),
+            observed_at=1,
+            database=database,
+        )
+    initialize_performance_collection(database)
+    with sqlite3.connect(database) as conn:
+        conn.executescript(START_TIME_SCHEMA)
+        conn.executemany(
+            """INSERT INTO ebayListingStartTimes
+                   (shopId, ebayId, marketplaceId, startTime, retrievedAt)
+               VALUES (1, ?, 'EBAY_FR', '2026-10-01T00:00:00+02:00', 1)""",
+            (("111",), ("222",)),
+        )
+
+    class Client:
+        def get_json(self, path, params=None, marketplace_id=None):
+            return {
+                "startDate": "2026-10-09T22:00:00.000Z",
+                "endDate": "2026-10-10T21:59:59.000Z",
+                "lastUpdatedDate": "2026-10-10T22:00:00.000Z",
+                "header": {"metrics": [{"key": key} for key in TRAFFIC_METRICS]},
+                "records": [{
+                    "dimensionValues": [{"value": "111"}],
+                    "metricValues": [
+                        {"value": "0", "applicable": True} for _key in TRAFFIC_METRICS
+                    ],
+                }],
+            }
+
+    moment = datetime(2026, 10, 11, 6, 20, tzinfo=timezone.utc)
+    result = collect_shop_day(
+        1, "2026-10-10", Client(), "EBAY_FR", updated=10, database=database,
+        include_orders=False, collected_at=moment, only_marketplace="EBAY_FR",
+    )
+    day_result = result["trafficDays"][0]
+    assert day_result["status"] == "validated"
+    assert day_result["inferenceEligible"] is True
+    assert day_result["inferredZeros"] == len(TRAFFIC_METRICS)
+    assert day_result["unknownCells"] == 0
+    assert day_result["incompleteBatches"] == 0
+
+    with sqlite3.connect(database) as conn:
+        inferred = conn.execute(
+            """SELECT metric, value, quality
+               FROM ebayListingDailyMetricsVertical
+               WHERE ebayId='222' AND quality='inferred_zero' ORDER BY metric"""
+        ).fetchall()
+    assert len(inferred) == len(TRAFFIC_METRICS)
+    assert all(value == "0" and quality == "inferred_zero" for _metric, value, quality in inferred)
+    page = list_shop_day_performance(
+        1, day="2026-10-10", marketplace_id="EBAY_FR", database=database, now=moment,
+    )
+    missing_row = {row["ebayId"]: row for row in page["rows"]}["222"]
+    assert missing_row["impressions"]["label"] == "0"
+    assert missing_row["impressions"]["quality"] == "inferred_zero"
+    period = list_shop_period_performance(
+        1,
+        start_day="2026-10-10",
+        end_day="2026-10-10",
+        marketplace_id="EBAY_FR",
+        database=database,
+        now=moment,
+    )
+    period_row = {row["ebayId"]: row for row in period["rows"]}["222"]
+    assert period_row["impressions"]["label"] == "0"
+    assert period_row["impressions"]["quality"] == "inferred_zero"
+    assert period_row["impressions"]["inferredZeroDays"] == 1
 
 
 def test_daily_traffic_rejects_duplicate_or_unexpected_listing_rows(tmp_path):

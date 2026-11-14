@@ -3,7 +3,9 @@
 Supplier availability stays in ``trackings``. This module stores the series
 that the current tables do not keep: daily traffic and sales, sale-price
 snapshots, and field changes for price, content and supplier cost.
-A missing observation is stored as missing. It is never written as zero.
+An omitted listing in a validated, structurally complete traffic report may be
+stored as a versioned inferred zero. Missing fields and unreliable reports
+remain unknown.
 """
 
 from __future__ import annotations
@@ -80,7 +82,7 @@ SALE_PRICE = "sale_price"
 OBSERVED = "observed"
 MISSING = "missing"
 NOT_APPLICABLE = "not_applicable"
-QUALITIES = frozenset({OBSERVED, MISSING, NOT_APPLICABLE})
+QUALITIES = frozenset({OBSERVED, MISSING, NOT_APPLICABLE, "inferred_zero"})
 _PERFORMANCE_PERIOD_CACHE_TTL = 300.0
 _PERFORMANCE_PERIOD_CACHE_MAX = 8
 _PERFORMANCE_PERIOD_CACHE: dict[tuple, tuple[float, dict]] = {}
@@ -854,11 +856,12 @@ def traffic_report_batch_evidence(
     day: str,
     requested_ids: list[str] | tuple[str, ...],
 ) -> dict:
-    """Validate one Analytics lot without interpreting an omission as zero.
+    """Validate one Analytics lot and qualify safe listing omissions.
 
-    ``accepted`` means the payload is safe to store as observed/missing.
-    ``inferenceEligible`` is intentionally stricter and remains false until
-    eBay's omission semantics have been independently validated (G-H2).
+    ``accepted`` means the payload is safe to store. ``inferenceEligible`` is
+    stricter: the requested civil window must be final, identifiers coherent,
+    and every expected metric structurally present. A missing field in a
+    returned listing is never inferred.
     """
 
     requested = [str(item_id) for item_id in requested_ids]
@@ -938,10 +941,16 @@ def traffic_report_batch_evidence(
         for row in parsed_rows
         for quality, _value in (row[metric] for metric in TRAFFIC_METRICS.values())
     )
+    inference_eligible = bool(
+        TRAFFIC_INFERRED_ZERO_ENABLED
+        and accepted
+        and not missing_metrics
+        and partial_fields == 0
+    )
     return {
         "accepted": accepted,
-        "inferenceEligible": False,
-        "reason": reason,
+        "inferenceEligible": inference_eligible,
+        "reason": "complete_report_omission" if inference_eligible and absent else reason,
         "requested": len(requested_set),
         "returned": len(returned),
         "absent": absent,
@@ -1262,10 +1271,11 @@ EXISTENCE_REASON_BETWEEN_CYCLES = "BETWEEN_CONFIRMED_LIFECYCLES"
 TRAFFIC_QUALIFICATION_RULE_VERSION = "h2-v1"
 TRAFFIC_UNKNOWN = "unknown"
 TRAFFIC_INFERRED_ZERO = "inferred_zero"
-# G-H2 is deliberately closed: eBay does not document that an omitted listing
-# row means zero activity. Keeping this switch false makes the safe default
-# visible and testable without allowing a collection path to opt in by accident.
-TRAFFIC_INFERRED_ZERO_ENABLED = False
+# Operator decision (2026-11-14): an omitted listing row is treated as zero
+# only after the report and requested lot pass the strict evidence contract.
+# This remains a separate, versioned quality and never applies to a missing
+# field inside a returned listing.
+TRAFFIC_INFERRED_ZERO_ENABLED = True
 INFERABLE_TRAFFIC_METRICS = frozenset(TRAFFIC_METRICS.values())
 TRAFFIC_COLLECTED_STATUSES = frozenset({"pilot", "validated", "bounded", "unconfirmed"})
 TRAFFIC_DAY_OBSERVED = "observed"
@@ -1277,9 +1287,8 @@ TRAFFIC_DAY_NOT_COLLECTED = "not_collected"
 def classify_traffic_day(metric_qualities, collection_status: str) -> str:
     """Classify collection separately from the numeric value of a day.
 
-    A successful collection with no explicit value remains unknown while
-    G-H2 is closed. A partial/open report is not promoted to a collected day.
-    This helper is deliberately read-only: it never manufactures a metric.
+    A partial/open report is not promoted to a collected day. This helper is
+    deliberately read-only: it never manufactures a metric.
     """
 
     qualities = {str(quality or "") for quality in metric_qualities}
@@ -1621,12 +1630,7 @@ def qualify_traffic_metric(
     omission_semantics_proven: bool = False,
     allow_inferred_zero: bool = TRAFFIC_INFERRED_ZERO_ENABLED,
 ) -> dict:
-    """Classify one traffic value without persisting or inventing activity.
-
-    This is the H2 contract. The current gate keeps inferred zeros disabled;
-    callers can still explain why an absence is unknown. The explicit opt-in
-    exists for tests and a later, separately validated activation.
-    """
+    """Classify one traffic value without conflating evidence levels."""
 
     base = {
         "source": "ebay_traffic_report",
@@ -1715,11 +1719,11 @@ def resolve_metric(
 ) -> dict:
     """Resolve one metric for both the daily list and the monthly sheet.
 
-    An observed zero stays observed. A stored ``missing`` row does not decide
-    the state by itself: an open day, a failed attempt and a planned retry
-    come first. Selling fees and ad spend stay uncollected until a validated
-    report exists. Refund amounts stay unsynchronised until financial events
-    are validated.
+    An observed zero stays observed and a qualified report omission stays a
+    labelled inferred zero. A stored ``missing`` row does not decide the state
+    by itself: an open day, a failed attempt and a planned retry come first.
+    Selling fees and ad spend stay uncollected until a validated report exists.
+    Refund amounts stay unsynchronised until financial events are validated.
     """
 
     if future:
@@ -1731,14 +1735,19 @@ def resolve_metric(
             title=_BEFORE_LISTING_TITLE,
         )
     observed_text = None if value is None else str(value).strip()
-    if quality == "observed" and observed_text is not None:
-        period_start, period_end, zone, metric_quality, title = "", "", "", "observed", ""
+    if quality in {"observed", TRAFFIC_INFERRED_ZERO} and observed_text is not None:
+        metric_quality = quality
+        period_start, period_end, zone, title = "", "", "", ""
         if family == "traffic":
             confirmed = traffic_reading in {"pilot", "validated"} and traffic_daily_authorized(marketplace_id)
             if confirmed:
                 zone = marketplace_time_zone(marketplace_id) or ""
-                metric_quality = "observed"
-                if traffic_reading == "pilot":
+                if quality == TRAFFIC_INFERRED_ZERO:
+                    title = (
+                        "Zéro déduit : l’annonce était absente d’un rapport eBay final, "
+                        "validé et structurellement complet."
+                    )
+                elif traffic_reading == "pilot":
                     title = "Collecte pilote contrôlée. Les valeurs restent celles du rapprochement, sans réécriture."
             elif traffic_reading == "bounded":
                 metric_quality = "unconfirmed"
@@ -1830,11 +1839,16 @@ def resolve_metric(
 
 
 def shown_metric(value, quality) -> dict:
-    """Present one stored metric without turning an absence into zero."""
+    """Present one stored metric while preserving inferred-zero provenance."""
 
-    if quality == "observed":
+    if quality in {"observed", TRAFFIC_INFERRED_ZERO}:
         text = "" if value is None else str(value).strip()
-        return {"state": "observed", "label": text or "—"}
+        return {
+            "state": "observed",
+            "quality": quality,
+            "label": text or "—",
+            "title": "Zéro déduit d’une omission eBay qualifiée." if quality == TRAFFIC_INFERRED_ZERO else "",
+        }
     if quality == "not_applicable":
         return {"state": "not_applicable", "label": "Non applicable"}
     return {"state": "missing", "label": "Manquant"}
@@ -3059,25 +3073,37 @@ def _period_bounds(start_day: str, end_day: str) -> tuple[date, date, list[str]]
 
 
 def _period_metric(
-    total: Decimal, observed: int, eligible: int, label: str, *, monetary: bool = False,
+    total: Decimal,
+    observed: int,
+    eligible: int,
+    label: str,
+    *,
+    inferred: int = 0,
+    monetary: bool = False,
 ) -> dict:
-    if observed <= 0:
+    usable = observed + inferred
+    if usable <= 0:
         return {
             "state": "missing",
             "quality": "missing",
             "label": "Manquant",
             "title": f"{label} : aucune journée observée sur {eligible} journée(s) éligible(s).",
             "observedDays": 0,
+            "inferredZeroDays": 0,
             "eligibleDays": eligible,
         }
+    evidence = f"{observed} journée(s) observée(s)"
+    if inferred:
+        evidence += f" et {inferred} journée(s) à zéro déduit"
     return {
         "state": "observed",
-        "quality": "observed",
+        "quality": "observed" if inferred == 0 else ("inferred_zero" if observed == 0 else "mixed"),
         "label": f"{total:.2f}" if monetary else _format_observed_total(total),
-        "title": f"{label} : somme de {observed} journée(s) observée(s) sur {eligible} éligible(s). Les absences ne sont pas des zéros.",
+        "title": f"{label} : somme de {evidence} sur {eligible} éligible(s).",
         "observedDays": observed,
+        "inferredZeroDays": inferred,
         "eligibleDays": eligible,
-        "partial": observed < eligible,
+        "partial": usable < eligible,
     }
 
 
@@ -3771,11 +3797,12 @@ def list_shop_period_performance(
     advice_group: str = "",
     force_refresh: bool = False,
 ) -> dict:
-    """Aggregate observed listing metrics over an inclusive period.
+    """Aggregate qualified listing metrics over an inclusive period.
 
-    Missing readings never contribute zero.  The score is relative to a
-    sufficiently large same-category or same-marketplace cohort and remains a
-    read-only diagnostic, never a withdrawal rule.
+    Observed values and versioned inferred zeros contribute; unknown readings
+    never do. The score is relative to a sufficiently large same-category or
+    same-marketplace cohort and remains a read-only diagnostic, never a
+    withdrawal rule.
     """
 
     initialize_performance_collection(database)
@@ -3979,27 +4006,35 @@ def list_shop_period_performance(
         )
         totals = {name: Decimal(0) for name in metric_names}
         observed = {name: 0 for name in metric_names}
+        inferred = {name: 0 for name in metric_names}
         for current_day in days:
             key = (entry["ebayId"], current_day)
             if key not in eligibility:
                 continue
             for name in metric_names:
                 value, quality = metrics.get((entry["ebayId"], current_day, name), (None, ""))
-                if quality == OBSERVED and value is not None:
+                if quality in {OBSERVED, TRAFFIC_INFERRED_ZERO} and value is not None:
                     try:
                         totals[name] += Decimal(str(value))
                     except (InvalidOperation, ValueError):
                         continue
-                    observed[name] += 1
+                    if quality == OBSERVED:
+                        observed[name] += 1
+                    else:
+                        inferred[name] += 1
         cells = {
             name: _period_metric(
                 totals[name], observed[name], eligible, labels[name],
+                inferred=inferred[name],
                 monetary=name in {REFUND_AMOUNT, SELLING_FEE},
             )
             for name in metric_names
         }
         coverage = {
-            name: (float(Decimal(observed[name]) / Decimal(eligible)) if eligible else 0.0)
+            name: (
+                float(Decimal(observed[name] + inferred[name]) / Decimal(eligible))
+                if eligible else 0.0
+            )
             for name in (IMPRESSIONS, VIEWS, UNITS_SOLD)
         }
         rows.append({
@@ -6732,9 +6767,10 @@ def collect_shop_day(
     """Read one day of traffic and orders for the shop's active listings.
 
     Each call uses the marketplace stored on the listings. The shop account
-    marketplace is not consulted. A listing absent from a successful report is
-    stored as missing. It is not stored as zero. A completed order read stores
-    zero sales for the others.
+    marketplace is not consulted. A listing absent from a final, structurally
+    complete report is stored as an inferred zero only when its existence is
+    proven for that day. A completed order read stores zero sales for the
+    others.
     """
 
     result = {
@@ -6743,6 +6779,13 @@ def collect_shop_day(
     }
     listings = active_listing_ids(shop_id, database)
     listing_ids = [ebay_id for ebay_id, _marketplace in listings]
+    with connect_database(database) as conn:
+        zero_eligible_ids = {
+            str(item["ebayId"])
+            for item in _listings_eligible_on_day(conn, int(shop_id), day)
+            if item.get("existenceState") == ONLINE_PROVEN
+            and not item.get("restrictedOnDay")
+        }
     grouped = {} if not include_traffic else _traffic_groups(listings)
     if only_marketplace:
         grouped = {key: value for key, value in grouped.items() if key == only_marketplace}
@@ -6763,6 +6806,7 @@ def collect_shop_day(
         market_reported: dict[str, dict] = {}
         market_failed: set[str] = set()
         batch_evidence = []
+        inferable_absent_ids: set[str] = set()
         final_payload = None
         open_report = False
         for batch in batches:
@@ -6824,6 +6868,8 @@ def collect_shop_day(
                 break
             final_payload = payload
             batch_evidence.append({key: value for key, value in evidence.items() if key != "rows"})
+            if evidence["inferenceEligible"]:
+                inferable_absent_ids.update(str(item_id) for item_id in evidence["absent"])
             for row in evidence["rows"]:
                 market_reported[row["ebay_id"]] = row
         if rate_limited or open_report or market_failed:
@@ -6837,15 +6883,42 @@ def collect_shop_day(
             if ebay_id in market_reported:
                 continue
             for metric in TRAFFIC_METRICS.values():
-                rows.append((int(shop_id), ebay_id, day, metric, None, MISSING, "ebay_analytics", int(updated)))
-        _store_metric_rows(rows, database)
+                decision = qualify_traffic_metric(
+                    metric,
+                    value=None,
+                    stored_quality=MISSING,
+                    listing_present_in_report=False,
+                    civil_day_complete=True,
+                    report_final=True,
+                    all_batches_succeeded=True,
+                    omission_semantics_proven=ebay_id in inferable_absent_ids,
+                    existence_state=(
+                        ONLINE_PROVEN if ebay_id in zero_eligible_ids else EXISTENCE_UNPROVEN
+                    ),
+                )
+                inferred = decision["quality"] == TRAFFIC_INFERRED_ZERO
+                rows.append((
+                    int(shop_id), ebay_id, day, metric,
+                    decision["value"] if inferred else None,
+                    decision["quality"] if inferred else MISSING,
+                    "ebay_analytics", int(updated),
+                ))
+        _store_new_traffic_rows(rows, database)
         _mark_traffic_day(shop_id, market, day, final_payload or {}, updated=updated, database=database)
         absent_count = len(set(market_ids) - set(market_reported))
+        inferred_zero_count = len(inferable_absent_ids & zero_eligible_ids) * len(TRAFFIC_METRICS)
         incomplete_batches = sum(
-            bool(item["missingMetrics"] or item["partialFields"] or item["absent"])
+            bool(
+                item["missingMetrics"]
+                or item["partialFields"]
+                or (item["absent"] and not item["inferenceEligible"])
+            )
             for item in batch_evidence
         )
-        unknown_cells = sum(int(item["unknownCells"]) for item in batch_evidence)
+        unknown_cells = max(
+            0,
+            sum(int(item["unknownCells"]) for item in batch_evidence) - inferred_zero_count,
+        )
         result["traffic"] += len(market_ids)
         result["trafficDays"].append({
             "marketplace": market,
@@ -6857,8 +6930,8 @@ def collect_shop_day(
             "batches": len(batch_evidence),
             "incompleteBatches": incomplete_batches,
             "unknownCells": unknown_cells,
-            "inferredZeros": 0,
-            "inferenceEligible": False,
+            "inferredZeros": inferred_zero_count,
+            "inferenceEligible": all(item["inferenceEligible"] for item in batch_evidence),
         })
         record_traffic_audit(
             shop_id, market, day, "collected",
@@ -6871,9 +6944,12 @@ def collect_shop_day(
                 "batches": len(batch_evidence),
                 "incompleteBatches": incomplete_batches,
                 "unknownCells": unknown_cells,
-                "inferredZeros": 0,
-                "inferenceEligible": False,
-                "inferenceReason": "ebay_listing_omission_semantics_unverified",
+                "inferredZeros": inferred_zero_count,
+                "inferenceEligible": all(item["inferenceEligible"] for item in batch_evidence),
+                "inferenceReason": (
+                    "validated_complete_report_omission"
+                    if inferred_zero_count else "no_qualified_omission"
+                ),
             },
             outcome="success",
             database=database,

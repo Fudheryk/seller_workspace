@@ -469,7 +469,7 @@ def test_listing_existence_keeps_midday_boundaries_and_ignores_unconfirmed_end()
     assert ended_at_local_midnight["state"] == NOT_ONLINE
 
 
-def test_h2_traffic_qualification_is_safe_by_default_and_versioned():
+def test_h2_traffic_qualification_is_enabled_by_default_and_versioned():
     from projects.seller_workspace.services.ebay.performance_collection import (
         IMPRESSIONS,
         OBSERVED,
@@ -492,9 +492,9 @@ def test_h2_traffic_qualification_is_safe_by_default_and_versioned():
         omission_semantics_proven=True,
         existence_state=ONLINE_PROVEN,
     )
-    disabled = qualify_traffic_metric(IMPRESSIONS, **common)
-    explicitly_proven = qualify_traffic_metric(
-        IMPRESSIONS, **common, allow_inferred_zero=True
+    inferred = qualify_traffic_metric(IMPRESSIONS, **common)
+    explicitly_disabled = qualify_traffic_metric(
+        IMPRESSIONS, **common, allow_inferred_zero=False
     )
     sale = qualify_traffic_metric(
         UNITS_SOLD, **common, allow_inferred_zero=True
@@ -509,11 +509,11 @@ def test_h2_traffic_qualification_is_safe_by_default_and_versioned():
         **{**common, "value": 0, "stored_quality": OBSERVED},
     )
 
-    assert disabled["quality"] == TRAFFIC_UNKNOWN
-    assert disabled["reason"] == "zero_inference_disabled"
-    assert disabled["ruleVersion"] == TRAFFIC_QUALIFICATION_RULE_VERSION
-    assert explicitly_proven["quality"] == TRAFFIC_INFERRED_ZERO
-    assert explicitly_proven["value"] == 0
+    assert inferred["quality"] == TRAFFIC_INFERRED_ZERO
+    assert inferred["value"] == 0
+    assert inferred["ruleVersion"] == TRAFFIC_QUALIFICATION_RULE_VERSION
+    assert explicitly_disabled["quality"] == TRAFFIC_UNKNOWN
+    assert explicitly_disabled["reason"] == "zero_inference_disabled"
     assert sale["quality"] == TRAFFIC_UNKNOWN
     assert sale["reason"] == "metric_not_inferable"
     assert partial_field["reason"] == "field_missing"

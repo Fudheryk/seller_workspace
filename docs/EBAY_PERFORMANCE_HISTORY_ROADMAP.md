@@ -1,6 +1,6 @@
 # Feuille de route — Historique des performances eBay
 
-**Statut : clôturée techniquement le 14 novembre 2026 — déduction des zéros maintenue en NO-GO**
+**Statut : clôturée techniquement le 14 novembre 2026 — activation ciblée des zéros déduits décidée ensuite par l'opérateur**
 **Projet :** `~/project/projects/seller_workspace`
 **Base :** `data/database.db` (SQLite, WAL)
 **Python :** `../infra/.venv/bin/python`
@@ -104,9 +104,11 @@ Une annonce ancienne peut manquer de données exploitables. Le libellé « nouve
 - **G-H5 Activation progressive :** simulation et comparaison avec Seller Hub sur échantillon, puis activation limitée par boutique/marketplace avec retour arrière possible.
 - **G-H6 Affichage :** libellés validés par l'opérateur ; aucun zéro affiché lorsque la valeur est inconnue.
 
-Décisions finales : G-H2 et G-H5 sont fermés en **NO-GO** ; G-H3 est levé
-uniquement pour les bornes portant une provenance confirmée ; G-H4 reste sans
-requalification ; G-H6 est validé.
+Décisions finales : G-H2 et G-H5 passent en **GO ciblé** le 14 novembre 2026
+sur décision explicite de l'opérateur, uniquement pour les nouveaux rapports
+quotidiens qui satisfont le contrat strict ; G-H3 est levé uniquement pour les
+bornes portant une provenance confirmée ; G-H4 reste sans requalification des
+anciennes cellules ; G-H6 est validé.
 
 ---
 
@@ -418,8 +420,9 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
   `h2-v1`. Aucune migration n'est nécessaire : le stockage existant reste
   inchangé (`observed`, `missing`, `not_applicable`). La précédence interdit à
   une qualification plus faible d'écraser une valeur `observed`.
-- `TRAFFIC_INFERRED_ZERO_ENABLED=False` : G-H2 reste **NO-GO**. Le contrat est
-  testable, mais aucun parcours runtime ne l'utilise pour écrire un zéro.
+- Décision historique initiale : `TRAFFIC_INFERRED_ZERO_ENABLED=False` et
+  G-H2 **NO-GO**. Cette décision a été remplacée le 14 novembre 2026 par
+  l'addendum d'activation ciblée ci-dessous.
 - H2-02 est fermé par un contrat à sept preuves : journée civile terminée,
   rapport final, tous les lots réussis, sémantique d'omission démontrée,
   existence prouvée, aucune erreur et aucune limitation. Le paramètre
@@ -448,6 +451,27 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 - H2-07 est clos en **NO-GO** : aucune cellule historique ne sera requalifiée
   avec les preuves disponibles. Cette décision respecte G-H4 sans nécessiter
   de sauvegarde ni de retour arrière, puisqu'aucune écriture n'est autorisée.
+
+### Addendum du 14 novembre 2026 — activation ciblée décidée par l'opérateur
+
+- `TRAFFIC_INFERRED_ZERO_ENABLED=True` pour les **nouveaux rapports
+  quotidiens** uniquement.
+- Une omission devient `inferred_zero` seulement si la journée civile est
+  terminée, le rapport final, tous les lots réussis, la fenêtre et la
+  marketplace cohérentes, les identifiants sans doublon ni valeur étrangère,
+  les dix métriques structurellement présentes, et l'existence de l'annonce
+  prouvée sans restriction ce jour-là.
+- Une annonce présente avec un champ absent, `applicable=false`, un rapport
+  partiel/ouvert, une erreur HTTP/429, une journée hors existence ou une
+  restriction reste `missing` / `unknown`.
+- La provenance est additive dans `ebayListingDailyMetricInferences`, avec la
+  règle `h2-v1`. Le stockage principal reste compact ; la vue expose
+  distinctement `observed`, `inferred_zero` et `missing`.
+- Une observation eBay explicite remplace le zéro déduit. Un zéro déduit ne
+  peut jamais écraser une observation existante.
+- Aucune ancienne cellule `missing` n'est convertie : les anciens jours ne
+  conservent pas la preuve permettant de distinguer une ligne omise d'un champ
+  partiel. Leur rattrapage nécessite une nouvelle collecte API qualifiée.
 
 ---
 
@@ -653,11 +677,10 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
   des collectes quotidiennes, pilotes et historiques. Il contrôle la fenêtre
   civile, la finalisation, la marketplace, les identifiants inattendus ou
   dupliqués, les métriques d'en-tête et les champs partiels.
-- Un payload structurellement acceptable peut toujours contenir des annonces
-  absentes ou des champs inconnus : ils restent `missing` / `unknown`. La preuve
-  expose `requested`, `returned`, `absent`, `unknownCells` et conserve
-  `inferenceEligible=false` tant que la sémantique d'omission eBay n'est pas
-  démontrée. G-H2 reste donc **NO-GO**.
+- Un payload structurellement acceptable peut contenir des annonces absentes
+  ou des champs inconnus. Depuis l'addendum du 14 novembre, seule l'annonce
+  totalement absente d'un lot final et structurellement complet devient
+  éligible ; un champ inconnu dans une ligne présente reste `missing`.
 - Le quotidien et les deux parcours historiques écrivent désormais un seul
   événement de succès agrégé par exécution, avec le nombre de lots, les
   absences, cellules inconnues et `inferredZeros=0`. Les erreurs conservent un
@@ -745,7 +768,7 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
   - **Terminé quand :** tests ou comparaison confirmant l'absence d'effet.
 - [x] **H7-04 [P1]** Effet sur le conseiller
   - **Terminé quand :** rapport avant/après : annonces débloquées, scores modifiés, avec effectifs.
-- [x] **H7-05 [P1]** Activation progressive et retour arrière (G-H5) — clôturé en NO-GO
+- [x] **H7-05 [P1]** Activation progressive et retour arrière (G-H5) — GO ciblé après décision opérateur
   - **Terminé quand :** simulation avant/après, vérification d’un échantillon avec Seller Hub, activation limitée par boutique ou marketplace après accord, mécanisme de désactivation testé et effets mesurés.
 - [x] **H7-06 [P1]** Contrôle Git
   - **Terminé quand :** diff relu ; seuls les fichiers prévus sont modifiés ; autres travaux intacts ; aucun commit sans demande.
@@ -776,14 +799,14 @@ Responsable : Codex (diagnostic), opérateur (GO / NO-GO)
 - Ventes : les scénarios annulation, coupon, remboursement tardif, remboursement
   partiel/total, frais et agrégats historiques passent sans changement de
   contrat.
-- Effet conseiller sur la simulation déterministe `start_day` : **1 annonce
-  commune, 0 score modifié, 0 conseil modifié**. Annonces nouvellement
-  débloquées par zéro déduit en runtime : **0**, car
-  `TRAFFIC_INFERRED_ZERO_ENABLED = False`.
-- G-H5 est fermé en **NO-GO** : aucune vérification Seller Hub ni activation par
-  boutique n'est requise tant que la sémantique d'omission eBay n'est pas
-  démontrée. La simulation explicite du chemin activé est testée ; le chemin
-  runtime reste désactivé, ce qui constitue le retour arrière sûr.
+- Effet conseiller lors de la clôture initiale : **1 annonce commune, 0 score
+  modifié, 0 conseil modifié**. L'addendum active ensuite les futurs zéros
+  déduits qualifiés ; leurs effets restent mesurables via la qualité et la
+  version de règle persistées.
+- Le retour arrière consiste à remettre
+  `TRAFFIC_INFERRED_ZERO_ENABLED=False`. Les observations explicites restent
+  prioritaires et les zéros déjà déduits demeurent identifiables sans être
+  confondus avec des observations eBay.
 - Contrôles complémentaires : `node --check`, `py_compile` et
   `git diff --check` passent. Aucune base de production n'a été lue ou écrite.
 
@@ -886,11 +909,14 @@ décisions ». Ne coche aucun jalon entier sans ma validation.
 
 - Date de validation : 14 novembre 2026.
 - Responsable : opérateur Seller Workspace, implémentation et preuves Codex.
-- Décision sur le zéro déduit (G-H2) : **NO-GO** ; chemin runtime désactivé.
+- Décision sur le zéro déduit (G-H2) : **GO ciblé** le 14 novembre 2026, sur
+  décision explicite de l'opérateur ; chemin limité aux rapports quotidiens
+  finaux, complets et aux annonces dont l'existence est prouvée.
 - Décision sur la requalification de l'historique (G-H4) : aucune
   requalification tant que G-H2 reste fermé.
 - Décision sur la simulation et l'activation progressive (G-H5) : simulation
-  testée ; aucune activation ni écriture de production.
-- Risques ouverts : la sémantique d'une annonce omise d'un rapport eBay reste
-  non garantie. Ce risque ne produit aucune donnée inventée : l'absence reste
-  `unknown`.
+  testée puis activation du chemin futur ; aucune requalification historique
+  ni écriture de production pendant l'implémentation.
+- Risques ouverts : eBay ne garantit toujours pas contractuellement la
+  sémantique d'une annonce omise. La décision opérateur accepte ce risque dans
+  le périmètre strict documenté ; la provenance permet audit et retour arrière.
