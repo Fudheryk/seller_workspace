@@ -9,9 +9,8 @@ const rows = document.querySelector("#performanceRows");
 const empty = document.querySelector("#performanceEmpty");
 const filterCount = document.querySelector("#performanceFilterCount");
 const search = document.querySelector("#performanceSearch");
-const day = document.querySelector("#performanceDay");
-const startDay = document.querySelector("#performanceStartDay");
-const endDay = document.querySelector("#performanceEndDay");
+const startMonth = document.querySelector("#performanceStartMonth");
+const endMonth = document.querySelector("#performanceEndMonth");
 const marketplace = document.querySelector("#performanceMarketplace");
 const adviceType = document.querySelector("#performanceAdviceType");
 const adviceSort = document.querySelector("#performanceAdviceSort");
@@ -52,6 +51,8 @@ if (!ADVICE_GROUPS.has(adviceGroup)) adviceGroup = "";
 let adviceFeedbackValue = "";
 let adviceFeedbackRow = null;
 const PERFORMANCE_PAGE_SIZE = 100;
+const PERFORMANCE_MAX_DAYS = 180;
+const PERFORMANCE_PERIOD_COOKIE = `performancePeriod_${shopId}`;
 const requestedMarketplace = incomingPerformance.get("marketplace") || "";
 let chosenMarketplace = requestedMarketplace === "all" ? "" : (requestedMarketplace || "EBAY_DE");
 const MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
@@ -71,6 +72,48 @@ function completedParisDay() {
   }).formatToParts(new Date());
   const value = (type) => Number(parts.find((part) => part.type === type).value);
   return new Date(Date.UTC(value("year"), value("month") - 1, value("day") - 1)).toISOString().slice(0, 10);
+}
+
+function monthStart(value) {
+  return /^\d{4}-\d{2}$/.test(value || "") ? `${value}-01` : "";
+}
+
+function monthEnd(value) {
+  if (!/^\d{4}-\d{2}$/.test(value || "")) return "";
+  const [year, month] = value.split("-").map(Number);
+  const last = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  return last < completedParisDay() ? last : completedParisDay();
+}
+
+function selectedPeriod() {
+  return { startDay: monthStart(startMonth.value), endDay: monthEnd(endMonth.value) };
+}
+
+function periodValidationMessage(period) {
+  if (!period.startDay || !period.endDay || period.endDay < period.startDay) {
+    return "La fin de période doit être postérieure ou égale au début.";
+  }
+  const elapsed = (Date.parse(`${period.endDay}T00:00:00Z`) - Date.parse(`${period.startDay}T00:00:00Z`)) / 86400000;
+  return elapsed >= PERFORMANCE_MAX_DAYS ? "La période de performance est limitée à 180 jours." : "";
+}
+
+function readPerformancePeriod() {
+  const prefix = `${PERFORMANCE_PERIOD_COOKIE}=`;
+  const raw = document.cookie.split("; ").find((item) => item.startsWith(prefix));
+  if (!raw) return {};
+  try {
+    return JSON.parse(decodeURIComponent(raw.slice(prefix.length))) || {};
+  } catch {
+    return {};
+  }
+}
+
+function savePerformancePeriod() {
+  const payload = encodeURIComponent(JSON.stringify({
+    startMonth: startMonth.value,
+    endMonth: endMonth.value,
+  }));
+  document.cookie = `${PERFORMANCE_PERIOD_COOKIE}=${payload}; Max-Age=31536000; Path=/; SameSite=Lax`;
 }
 
 function marketplaceLabel(value) {
@@ -199,6 +242,7 @@ function priceEffectText(effect) {
 }
 
 function adviceEvidence(row) {
+  const period = selectedPeriod();
   const metric = (value, availability = false) => ({
     state: value?.state || "",
     label: value?.label || "—",
@@ -207,8 +251,8 @@ function adviceEvidence(row) {
     eligibleDays: value?.eligibleDays || 0,
   });
   return {
-    periodStart: startDay.value || "",
-    periodEnd: endDay.value || "",
+    periodStart: currentPeriod?.startDay || period.startDay,
+    periodEnd: currentPeriod?.endDay || period.endDay,
     impressions: metric(row.impressions),
     views: metric(row.views),
     unitsSold: metric(row.unitsSold),
@@ -595,7 +639,7 @@ function appendRow(row) {
   open.className = "activity-detail-button";
   open.dataset.localAction = "true";
   open.textContent = "Mois";
-  open.addEventListener("click", () => openPerformanceMonth(row.ebayId, (day.value || "").slice(0, 7)));
+  open.addEventListener("click", () => openPerformanceMonth(row.ebayId, endMonth.value));
   actions.append(open);
   if (url) {
     const link = document.createElement("a");
@@ -949,9 +993,6 @@ function renderSummary(payload) {
     locale.textContent = `${locale.textContent} Remboursements rattachés à la vente.`;
   }
   lockRefundDateOption(document.querySelector("#performanceRefundAttachment"), payload.refunds?.refundDateAttachment === true);
-  const known = [...day.options].some((option) => option.value === selected);
-  if (selected && !known) day.append(new Option(civilLabel(selected), selected));
-  if (selected) day.value = selected;
 }
 
 function renderAdviceSummary(payload) {
@@ -996,6 +1037,12 @@ function renderAdviceSummary(payload) {
 
 async function loadPerformance(reset, forceRefresh = false) {
   if (performanceLoading) return;
+  const period = selectedPeriod();
+  const periodError = periodValidationMessage(period);
+  if (periodError) {
+    status.textContent = periodError;
+    return;
+  }
   performanceLoading = true;
   if (reset) {
     requestSortBy = sortBy;
@@ -1025,9 +1072,8 @@ async function loadPerformance(reset, forceRefresh = false) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         shopId,
-        day: day.value,
-        startDay: startDay.value,
-        endDay: endDay.value,
+        startDay: period.startDay,
+        endDay: period.endDay,
         marketplaceId: chosenMarketplace,
         search: search.value.trim(),
         refundAttachment: refundAttachmentValue(),
@@ -1058,13 +1104,9 @@ async function loadPerformance(reset, forceRefresh = false) {
   const available = payload.days || [];
   const selected = payload.day || "";
   currentPeriod = payload.period || { startDay: selected, endDay: selected, dayCount: selected ? 1 : 0 };
-  if (reset || day.options.length === 0) {
-    day.replaceChildren();
-    for (const value of available) day.append(new Option(civilLabel(value), value));
-  }
   if (reset) ensureDailyRateColumns();
-  if (currentPeriod.startDay) startDay.value = currentPeriod.startDay;
-  if (currentPeriod.endDay) endDay.value = currentPeriod.endDay;
+  if (currentPeriod.startDay) startMonth.value = currentPeriod.startDay.slice(0, 7);
+  if (currentPeriod.endDay) endMonth.value = currentPeriod.endDay.slice(0, 7);
   if (reset) {
     renderSummary(payload);
     renderAdviceSummary(payload);
@@ -1086,6 +1128,7 @@ async function loadPerformance(reset, forceRefresh = false) {
     ? `${civilLabel(currentPeriod.startDay)} → ${civilLabel(currentPeriod.endDay)}`
     : civilLabel(selected);
   status.textContent = selected ? `${statusPeriod} · ${place} · ${shopLabel}` : `Aucune journée enregistrée · ${shopLabel}`;
+  savePerformancePeriod();
   if (!sheet.hidden) rememberPerformance("month");
   else rememberPerformance("day");
 }
@@ -1529,13 +1572,14 @@ function confirmPartialPerformanceExport(issues, completeness, totalRows) {
 }
 
 function performancePeriodCsv(payload, completeness) {
+  const period = selectedPeriod();
   const place = chosenMarketplace ? marketplaceLabel(chosenMarketplace) : "Toutes les marketplaces";
   const filtered = (payload?.summary || []).find((card) => card.marketplaceId === chosenMarketplace);
   const filteredCoverage = chosenMarketplace ? (filtered?.coverageLabel || "") : (payload?.aggregate?.coverageLabel || "");
   const rows = [
     csvLine(["Champ", "Valeur"]),
-    csvLine(["Début", payload?.period?.startDay || startDay.value || payload?.day || day.value || ""]),
-    csvLine(["Fin", payload?.period?.endDay || endDay.value || payload?.day || day.value || ""]),
+    csvLine(["Début", payload?.period?.startDay || period.startDay || payload?.day || ""]),
+    csvLine(["Fin", payload?.period?.endDay || period.endDay || payload?.day || ""]),
     csvLine(["Marketplace", place]),
     csvLine(["Recherche", search.value.trim()]),
     csvLine(["Rattachement des remboursements", "Par date de vente"]),
@@ -1589,9 +1633,10 @@ function performancePeriodCsv(payload, completeness) {
 }
 
 async function exportPerformancePeriod() {
-  const button = document.querySelector("#performanceDayExport");
+  const button = document.querySelector("#performancePeriodExport");
   if (button) button.disabled = true;
   status.textContent = "Préparation de l’export…";
+  const period = selectedPeriod();
   try {
     const collected = [];
     let pageOffset = 0;
@@ -1604,9 +1649,8 @@ async function exportPerformancePeriod() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           shopId,
-          day: day.value,
-          startDay: startDay.value,
-          endDay: endDay.value,
+          startDay: period.startDay,
+          endDay: period.endDay,
           marketplaceId: chosenMarketplace,
           search: search.value.trim(),
           refundAttachment: refundAttachmentValue(),
@@ -1646,15 +1690,15 @@ async function exportPerformancePeriod() {
       }
     }
     const place = chosenMarketplace || "toutes";
-    const periodName = startDay.value === endDay.value
-      ? (startDay.value || first?.day || day.value || "jour")
-      : `${startDay.value}_${endDay.value}`;
+    const periodName = period.startDay === period.endDay
+      ? (period.startDay || first?.day || "periode")
+      : `${period.startDay}_${period.endDay}`;
     downloadCsv(
       `performance-${place}-${periodName}.csv`,
       performancePeriodCsv({ ...first, rows: collected }, completeness),
     );
     const completenessLabel = issues.length ? ` · export partiel (${issues.length} annonce(s))` : " · données complètes";
-    status.textContent = `${civilLabel(startDay.value)}${startDay.value === endDay.value ? "" : ` → ${civilLabel(endDay.value)}`} · ${collected.length} annonce(s) exportée(s)${completenessLabel}`;
+    status.textContent = `${civilLabel(period.startDay)}${period.startDay === period.endDay ? "" : ` → ${civilLabel(period.endDay)}`} · ${collected.length} annonce(s) exportée(s)${completenessLabel}`;
   } catch {
     status.textContent = "Impossible d’exporter la période.";
   } finally {
@@ -1662,8 +1706,8 @@ async function exportPerformancePeriod() {
   }
 }
 
-function ensureDayExport() {
-  if (document.querySelector("#performanceDayExport")) return;
+function ensurePeriodExport() {
+  if (document.querySelector("#performancePeriodExport")) return;
   const heading = document.querySelector(".page-heading");
   const refreshButton = document.querySelector("#refreshPerformance");
   if (!heading || !refreshButton) return;
@@ -1672,7 +1716,7 @@ function ensureDayExport() {
   refreshButton.before(actions);
   actions.append(refreshButton);
   const button = document.createElement("button");
-  button.id = "performanceDayExport";
+  button.id = "performancePeriodExport";
   button.type = "button";
   button.className = "secondary-button";
   button.dataset.localAction = "true";
@@ -1959,9 +2003,9 @@ async function loadPerformanceMonth() {
 
 function rememberPerformance(view) {
   const params = new URLSearchParams();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(day.value || "")) params.set("day", day.value);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(startDay.value || "")) params.set("start", startDay.value);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(endDay.value || "")) params.set("end", endDay.value);
+  const period = selectedPeriod();
+  if (period.startDay) params.set("start", period.startDay);
+  if (period.endDay) params.set("end", period.endDay);
   params.set("marketplace", chosenMarketplace || "all");
   params.set("refunds", refundAttachmentValue());
   if (sortBy) {
@@ -1985,8 +2029,8 @@ function openPerformanceMonth(ebayId, month) {
   sheetMonth.value = month || new Date().toISOString().slice(0, 7);
   browse.hidden = true;
   sheet.hidden = false;
-  const dayExport = document.querySelector("#performanceDayExport");
-  if (dayExport) dayExport.hidden = true;
+  const periodExport = document.querySelector("#performancePeriodExport");
+  if (periodExport) periodExport.hidden = true;
   rememberPerformance("month");
   loadPerformanceMonth();
 }
@@ -1996,21 +2040,17 @@ search.addEventListener("input", () => {
   window.clearTimeout(searchTimer);
   searchTimer = window.setTimeout(() => loadPerformance(true), 250);
 });
-day.addEventListener("change", () => {
-  startDay.value = day.value;
-  endDay.value = day.value;
-  loadPerformance(true);
-});
 function loadSelectedPeriod() {
-  if (!startDay.value || !endDay.value) return;
-  if (endDay.value < startDay.value) {
-    status.textContent = "La date de fin doit être postérieure ou égale à la date de début.";
+  if (!startMonth.value || !endMonth.value) return;
+  const periodError = periodValidationMessage(selectedPeriod());
+  if (periodError) {
+    status.textContent = periodError;
     return;
   }
   loadPerformance(true);
 }
-startDay.addEventListener("change", loadSelectedPeriod);
-endDay.addEventListener("change", loadSelectedPeriod);
+startMonth.addEventListener("change", loadSelectedPeriod);
+endMonth.addEventListener("change", loadSelectedPeriod);
 marketplace.addEventListener("change", () => {
   chosenMarketplace = marketplace.value;
   loadPerformance(true);
@@ -2047,8 +2087,8 @@ document.querySelector("#performanceSheetBack").addEventListener("click", () => 
   sheet.hidden = true;
   browse.hidden = false;
   sheetEbayId = "";
-  const dayExport = document.querySelector("#performanceDayExport");
-  if (dayExport) dayExport.hidden = false;
+  const periodExport = document.querySelector("#performancePeriodExport");
+  if (periodExport) periodExport.hidden = false;
   rememberPerformance("day");
   loadPerformance(true);
 });
@@ -2075,21 +2115,23 @@ if ([...adviceType.options].some((option) => option.value === adviceGroup)) advi
 const initialAdviceSort = `${sortBy}:${sortDirection}`;
 if ([...adviceSort.options].some((option) => option.value === initialAdviceSort)) adviceSort.value = initialAdviceSort;
 ensureMonthExport();
-ensureDayExport();
-const requestedDay = incomingPerformance.get("day") || "";
+ensurePeriodExport();
 const requestedStart = incomingPerformance.get("start") || "";
 const requestedEnd = incomingPerformance.get("end") || "";
 const requestedMonth = incomingPerformance.get("month") || "";
 const requestedEbayId = (incomingPerformance.get("ebayId") || "").trim();
-const openingDay = /^\d{4}-\d{2}-\d{2}$/.test(requestedDay) ? requestedDay : completedParisDay();
-const openingStart = /^\d{4}-\d{2}-\d{2}$/.test(requestedStart) ? requestedStart : openingDay;
-const openingEnd = /^\d{4}-\d{2}-\d{2}$/.test(requestedEnd) ? requestedEnd : openingDay;
-day.append(new Option(civilLabel(openingDay), openingDay));
-day.value = openingDay;
-startDay.max = completedParisDay();
-endDay.max = completedParisDay();
-startDay.value = openingStart;
-endDay.value = openingEnd;
+const savedPeriod = readPerformancePeriod();
+const latestMonth = completedParisDay().slice(0, 7);
+const openingStartMonth = /^\d{4}-\d{2}-\d{2}$/.test(requestedStart)
+  ? requestedStart.slice(0, 7)
+  : (/^\d{4}-\d{2}$/.test(savedPeriod.startMonth || "") ? savedPeriod.startMonth : shiftMonth(latestMonth, -2));
+const openingEndMonth = /^\d{4}-\d{2}-\d{2}$/.test(requestedEnd)
+  ? requestedEnd.slice(0, 7)
+  : (/^\d{4}-\d{2}$/.test(savedPeriod.endMonth || "") ? savedPeriod.endMonth : latestMonth);
+startMonth.max = latestMonth;
+endMonth.max = latestMonth;
+startMonth.value = openingStartMonth <= latestMonth ? openingStartMonth : shiftMonth(latestMonth, -2);
+endMonth.value = openingEndMonth <= latestMonth ? openingEndMonth : latestMonth;
 loadPerformance(true).then(() => {
   if (requestedEbayId && /^\d{4}-\d{2}$/.test(requestedMonth)) {
     openPerformanceMonth(requestedEbayId, requestedMonth);

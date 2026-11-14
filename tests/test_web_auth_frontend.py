@@ -138,12 +138,15 @@ def test_performance_essential_view_distinguishes_ebay_total_impressions():
     assert 'name="performanceFollowUpOutcome"' in html
     assert 'id="performanceAdviceFollowUpStatus" class="form-feedback" role="status"' in html
     assert "confirmPartialPerformanceExport" in javascript
-    assert "window.confirm" not in javascript[javascript.index("async function exportPerformancePeriod"):javascript.index("function ensureDayExport")]
+    assert "window.confirm" not in javascript[javascript.index("async function exportPerformancePeriod"):javascript.index("function ensurePeriodExport")]
     performance_html = (ROOT / "templates" / "web_performance.html").read_text(encoding="utf-8")
     assert 'id="performanceExportDialog"' in performance_html
     assert 'id="performanceAdviceSummary"' in performance_html
     assert 'id="performanceAdviceType"' in performance_html
     assert 'id="performanceAdviceSort"' in performance_html
+    assert 'id="performanceStartMonth" type="month"' in performance_html
+    assert 'id="performanceEndMonth" type="month"' in performance_html
+    assert 'id="performanceDay"' not in performance_html
     assert 'value="advicePriority:desc"' in performance_html
     assert 'id="performanceAdviceDialog"' in performance_html
     assert 'id="performanceAdviceFeedbackChoices"' in performance_html
@@ -151,6 +154,9 @@ def test_performance_essential_view_distinguishes_ebay_total_impressions():
     assert 'id="performanceExportTitle"' in performance_html
     assert "14/14 jours connus reste partiel" in performance_html
     assert 'sortBy: sortBy || "ebayId"' in javascript
+    assert 'const PERFORMANCE_PERIOD_COOKIE = `performancePeriod_${shopId}`' in javascript
+    assert "document.cookie" in javascript
+    assert "shiftMonth(latestMonth, -2)" in javascript
     assert "for (let page = 0; page < 20" not in javascript
     assert '"Exporter la journée"' not in javascript
     assert "min-width: 2070px; table-layout: auto" in css

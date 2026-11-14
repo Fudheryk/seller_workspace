@@ -25,6 +25,8 @@ Une case cochée signifie « prouvé ou décidé », pas « idée séduisante »
 - [x] Action prévue : suivi préparé à J+14.
 - [x] Afficher et enregistrer le résultat réel à J+14.
 - [x] Filtrer par type de conseil et trier globalement par priorité, confiance ou type.
+- [x] Sélectionner la période par mois, avec trois mois par défaut et préférence
+  mémorisée par shop indépendamment de l’annonce consultée.
 - [ ] Revue humaine de fin de période avant toute modification des règles.
 
 ## Gel actif de la V1
@@ -247,6 +249,9 @@ Une annonce seule ne permet pas d’estimer la demande totale du marché.
 - [ ] **J7 — Accessibilité.** Valider clavier, états textuels et lecteurs d’écran.
 - [x] **J8 — Filtre et tri.** Filtre explicite par groupe et tri avant pagination ;
   les pastilles de synthèse restent synchronisées avec le filtre.
+- [x] **J9 — Période mensuelle.** La vue principale utilise une plage de mois,
+  conserve la préférence dans le mécanisme de cookie existant et garde le détail
+  mensuel d’une annonce indépendant de cette plage.
 
 ## Données disponibles et limites connues au début du test
 
