@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 SELLER_WORKSPACE_DIR = Path(__file__).resolve().parents[1]
@@ -10,7 +11,9 @@ DATA_DIR = SELLER_WORKSPACE_DIR / "data"
 DATABASE_PATH = DATA_DIR / "database.db"
 ALIEXPRESS_TOKENS_PATH = DATA_DIR / "aliexpress_tokens.json"
 
-RUNTIME_DIR = SELLER_WORKSPACE_DIR / "runtime"
+RUNTIME_DIR = Path(
+    os.environ.get("SELLER_WORKSPACE_RUNTIME_DIR", SELLER_WORKSPACE_DIR / "runtime")
+).expanduser()
 LOGS_DIR = RUNTIME_DIR / "logs"
 CACHE_DIR = RUNTIME_DIR / "cache"
 LOCKS_DIR = RUNTIME_DIR / "locks"

@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS ebayShopProfitSettings (
     ebayVariableFeeRate TEXT NOT NULL,
     ebayFixedFee TEXT NOT NULL,
     defaultAdvertisingRate TEXT NOT NULL,
+    maximumAdvertisingRate TEXT NOT NULL DEFAULT '4',
     minimumNetMargin TEXT NOT NULL DEFAULT '17',
     marginCoefficient TEXT NOT NULL DEFAULT '0.5',
     marginBase TEXT NOT NULL DEFAULT '7',
@@ -45,6 +46,7 @@ CREATE TABLE IF NOT EXISTS ebayMarketplaceProfitSettings (
     ebayVariableFeeRate TEXT NOT NULL,
     ebayFixedFee TEXT NOT NULL,
     defaultAdvertisingRate TEXT NOT NULL,
+    maximumAdvertisingRate TEXT NOT NULL DEFAULT '4',
     minimumNetMargin TEXT NOT NULL DEFAULT '17',
     marginCoefficient TEXT NOT NULL DEFAULT '0.5',
     marginBase TEXT NOT NULL DEFAULT '7',
@@ -65,12 +67,14 @@ class ShopProfitSettings:
     margin_coefficient: Decimal = Decimal("0.5")
     margin_base: Decimal = Decimal("7")
     marketplace_id: str | None = None
+    maximum_advertising_rate: Decimal = Decimal("4")
 
     def to_dict(self) -> dict:
         payload = {
             "ebayVariableFeeRate": format(self.ebay_variable_fee_rate, "f"),
             "ebayFixedFee": format(self.ebay_fixed_fee, "f"),
             "defaultAdvertisingRate": format(self.default_advertising_rate, "f"),
+            "maximumAdvertisingRate": format(self.maximum_advertising_rate, "f"),
             "minimumNetMargin": format(self.minimum_net_margin, "f"),
             "marginCoefficient": format(self.margin_coefficient, "f"),
             "marginBase": format(self.margin_base, "f"),
@@ -143,6 +147,19 @@ def ensure_economics_schema(database: str | Path = DATABASE) -> None:
             )
         if "marginBase" not in columns:
             conn.execute("ALTER TABLE ebayShopProfitSettings " "ADD COLUMN marginBase TEXT NOT NULL DEFAULT '7'")
+        if "maximumAdvertisingRate" not in columns:
+            conn.execute(
+                "ALTER TABLE ebayShopProfitSettings "
+                "ADD COLUMN maximumAdvertisingRate TEXT NOT NULL DEFAULT '4'"
+            )
+        marketplace_columns = {
+            str(row[1]) for row in conn.execute("PRAGMA table_info(ebayMarketplaceProfitSettings)")
+        }
+        if "maximumAdvertisingRate" not in marketplace_columns:
+            conn.execute(
+                "ALTER TABLE ebayMarketplaceProfitSettings "
+                "ADD COLUMN maximumAdvertisingRate TEXT NOT NULL DEFAULT '4'"
+            )
 
 
 def save_shop_profit_settings(
@@ -154,6 +171,7 @@ def save_shop_profit_settings(
     *,
     margin_coefficient: object = "0.5",
     margin_base: object = "7",
+    maximum_advertising_rate: object | None = None,
     database: str | Path = DATABASE,
 ) -> ShopProfitSettings:
     if shop_id <= 0:
@@ -161,6 +179,13 @@ def save_shop_profit_settings(
     variable_rate = normalize_percentage(ebay_variable_fee_rate, "eBay variable fee rate")
     fixed_fee = normalize_fixed_fee(ebay_fixed_fee)
     advertising_rate = normalize_percentage(default_advertising_rate, "default advertising rate")
+    maximum_rate = normalize_percentage(
+        max(advertising_rate, Decimal("4"))
+        if maximum_advertising_rate in {None, ""}
+        else maximum_advertising_rate,
+        "maximum advertising rate",
+        minimum=advertising_rate,
+    )
     net_margin = normalize_fixed_fee(_optional_amount(minimum_net_margin, "17"))
     coefficient = normalize_margin_coefficient(_optional_amount(margin_coefficient, "0.5"))
     base = normalize_margin_base(_optional_amount(margin_base, "7"))
@@ -170,12 +195,13 @@ def save_shop_profit_settings(
             """
             INSERT INTO ebayShopProfitSettings
                 (shopId, ebayVariableFeeRate, ebayFixedFee, defaultAdvertisingRate,
-                 minimumNetMargin, marginCoefficient, marginBase)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                 maximumAdvertisingRate, minimumNetMargin, marginCoefficient, marginBase)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(shopId) DO UPDATE SET
                 ebayVariableFeeRate=excluded.ebayVariableFeeRate,
                 ebayFixedFee=excluded.ebayFixedFee,
                 defaultAdvertisingRate=excluded.defaultAdvertisingRate,
+                maximumAdvertisingRate=excluded.maximumAdvertisingRate,
                 minimumNetMargin=excluded.minimumNetMargin,
                 marginCoefficient=excluded.marginCoefficient,
                 marginBase=excluded.marginBase,
@@ -186,6 +212,7 @@ def save_shop_profit_settings(
                 format(variable_rate, "f"),
                 format(fixed_fee, "f"),
                 format(advertising_rate, "f"),
+                format(maximum_rate, "f"),
                 format(net_margin, "f"),
                 format(coefficient, "f"),
                 format(base, "f"),
@@ -199,6 +226,7 @@ def save_shop_profit_settings(
         net_margin,
         coefficient,
         base,
+        maximum_advertising_rate=maximum_rate,
     )
 
 
@@ -207,6 +235,7 @@ def get_shop_profit_settings(shop_id: int, *, database: str | Path = DATABASE) -
     with connect_database(database) as conn:
         row = conn.execute(
             """SELECT ebayVariableFeeRate, ebayFixedFee, defaultAdvertisingRate,
+                      maximumAdvertisingRate,
                       minimumNetMargin, marginCoefficient, marginBase
                FROM ebayShopProfitSettings WHERE shopId=?""",
             (shop_id,),
@@ -218,9 +247,12 @@ def get_shop_profit_settings(shop_id: int, *, database: str | Path = DATABASE) -
         normalize_percentage(row[0], "eBay variable fee rate"),
         normalize_fixed_fee(row[1]),
         normalize_percentage(row[2], "default advertising rate"),
-        normalize_fixed_fee(_optional_amount(row[3], "17")),
-        normalize_margin_coefficient(_optional_amount(row[4], "0.5")),
-        normalize_margin_base(_optional_amount(row[5], "7")),
+        normalize_fixed_fee(_optional_amount(row[4], "17")),
+        normalize_margin_coefficient(_optional_amount(row[5], "0.5")),
+        normalize_margin_base(_optional_amount(row[6], "7")),
+        maximum_advertising_rate=normalize_percentage(
+            _optional_amount(row[3], "4"), "maximum advertising rate"
+        ),
     )
 
 
@@ -234,6 +266,7 @@ def save_marketplace_profit_settings(
     *,
     margin_coefficient: object = "0.5",
     margin_base: object = "7",
+    maximum_advertising_rate: object | None = None,
     database: str | Path = DATABASE,
 ) -> ShopProfitSettings:
     if shop_id <= 0:
@@ -242,6 +275,13 @@ def save_marketplace_profit_settings(
     variable_rate = normalize_percentage(ebay_variable_fee_rate, "eBay variable fee rate")
     fixed_fee = normalize_fixed_fee(ebay_fixed_fee)
     advertising_rate = normalize_percentage(default_advertising_rate, "default advertising rate")
+    maximum_rate = normalize_percentage(
+        max(advertising_rate, Decimal("4"))
+        if maximum_advertising_rate in {None, ""}
+        else maximum_advertising_rate,
+        "maximum advertising rate",
+        minimum=advertising_rate,
+    )
     net_margin = normalize_fixed_fee(_optional_amount(minimum_net_margin, "17"))
     coefficient = normalize_margin_coefficient(_optional_amount(margin_coefficient, "0.5"))
     base = normalize_margin_base(_optional_amount(margin_base, "7"))
@@ -251,12 +291,14 @@ def save_marketplace_profit_settings(
             """
             INSERT INTO ebayMarketplaceProfitSettings (
                 shopId, marketplaceId, ebayVariableFeeRate, ebayFixedFee,
-                defaultAdvertisingRate, minimumNetMargin, marginCoefficient, marginBase
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                defaultAdvertisingRate, maximumAdvertisingRate,
+                minimumNetMargin, marginCoefficient, marginBase
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(shopId, marketplaceId) DO UPDATE SET
                 ebayVariableFeeRate=excluded.ebayVariableFeeRate,
                 ebayFixedFee=excluded.ebayFixedFee,
                 defaultAdvertisingRate=excluded.defaultAdvertisingRate,
+                maximumAdvertisingRate=excluded.maximumAdvertisingRate,
                 minimumNetMargin=excluded.minimumNetMargin,
                 marginCoefficient=excluded.marginCoefficient,
                 marginBase=excluded.marginBase,
@@ -268,6 +310,7 @@ def save_marketplace_profit_settings(
                 format(variable_rate, "f"),
                 format(fixed_fee, "f"),
                 format(advertising_rate, "f"),
+                format(maximum_rate, "f"),
                 format(net_margin, "f"),
                 format(coefficient, "f"),
                 format(base, "f"),
@@ -281,7 +324,8 @@ def save_marketplace_profit_settings(
         net_margin,
         coefficient,
         base,
-        marketplace,
+        marketplace_id=marketplace,
+        maximum_advertising_rate=maximum_rate,
     )
 
 
@@ -297,6 +341,7 @@ def get_marketplace_profit_settings(
     with connect_database(database) as conn:
         row = conn.execute(
             """SELECT ebayVariableFeeRate, ebayFixedFee, defaultAdvertisingRate,
+                      maximumAdvertisingRate,
                       minimumNetMargin, marginCoefficient, marginBase
                FROM ebayMarketplaceProfitSettings
                WHERE shopId=? AND marketplaceId=?""",
@@ -309,10 +354,13 @@ def get_marketplace_profit_settings(
         normalize_percentage(row[0], "eBay variable fee rate"),
         normalize_fixed_fee(row[1]),
         normalize_percentage(row[2], "default advertising rate"),
-        normalize_fixed_fee(_optional_amount(row[3], "17")),
-        normalize_margin_coefficient(_optional_amount(row[4], "0.5")),
-        normalize_margin_base(_optional_amount(row[5], "7")),
-        marketplace,
+        normalize_fixed_fee(_optional_amount(row[4], "17")),
+        normalize_margin_coefficient(_optional_amount(row[5], "0.5")),
+        normalize_margin_base(_optional_amount(row[6], "7")),
+        marketplace_id=marketplace,
+        maximum_advertising_rate=normalize_percentage(
+            _optional_amount(row[3], "4"), "maximum advertising rate"
+        ),
     )
 
 
@@ -480,6 +528,7 @@ def advertising_rate_drift(
                 WHERE listing.shopId = ? AND listing.remoteState = 'active'
                   AND COALESCE(market.defaultAdvertisingRate, shop.defaultAdvertisingRate)
                       IS NOT NULL
+                  AND IFNULL(rate.source, '') NOT IN ('listing_override', 'ads_automation')
                   AND IFNULL(rate.advertisingRate, '') !=
                       COALESCE(market.defaultAdvertisingRate, shop.defaultAdvertisingRate)
                 ORDER BY listing.ebayId
@@ -506,6 +555,38 @@ def get_listing_advertising_rates(shop_id: int, ebay_ids, *, database: str | Pat
             (shop_id, *values),
         ).fetchall()
     return {str(row[0]): normalize_percentage(row[1], "advertising rate") for row in rows}
+
+
+def get_listing_advertising_settings(
+    shop_id: int, ebay_ids, *, database: str | Path = DATABASE
+) -> dict[str, dict]:
+    """Return the stored rate and whether it is a per-listing override.
+
+    Historical rows written by publication or shop compliance are managed by
+    the shop setting. ``ads_automation`` remains managed but carries the rate
+    selected by the optimizer. Only ``listing_override`` is operator-pinned.
+    """
+
+    values = sorted({str(value) for value in ebay_ids if str(value).isdigit()})
+    if not values:
+        return {}
+    placeholders = ",".join("?" for _ in values)
+    with connect_database(database) as conn:
+        conn.executescript(ECONOMICS_SCHEMA)
+        rows = conn.execute(
+            f"""SELECT ebayId, advertisingRate, source
+                FROM ebayListingAdvertisingRates
+                WHERE shopId=? AND ebayId IN ({placeholders})""",
+            (shop_id, *values),
+        ).fetchall()
+    return {
+        str(row[0]): {
+            "rate": normalize_percentage(row[1], "advertising rate"),
+            "source": str(row[2] or ""),
+            "managed": str(row[2] or "") != "listing_override",
+        }
+        for row in rows
+    }
 
 
 def minimum_selling_price(

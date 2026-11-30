@@ -28,7 +28,7 @@ from projects.seller_workspace.services.ebay.listing.listing_regeneration import
 from projects.seller_workspace.services.ebay.listing.repository import (
     create_product_source,
     find_shop_product_draft_id,
-    list_shop_known_source_occupancy,
+    list_linked_shops_known_source_occupancy,
 )
 from projects.seller_workspace.services.ebay.listing.source_adapters import resolve_source_adapter
 from projects.seller_workspace.services.ebay.listing.url_identity import (
@@ -43,6 +43,7 @@ from projects.seller_workspace.services.ebay.shop_mode import MANUAL_CSV, get_sh
 
 MAX_CAPTURE_HTML_BYTES = 8 * 1024 * 1024
 MAX_CAPTURE_VIDEO_URLS = 10
+MAX_SOURCE_PREFLIGHT_URLS = 500
 
 capture_api = Blueprint("ebay_listing_capture", __name__)
 
@@ -136,7 +137,8 @@ def _destination_history(
     try:
         with connect_database(database) as conn:
             row = conn.execute(
-                f"""SELECT state, reasonCode, reasonText, ebayId, marketplaceId, occurredAt
+                f"""SELECT state, reasonCode, reasonText, ebayId, marketplaceId, occurredAt,
+                           productId
                     FROM ebayListingHistory
                     WHERE {' AND '.join(clauses)}
                     ORDER BY occurredAt DESC LIMIT 1""",
@@ -146,7 +148,34 @@ def _destination_history(
         return None
     if row is None:
         return None
-    state, reason_code, reason_text, ebay_id, history_marketplace, occurred_at = row
+    state, reason_code, reason_text, ebay_id, history_marketplace, occurred_at, product_id = row
+    if product_id is not None:
+        try:
+            with connect_database(database) as conn:
+                active = conn.execute(
+                    """
+                    SELECT currentEbayId
+                    FROM ebayListingSeries
+                    WHERE shopId=? AND productId=? AND marketplaceId=?
+                      AND reconciliationState='active' AND currentEbayId IS NOT NULL
+                    """,
+                    (int(shop_id), int(product_id), str(history_marketplace or marketplace_id)),
+                ).fetchone()
+        except sqlite3.OperationalError:
+            active = None
+        if active is not None:
+            return {
+                "kind": "active_listing",
+                "label": "Dans le shop",
+                "active": True,
+                "scope": "destination",
+                "shopId": int(shop_id),
+                "marketplaceId": str(history_marketplace or marketplace_id),
+                "ebayId": str(active[0]),
+                "reasonCode": "",
+                "reasonText": "",
+                "occurredAt": int(occurred_at),
+            }
     code = str(reason_code or "")
     if str(state) == "restricted" or code == "RequireCompliance":
         kind = "ebay_policy_history"
@@ -226,8 +255,11 @@ def preflight_listing_sources():
     if token is None or not _shop_token_matches(shop_id, token, _database()):
         return _error("invalid shop credentials", 401)
     urls = payload.get("urls")
-    if not isinstance(urls, list) or len(urls) > 250:
-        return _error("urls must be an array containing at most 250 entries", 400)
+    if not isinstance(urls, list) or len(urls) > MAX_SOURCE_PREFLIGHT_URLS:
+        return _error(
+            f"urls must be an array containing at most {MAX_SOURCE_PREFLIGHT_URLS} entries",
+            400,
+        )
     marketplace_id = payload.get("marketplaceId")
     selected_marketplace = ""
     if marketplace_id is not None and str(marketplace_id).strip():
@@ -281,7 +313,7 @@ def list_known_listing_sources():
     if token is None or not _shop_token_matches(shop_id, token, _database()):
         return _error("invalid shop credentials", 401)
     try:
-        occupancy = list_shop_known_source_occupancy(shop_id, database=_database())
+        occupancy = list_linked_shops_known_source_occupancy(shop_id, database=_database())
     except ListingContractError as exc:
         return _error(str(exc), 400)
     if selected:

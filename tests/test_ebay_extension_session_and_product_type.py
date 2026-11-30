@@ -64,7 +64,17 @@ def test_extension_starts_with_connection_then_hides_credentials():
     assert "disconnectShop" in javascript
     assert 'connectionPanel.hidden = connected' in javascript
     assert "chrome.storage.local.remove" in javascript
-    assert 'id="captureMode"' in html
+    assert '<details id="captureMode" open>' in html
+    assert "<summary>Capture</summary>" in html
+    capture_details = html.split('<details id="captureMode" open>', 1)[1].split(
+        "</details>", 1
+    )[0]
+    assert 'id="aiAssistant"' in capture_details
+    assert 'id="marketplaceId"' in capture_details
+    assert 'id="taxonomyQuery"' in capture_details
+    assert 'id="bulkCapture"' not in capture_details
+    assert 'id="listingRegeneration"' not in capture_details
+    assert 'id="assistantWorkflow"' not in capture_details
 
 
 def test_extension_auto_advances_json_until_fee_estimate():
@@ -84,4 +94,4 @@ def test_extension_auto_advances_json_until_fee_estimate():
     assert "assistantManual.hidden" in javascript
     assert "unfoldManualPrompts" in javascript
     assert "categoryPrompt" in javascript
-    assert 'await chrome.storage.local.remove("developerMode")' in javascript
+    assert '"developerMode",' in javascript

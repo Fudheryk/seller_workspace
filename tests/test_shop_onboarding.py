@@ -50,6 +50,19 @@ def _database(tmp_path):
                 created INTEGER,
                 updated INTEGER
             );
+            CREATE TABLE catalogs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                shopId INTEGER NOT NULL UNIQUE,
+                created INTEGER,
+                updated INTEGER
+            );
+            CREATE TABLE shopCatalog (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                shopId INTEGER NOT NULL,
+                catalogId INTEGER NOT NULL,
+                created INTEGER,
+                updated INTEGER
+            );
             CREATE TABLE features (
                 id INTEGER PRIMARY KEY,
                 label TEXT,
@@ -123,3 +136,11 @@ def test_provision_api_shop_creates_every_required_api_first_record(tmp_path):
         assert conn.execute(
             "SELECT domain FROM platforms p JOIN shops s ON s.platformId=p.id WHERE s.id=1"
         ).fetchone()[0] == "ebay.co.uk"
+        catalog = conn.execute(
+            "SELECT id, created, updated FROM catalogs WHERE shopId=1"
+        ).fetchone()
+        assert catalog is not None
+        assert catalog[1:] == (1_800_000_000, 1_800_000_000)
+        assert conn.execute(
+            "SELECT catalogId FROM shopCatalog WHERE shopId=1"
+        ).fetchone()[0] == catalog[0]

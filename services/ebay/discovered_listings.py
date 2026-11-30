@@ -407,6 +407,47 @@ def reconcile_discovered_listing_links(
                 (product_id, status, timestamp, int(shop_id), str(ebay_id)),
             )
             counts[status] += 1
+    from projects.seller_workspace.services.ebay.listing_series import (
+        initialize_listing_series_schema,
+        register_listing_series_member,
+    )
+
+    initialize_listing_series_schema(database)
+    with connect_database(database) as conn:
+        linked_rows = conn.execute(
+            """
+            SELECT discovered.ebayId, discovered.productId,
+                   discovered.marketplaceId, discovered.created,
+                   CASE WHEN discovered.remoteState='ended'
+                        THEN discovered.updated ELSE NULL END
+            FROM ebayDiscoveredListings discovered
+            LEFT JOIN ebayListingSeriesMembers member
+              ON member.shopId=discovered.shopId
+             AND member.ebayId=discovered.ebayId
+            WHERE discovered.shopId=?
+              AND discovered.productId IS NOT NULL
+              AND discovered.linkStatus='linked'
+              AND (
+                  member.ebayId IS NULL
+                  OR member.productId IS NOT discovered.productId
+                  OR member.marketplaceId<>discovered.marketplaceId
+                  OR (discovered.remoteState='ended' AND member.endedAt IS NULL)
+              )
+            """,
+            (int(shop_id),),
+        ).fetchall()
+    for ebay_id, product_id, marketplace_id, started_at, ended_at in linked_rows:
+        register_listing_series_member(
+            int(shop_id),
+            str(ebay_id),
+            product_id=int(product_id),
+            marketplace_id=str(marketplace_id or "EBAY_UNKNOWN"),
+            relation_reason="association",
+            started_at=started_at,
+            ended_at=ended_at,
+            database=database,
+            _schema_initialized=True,
+        )
     return ReconciledListingLinks(**counts)
 
 

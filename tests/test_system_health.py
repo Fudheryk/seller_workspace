@@ -41,15 +41,15 @@ def _database(tmp_path):
     return path
 
 
-def _history(tmp_path, alerts=None):
-    path = tmp_path / "storage.json"
+def _history(tmp_path, alerts=None, *, name="storage.json", timestamp=NOW):
+    path = tmp_path / name
     path.write_text(
         json.dumps(
             {
                 "version": 1,
                 "snapshots": [
                     {
-                        "timestamp": NOW,
+                        "timestamp": timestamp,
                         "alerts": alerts or [],
                         "filesystem": {"usedPercent": 50, "freeBytes": 1000},
                     }
@@ -59,6 +59,30 @@ def _history(tmp_path, alerts=None):
         encoding="utf-8",
     )
     return path
+
+
+def test_current_storage_snapshot_replaces_resolved_daily_alert(tmp_path):
+    database = _database(tmp_path)
+    critical = {
+        "severity": "CRITICAL",
+        "check": "retention",
+        "resource": "supplier_monitor",
+        "current": 7348,
+        "reason": "data age exceeds retention plus two grace periods",
+    }
+    history = _history(tmp_path, [critical])
+    _history(
+        tmp_path,
+        [],
+        name="sqlite-storage-health-current.json",
+        timestamp=NOW + 60,
+    )
+
+    health = build_system_health(database, storage_history=history, now=NOW + 60)
+
+    assert health["status"] == "healthy"
+    assert health["issueCount"] == 0
+    assert health["metrics"]["storage"]["snapshotAt"] == "2027-01-15T08:01:00Z"
 
 
 def test_health_groups_repeated_supplier_failure_globally(tmp_path):

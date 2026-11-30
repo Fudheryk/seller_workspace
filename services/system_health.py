@@ -91,8 +91,20 @@ def _load_storage_snapshot(path: Path) -> dict | None:
 
 
 def _storage_health(path: Path, now: int) -> tuple[list[dict], dict]:
-    snapshot = _load_storage_snapshot(path)
-    if snapshot is None:
+    current_path = path.with_name("sqlite-storage-health-current.json")
+    daily_snapshot = _load_storage_snapshot(path)
+    current_snapshot = _load_storage_snapshot(current_path)
+    candidates = [
+        snapshot
+        for snapshot in (daily_snapshot, current_snapshot)
+        if snapshot is not None
+    ]
+    snapshot = max(
+        candidates,
+        key=lambda item: int(item.get("timestamp", 0)),
+        default=None,
+    )
+    if daily_snapshot is None:
         return [
             _issue(
                 "storage_snapshot_missing",
@@ -103,7 +115,8 @@ def _storage_health(path: Path, now: int) -> tuple[list[dict], dict]:
             )
         ], {"snapshotAt": None, "usedPercent": None, "freeBytes": None}
     observed_at = int(snapshot.get("timestamp", 0))
-    age = now - observed_at
+    daily_observed_at = int(daily_snapshot.get("timestamp", 0))
+    age = now - daily_observed_at
     issues: list[dict] = []
     if age < 0 or age > STORAGE_SNAPSHOT_MAX_AGE_SECONDS:
         issues.append(
@@ -113,7 +126,7 @@ def _storage_health(path: Path, now: int) -> tuple[list[dict], dict]:
                 "Diagnostic SQLite périmé",
                 f"Le dernier snapshot date de {max(0, age) // 3600} h.",
                 resource="sqlite-storage-health",
-                last_seen=observed_at,
+                last_seen=daily_observed_at,
             )
         )
     for alert in snapshot.get("alerts", []):

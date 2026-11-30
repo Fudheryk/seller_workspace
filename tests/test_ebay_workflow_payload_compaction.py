@@ -21,6 +21,7 @@ from projects.seller_workspace.services.ebay.listing.repository import (
 )
 from projects.seller_workspace.services.ebay.listing.workflow_payload_compaction import (
     REJECTED_LLM_RETENTION_SECONDS,
+    compact_completed_title_only_payloads,
     compact_proof_json,
     compact_workflow_payloads,
     dry_run_workflow_payload_compaction,
@@ -397,6 +398,47 @@ def test_only_cross_table_safe_completed_workflow_is_compacted(tmp_path):
     assert is_compacted_payload(fields[0])
     assert is_compacted_payload(rejected[90])
     assert not is_compacted_payload(rejected[91])
+
+
+def test_completed_title_only_workflow_keeps_only_title_category_and_primary_image(tmp_path):
+    database = _database(tmp_path)
+    options = {
+        "regenerationOptions": {
+            "optimizeTitle": True,
+            "reevaluateCategory": False,
+            "refreshSupplier": False,
+        }
+    }
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "UPDATE ebayAssistedPublicationWorkflows SET feeEstimateJson=? WHERE listingDraftId=1",
+            (_encode(options),),
+        )
+        before = conn.execute(
+            "SELECT LENGTH(proposedSnapshotJson)+LENGTH(currentSnapshotJson) "
+            "FROM ebayListingDrafts WHERE id=1"
+        ).fetchone()[0]
+
+    stats = compact_completed_title_only_payloads(database=database)
+
+    with sqlite3.connect(database) as conn:
+        proposed, current = conn.execute(
+            "SELECT proposedSnapshotJson,currentSnapshotJson FROM ebayListingDrafts WHERE id=1"
+        ).fetchone()
+        review = conn.execute(
+            "SELECT proposedSnapshotJson,finalSnapshotJson FROM ebayDraftReviewEvents "
+            "WHERE listingDraftId=1"
+        ).fetchone()
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    for raw in (proposed, current, *review):
+        snapshot = json.loads(raw)
+        assert snapshot["proposal"]["title"] == "Listing 1"
+        assert snapshot["proposal"]["description"] == ""
+        assert snapshot["proposal"]["aspects"] == []
+        assert snapshot["proposal"]["images"] == ["https://example.test/1.jpg"]
+        assert snapshot["category"]["selected_category_id"] == "123"
+    assert sum(item.bytes_saved for item in stats) > 0
+    assert len(proposed) + len(current) < before
 
 
 def test_compaction_is_idempotent_and_hashes_exact_original_text(tmp_path):

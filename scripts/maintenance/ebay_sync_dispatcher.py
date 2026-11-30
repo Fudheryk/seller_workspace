@@ -40,6 +40,15 @@ from projects.seller_workspace.services.ebay.accounts import (  # noqa: E402
 from projects.seller_workspace.services.ebay.listing.marketplace_discovery import (  # noqa: E402
     discover_shop_seller_marketplaces,
 )
+from projects.seller_workspace.services.ebay.listing.models import SUPPORTED_MARKETPLACES  # noqa: E402
+from projects.seller_workspace.services.ebay.listing.item_location import (  # noqa: E402
+    SHARED_LOCATION_TEMPLATE_MARKETPLACES,
+    configure_marketplace_item_location_from_shared_template,
+)
+from projects.seller_workspace.services.ebay.listing.seller_resolution import (  # noqa: E402
+    auto_bind_existing_shop_marketplace_resources,
+    provision_shop_marketplace_from_shared_template,
+)
 from projects.seller_workspace.services.ebay.initial_scrape import (  # noqa: E402
     claim_due_initial_scrapes,
     complete_retrying_initial_scrapes,
@@ -133,6 +142,47 @@ def _run_enrollment_discovery(shop_id: int, current_time: int) -> bool:
             observed_at=current_time,
             purge_ended=False,
         )
+        for marketplace_id in sorted(SUPPORTED_MARKETPLACES):
+            try:
+                copied = (
+                    configure_marketplace_item_location_from_shared_template(
+                        shop_id, marketplace_id, now=current_time,
+                    )
+                    if marketplace_id in SHARED_LOCATION_TEMPLATE_MARKETPLACES
+                    else None
+                )
+                if copied is not None:
+                    _log(
+                        f"Shop {shop_id}: copied {marketplace_id} inventory "
+                        f"location template as {copied.merchant_location_key}"
+                    )
+            except Exception as exc:
+                # A reusable address is a convenience, not a reason to lose a
+                # successful read-only seller/listing discovery.
+                _log(
+                    f"Shop {shop_id}: could not copy {marketplace_id} inventory "
+                    f"location template: {exc}"
+                )
+            try:
+                bound = auto_bind_existing_shop_marketplace_resources(
+                    shop_id, marketplace_id,
+                )
+                if bound is None:
+                    bound = provision_shop_marketplace_from_shared_template(
+                        shop_id, marketplace_id,
+                    )
+                if bound is not None:
+                    _log(
+                        f"Shop {shop_id}: provisioned and bound {marketplace_id} "
+                        "payment, shipping, return and fallback return policies"
+                    )
+            except Exception as exc:
+                # Ambiguous/missing policies remain an onboarding action and do
+                # not invalidate seller/listing discovery.
+                _log(
+                    f"Shop {shop_id}: could not bind existing {marketplace_id} "
+                    f"policies: {exc}"
+                )
         audit = audit_result.to_dict()
         finish_shop_enrollment_discovery(
             shop_id,
@@ -210,6 +260,28 @@ def _dispatch_body(current_time: int, work: _OpenWork) -> int:
             f"Shop {ad_report['shopId']}: advertising {ad_report['day']} "
             f"{ad_report['marketplaceId']} {ad_report['status']}"
         )
+    try:
+        from datetime import datetime, timezone
+        from zoneinfo import ZoneInfo
+        paris_hour = datetime.fromtimestamp(current_time, timezone.utc).astimezone(
+            ZoneInfo("Europe/Paris")
+        ).hour
+        if paris_hour >= 8:
+            from projects.seller_workspace.services.ebay.ads_automation import (
+                run_due_ads_automation,
+            )
+            for ads_result in run_due_ads_automation(
+                now=datetime.fromtimestamp(current_time, timezone.utc)
+            ):
+                if ads_result["status"] != "already_completed":
+                    _log(
+                        f"Shop {ads_result['shopId']}: Ads automation "
+                        f"{ads_result['marketplaceId']} {ads_result['status']} "
+                        f"evaluated={ads_result['evaluated']} "
+                        f"changed={ads_result['changed']} errors={ads_result['errors']}"
+                    )
+    except Exception as exc:
+        _log(f"Ads automation failed: {exc}")
     if performance_retry is not None:
         status = performance_retry.get("status")
         if status in {"deferred", "suspended"}:

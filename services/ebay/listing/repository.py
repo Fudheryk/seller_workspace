@@ -161,6 +161,12 @@ def create_product_source(
                         reuse_id = None
                     else:
                         reuse_id = existing_id
+                        # A completed/ended generation no longer occupies the
+                        # destination. Reusing its stable product identity must
+                        # nevertheless refresh the supplier evidence before a
+                        # new listing generation is prepared.
+                        if existing_is_linked:
+                            refresh = True
             if reuse_id is None:
                 capture_cursor = conn.execute(
                     """
@@ -344,6 +350,42 @@ def list_shop_known_source_occupancy(
     return {marketplace: tuple(keys) for marketplace, keys in occupancy.items()}
 
 
+def list_linked_shops_known_source_occupancy(
+    shop_id: int,
+    *,
+    database: str | Path = DATABASE,
+) -> dict[str, tuple[str, ...]]:
+    """Return occupancy across shops owned by the same web account.
+
+    Extension credentials identify one shop rather than a web session.  The
+    ``webUserShops`` ownership relation is therefore used to find sibling
+    shops.  Legacy installations without that relation safely fall back to
+    the authenticated shop only.
+    """
+
+    if shop_id <= 0:
+        raise ListingContractError("shop_id must be greater than zero")
+    with connect_database(database) as conn:
+        linked_shop_ids = [int(shop_id)]
+        if _table_exists(conn, "webUserShops"):
+            linked_shop_ids = [
+                int(row[0])
+                for row in conn.execute(
+                    """SELECT DISTINCT sibling.shopId
+                       FROM webUserShops owner
+                       JOIN webUserShops sibling ON sibling.userId=owner.userId
+                       WHERE owner.shopId=?
+                       ORDER BY sibling.shopId""",
+                    (int(shop_id),),
+                ).fetchall()
+            ] or [int(shop_id)]
+        combined: dict[str, list[str]] = {}
+        for linked_shop_id in linked_shop_ids:
+            for marketplace, keys in _occupied_source_occupancy(conn, linked_shop_id).items():
+                _add_occupancy(combined, marketplace, tuple(keys))
+    return {marketplace: tuple(keys) for marketplace, keys in combined.items()}
+
+
 def list_shop_known_source_keys(
     shop_id: int,
     marketplace_id: str | None = None,
@@ -394,14 +436,43 @@ def _occupied_source_occupancy(conn, shop_id: int) -> dict[str, list[str]]:
 
     occupancy: dict[str, list[str]] = {}
     try:
+        has_workflows = _table_exists(conn, "ebayAssistedPublicationWorkflows")
+        has_discovered = _table_exists(conn, "ebayDiscoveredListings")
+        has_listings = _table_exists(conn, "listings")
+        workflow_join = (
+            "LEFT JOIN ebayAssistedPublicationWorkflows workflow "
+            "ON workflow.listingDraftId=draft.id"
+            if has_workflows else ""
+        )
+        occupancy_clauses = ["draft.status <> 'REJECTED'"]
+        if has_workflows:
+            live_checks = [
+                "workflow.listingDraftId IS NULL",
+                "workflow.status <> 'COMPLETED'",
+            ]
+            if has_discovered:
+                live_checks.append(
+                    "EXISTS (SELECT 1 FROM ebayDiscoveredListings active "
+                    "WHERE active.shopId=draft.shopId "
+                    "AND active.ebayId=CAST(workflow.listingId AS TEXT) "
+                    "AND active.remoteState='active')"
+                )
+            if has_listings:
+                live_checks.append(
+                    "EXISTS (SELECT 1 FROM listings activeListing "
+                    "WHERE activeListing.shopId=draft.shopId "
+                    "AND CAST(activeListing.ebayId AS TEXT)=CAST(workflow.listingId AS TEXT))"
+                )
+            occupancy_clauses.append("(" + " OR ".join(live_checks) + ")")
         rows = conn.execute(
-            """
+            f"""
             SELECT c.sourceType, c.sourceId, c.sourceUrl, draft.marketplaceId
             FROM ebayListingDraftSources link
             JOIN ebayListingDrafts draft ON draft.id = link.listingDraftId
             JOIN ebayProductDrafts product ON product.id = link.productDraftId
             JOIN ebaySourceCaptures c ON c.id = product.sourceCaptureId
-            WHERE draft.shopId = ?
+            {workflow_join}
+            WHERE draft.shopId = ? AND {' AND '.join(occupancy_clauses)}
             """,
             (shop_id,),
         ).fetchall()
@@ -419,7 +490,12 @@ def _occupied_source_occupancy(conn, shop_id: int) -> dict[str, list[str]]:
             raise
     try:
         for source_id, marketplace_id in conn.execute(
-            "SELECT sourceId, marketplaceId FROM ebayListingDrafts WHERE shopId = ?",
+            """SELECT sourceId, marketplaceId FROM ebayListingDrafts draft
+               WHERE shopId = ? AND status <> 'REJECTED'
+                 AND NOT EXISTS (
+                     SELECT 1 FROM ebayListingDraftSources link
+                     WHERE link.listingDraftId=draft.id
+                 )""",
             (shop_id,),
         ):
             ident = str(source_id or "").strip()
@@ -620,11 +696,6 @@ def link_listing_draft_source(
 
     try:
         with connect_database(database) as conn:
-            if replace_product:
-                conn.execute(
-                    "DELETE FROM ebayListingDraftSources WHERE productDraftId = ?",
-                    (product_draft_id,),
-                )
             conn.execute(
                 "INSERT INTO ebayListingDraftSources (listingDraftId, productDraftId) VALUES (?, ?)",
                 (listing_draft_id, product_draft_id),
@@ -1047,16 +1118,29 @@ def get_listing_draft_for_product(
     *,
     database: str | Path = DATABASE,
 ) -> StoredListingDraft | None:
-    """Return the one internal listing draft already linked to this capture."""
+    """Return the latest unfinished generation linked to this capture."""
     with connect_database(database) as conn:
+        workflow_join = ""
+        workflow_filter = ""
+        if _table_exists(conn, "ebayAssistedPublicationWorkflows"):
+            workflow_join = (
+                "LEFT JOIN ebayAssistedPublicationWorkflows workflow "
+                "ON workflow.listingDraftId=d.id"
+            )
+            workflow_filter = "AND COALESCE(workflow.status, '') <> 'COMPLETED'"
         row = conn.execute(
-            """
+            f"""
             SELECT d.id, d.shopId, d.marketplaceId, d.sourceId, d.proposedSnapshotJson,
                    d.currentSnapshotJson, d.status, d.reviewCount, d.created, d.updated,
                    d.targetEbayId
             FROM ebayListingDraftSources link
             JOIN ebayListingDrafts d ON d.id = link.listingDraftId
+            {workflow_join}
             WHERE link.productDraftId = ? AND d.shopId = ?
+              AND d.status IN ('NEEDS_REVIEW', 'NEEDS_REVALIDATION', 'VALIDATED_DRAFT')
+              {workflow_filter}
+            ORDER BY d.updated DESC, d.id DESC
+            LIMIT 1
             """,
             (product_draft_id, shop_id),
         ).fetchone()

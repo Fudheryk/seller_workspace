@@ -40,6 +40,20 @@ def test_price_and_profit_sort_use_decimal_values():
     assert [row["ebayId"] for row in by_profit] == ["2", "1"]
 
 
+def test_ads_sort_uses_effective_rate_and_keeps_missing_values_last():
+    listings = [
+        {"ebayId": "1", "advertising": {"mode": "managed", "rate": "2.0"}},
+        {"ebayId": "2", "advertising": {"mode": "custom", "rate": "3.5"}},
+        {"ebayId": "3", "advertising": {"rate": None}},
+    ]
+
+    ascending = sort_listing_payloads(listings, sort_by="ads", direction="asc")
+    descending = sort_listing_payloads(listings, sort_by="ads", direction="desc")
+
+    assert [row["ebayId"] for row in ascending] == ["1", "2", "3"]
+    assert [row["ebayId"] for row in descending] == ["2", "1", "3"]
+
+
 def test_available_duration_sort_is_numeric_and_keeps_inactive_rows_last():
     listings = [
         {"ebayId": "1", "availableDays": 11},

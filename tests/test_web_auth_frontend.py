@@ -213,7 +213,8 @@ def test_dashboard_frontend_exposes_logout_and_shop_overview_navigation():
     assert 'id="addShopDialog"' in html
     assert 'id="newShopMarketplace"' in html
     assert 'id="createdShopToken"' in html
-    assert 'fetch("/api/shops"' in javascript
+    assert 'id="copyShopCredentials" class="secondary-button" type="button" data-local-action' in html
+    assert 'fetch("/api/shops/create"' in javascript
     assert "navigator.clipboard.writeText" in javascript
 
 
@@ -352,8 +353,15 @@ def test_listings_frontend_uses_the_authenticated_listings_contract():
     assert "Markup updated for" in javascript
     assert "+50% means cost 100 → price 150" in javascript
     assert 'id="bulkRemovalDialog"' in html
+    assert 'id="bulkRemovalSelectionReviewed"' in html
+    assert 'id="bulkRemovalPermanentAccepted"' in html
+    assert 'id="bulkRemovalExpectedPhrase"' in html
+    assert 'id="bulkRemovalItemIds"' in html
     assert "/api/shops/listings/remove" in javascript
-    assert 'confirmation: "DELETE"' in javascript
+    assert "bulkRemovalSelection = [...selectedItems]" in javascript
+    assert 'phrase: bulkRemovalConfirmation.value' in javascript
+    assert "selectionReviewed: bulkRemovalSelectionReviewed.checked" in javascript
+    assert "permanentRemovalAccepted: bulkRemovalPermanentAccepted.checked" in javascript
     assert 'class="listing-thumbnail"' in javascript
     assert 'loading="lazy"' in javascript
     assert 'id="detailImage"' in html
@@ -534,15 +542,20 @@ def test_onboarding_frontend_guides_api_enrollment_until_write_validation():
     javascript = (ROOT / "static" / "web_onboarding.js").read_text(encoding="utf-8")
 
     assert 'id="connectEbay"' in html
+    assert "verified FR/DE inventory-location template" in html
     assert 'id="defaultMarketplace"' in html
     assert 'id="marketplaceConfigForm"' in html
     assert 'id="confirmApiWrites"' in html
     assert 'id="activateApiWrites"' in html
+    assert 'id="businessPoliciesLink"' in html
+    assert "https://www.ebay.fr/sh/str/business-policies" in html
+    assert "Configure API inventory location" in html
     assert 'id="logoutButton"' in html
     assert 'aria-live="polite"' in html
     assert "Import CSV" not in html
     assert "/api/shops/onboarding/connect" in javascript
     assert "/api/shops/onboarding/status" in javascript
+    assert "/api/shops/onboarding/recheck-resources" in javascript
     assert "/api/shops/onboarding/default-marketplace" in javascript
     assert "/api/shops/onboarding/marketplace-config" in javascript
     assert "/api/shops/onboarding/activate-api" in javascript
@@ -552,4 +565,7 @@ def test_onboarding_frontend_guides_api_enrollment_until_write_validation():
     assert "Waiting for eBay consent" in javascript
     assert "setTimeout(loadStatus, 3000)" in javascript
     assert "renderNextAction" in javascript
+    assert "businessPolicyUrls" in javascript
+    assert "resources.actionsRequired" in javascript
+    assert "Configure the dispatch address in Workspace settings" in javascript
     assert 'onboarding.steps.find((step) => step.state !== "complete")' in javascript

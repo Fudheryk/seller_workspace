@@ -7,6 +7,7 @@ EXTENSION = Path("projects/seller_workspace/browser_extensions/ebay_listing_capt
 def test_extension_exposes_persistent_publication_options():
     html = (EXTENSION / "popup.html").read_text(encoding="utf-8")
     javascript = (EXTENSION / "popup.js").read_text(encoding="utf-8")
+    background = (EXTENSION / "background.js").read_text(encoding="utf-8")
 
     assert 'id="publicationMode"' in html
     assert 'id="aiAssistant"' in html
@@ -24,12 +25,14 @@ def test_extension_exposes_persistent_publication_options():
     assert '<option value="vevor_supplier_v1">' in html
     assert '<option value="amazon_homely_v1">' in html
     assert 'id="openAfterPublication"' in html
-    assert 'id="enableGeneralCampaign"' in html
-    assert 'id="autoConfirmZeroFees"' in html
+    assert 'id="regenerateTitle"' in html
+    assert 'id="regenerateCategory"' in html
+    assert 'id="refreshRegenerationSupplier"' in html
+    assert 'id="reviewRegenerationBeforeApply"' in html
+    assert 'id="enableGeneralCampaign"' not in html
+    assert 'id="autoConfirmZeroFees"' not in html
     assert 'id="developerMode"' not in html
     assert '<input id="openAfterPublication" type="checkbox" checked>' in html
-    assert '<input id="enableGeneralCampaign" type="checkbox" checked>' in html
-    assert '<input id="autoConfirmZeroFees" type="checkbox" checked>' in html
     assert '<option value="immediate" selected>' in html
     assert 'id="resetCapture"' in html
     assert 'publicationMode.addEventListener("change"' in javascript
@@ -39,12 +42,20 @@ def test_extension_exposes_persistent_publication_options():
     assert 'aiAssistant: aiAssistant.value === "chatgpt_pro"' in javascript
     assert "persistPublicationOption({ descriptionTemplate:" in javascript
     assert "persistPublicationOption({ openAfterPublication:" in javascript
-    assert "persistPublicationOption({ enableGeneralCampaign:" in javascript
-    assert "persistPublicationOption({ autoConfirmZeroFees:" in javascript
+    assert 'querySelector("#enableGeneralCampaign")' not in javascript
+    assert 'querySelector("#autoConfirmZeroFees")' not in javascript
     assert "persistPublicationOption({ marketplaceId:" in javascript
     assert "resetCaptureInputs" in javascript
     assert "developerMode.checked" not in javascript
     assert "maybeAutoConfirmZeroFees" in javascript
+    assert "regenerationOptionsFromUi" in javascript
+    assert "optionsAtItemStart = regenerationOptionsFromUi()" in javascript
+    assert "item.regenerationOptions = { ...optionsAtItemStart }" in javascript
+    assert "startRegenerationFromStoredSource" in javascript
+    assert "regenerationOptions: workflow.regenerationOptions" in javascript
+    assert "workflow?.regenerationOptions?.humanReview !== false" in javascript
+    assert 'assistantRequest(settings, workflow, "title-prompt")' in background
+    assert "isTitleOnlyRegeneration" in background
     assert "estimatedFeesAreZero" in javascript
     assert "canAutoConfirmZeroFees" in javascript
     auto_confirm_fn = javascript.split("async function maybeAutoConfirmZeroFees", 1)[1].split(
@@ -58,7 +69,7 @@ def test_extension_exposes_persistent_publication_options():
         1,
     )[0]
     assert "canAutoConfirmZeroFees(workflow.feeEstimate)" in queue_reason_fn
-    assert "enableGeneralCampaign: enableGeneralCampaign.checked" in javascript
+    assert "enableGeneralCampaign:" not in javascript
     assert "descriptionTemplate: normalizedDescriptionTemplate()" in javascript
     assert 'descriptionTemplate.addEventListener("change"' in javascript
     assert '"vevor_supplier_v1"' in javascript
@@ -71,7 +82,8 @@ def test_extension_opens_revise_or_public_url_after_publication():
 
     assert "published.reviseItemUrl" in javascript
     assert "published.publicListingUrl" in javascript
-    assert "openAfterPublication.checked && !captureQueue.running" in javascript
+    assert "const openAfter = openAfterPublication.checked" in javascript
+    assert "const openAfter = bulkPublishing ||" not in javascript
     assert 'captureQueue.kind === "regenerate"' in javascript
     assert "published.publicListingUrl," in javascript
     assert "canonicalPublishedListingUrl" in javascript
@@ -101,6 +113,7 @@ def test_extension_opens_revise_or_public_url_after_publication():
         "async function finishInternalReviewDraft", 1
     )[0]
     assert "await createSellerItemDraft(draftId)" in continue_fn
+    assert "const prepareReviewDraft" in continue_fn
     assert "await finishInternalReviewDraft" not in continue_fn
     assert "EBAY_PUBLICATION_RETRY_DELAYS_MS = [15000, 30000, 60000]" in javascript
     assert "await sleep(retryDelayMs)" in continue_fn
@@ -135,6 +148,11 @@ def test_extension_confirms_publication_with_a_button_not_a_browser_dialog():
     assert "listing_regeneration" in javascript
     assert "window.confirm" not in confirm_fn
     assert "confirm-publication" in confirm_fn
+    assert "humanReviewConfirmation" in confirm_fn
+    assert "humanInitiated" in confirm_fn
+    assert confirm_fn.index("const regenerating = isListingRegeneration();") < confirm_fn.index(
+        "...(regenerating && humanInitiated"
+    )
     assert "required_aspect_missing" in javascript
     assert "missingAspects" in javascript
     assert "input.readOnly = true" in javascript

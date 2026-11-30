@@ -293,6 +293,11 @@ function isListingResponse(parsed) {
   return typeof parsed?.title === "string" && parsed.title.trim() && Array.isArray(parsed.aspects);
 }
 
+function isTitleResponse(parsed) {
+  if (typeof parsed?.title !== "string" || !parsed.title.trim()) return false;
+  return Object.keys(parsed).every((key) => key === "title");
+}
+
 function findJsonObjects(text) {
   const results = [];
   const raw = String(text || "");
@@ -330,8 +335,9 @@ function preferResponseJson(items, previousRaw, kind = "") {
 
 function jsonMatchesJobKind(parsed, kind) {
   if (kind === "listing") return isListingResponse(parsed);
+  if (kind === "title") return isTitleResponse(parsed);
   if (kind === "category") return isCategoryResponse(parsed);
-  return isCategoryResponse(parsed) || isListingResponse(parsed);
+  return isCategoryResponse(parsed) || isListingResponse(parsed) || isTitleResponse(parsed);
 }
 
 function tryParseJsonObject(text) {
@@ -863,13 +869,18 @@ const JSON_REPAIR_PROMPT =
   "La réponse précédente n'est pas un objet JSON valide. " +
   "Renvoie uniquement l'objet JSON demandé, sans markdown ni texte autour. " +
   "Il doit être accepté par JSON.parse : pas de virgule finale et chaque guillemet " +
-  "double à l'intérieur d'une chaîne doit utiliser la séquence d'échappement JSON appropriée.";
+  "double à l'intérieur d'une chaîne doit utiliser la séquence d'échappement JSON appropriée. " +
+  "Utilise du texte simple et évite les guillemets décoratifs, antislashs, retours à la ligne, " +
+  "caractères de contrôle et symboles non indispensables dans les valeurs.";
 const CATEGORY_REPAIR_PROMPT =
   "La réponse précédente n'est pas le JSON CATEGORY demandé " +
   "(selected_category_id, reason, evidence). " +
   "Ne renvoie pas title ni aspects. " +
   "Renvoie uniquement cet objet JSON strict, sans markdown ni texte autour. " +
-  "Échappe les guillemets internes selon JSON et n'ajoute aucune virgule finale.";
+  "Échappe les guillemets internes selon JSON et n'ajoute aucune virgule finale. " +
+  "Utilise du texte simple dans reason. Évite les guillemets décoratifs, antislashs, retours " +
+  "à la ligne, caractères de contrôle et symboles non indispensables. Conserve evidence " +
+  "verbatim, mais échappe tout caractère sensible conformément à JSON.";
 const LISTING_REPAIR_PROMPT =
   "La réponse précédente n'est pas le JSON FIELDS demandé " +
   "(title, description, aspects, images, primary_image). " +
@@ -877,26 +888,40 @@ const LISTING_REPAIR_PROMPT =
   "Régénère l'objet complet depuis le prompt FIELDS déjà présent dans cette conversation. " +
   "Renvoie uniquement cet objet JSON strict dans un unique bloc de code balisé json, " +
   "sans texte avant ou après. " +
-  "Échappe les guillemets internes selon JSON et n'ajoute aucune virgule finale.";
+  "Échappe les guillemets internes selon JSON et n'ajoute aucune virgule finale. " +
+  "Évite les guillemets décoratifs, antislashs, retours à la ligne bruts, caractères de contrôle " +
+  "et symboles non indispensables dans les valeurs; si un caractère est requis, échappe-le selon JSON.";
+const TITLE_REPAIR_PROMPT =
+  "La réponse précédente n'est pas le JSON TITLE demandé. " +
+  "Renvoie uniquement un objet JSON strict contenant exactement la clé title, sans aspects, " +
+  "description, images, selected_category_id, markdown ni texte autour. " +
+  "Le titre doit respecter les contraintes du prompt TITLE déjà présent dans cette conversation.";
 const LISTING_CODE_BLOCK_INSTRUCTION =
   "\n\nCHATGPT WEB RENDERING REQUIREMENT: For this FIELDS response only, put the complete " +
   "RFC 8259 JSON object inside exactly one fenced code block labelled json. Do not write " +
   "anything before or after that code block. This final rendering requirement overrides " +
   "earlier instructions that say not to use a Markdown fence; every JSON field and URL " +
   "must remain unchanged inside the code block.";
+const JSON_SAFE_STRING_INSTRUCTION =
+  "\n\nJSON SAFETY: Use simple text and avoid nonessential decorative quotes, backslashes, " +
+  "raw line breaks, control characters, or decorative symbols inside string values. " +
+  "Preserve required verbatim evidence and URLs, but escape every JSON-sensitive character " +
+  "according to RFC 8259.";
 
 let currentJobKind = "";
 
 function chatgptWebPrompt(prompt, kind = currentJobKind) {
   const text = String(prompt || "");
-  if (kind !== "listing" || text.includes("CHATGPT WEB RENDERING REQUIREMENT:")) {
-    return text;
+  let result = text.includes("JSON SAFETY:") ? text : text + JSON_SAFE_STRING_INSTRUCTION;
+  if (kind === "listing" && !result.includes("CHATGPT WEB RENDERING REQUIREMENT:")) {
+    result += LISTING_CODE_BLOCK_INSTRUCTION;
   }
-  return text + LISTING_CODE_BLOCK_INSTRUCTION;
+  return result;
 }
 
 function jsonRepairPrompt(kind = currentJobKind) {
   if (kind === "listing") return LISTING_REPAIR_PROMPT;
+  if (kind === "title") return TITLE_REPAIR_PROMPT;
   if (kind === "category") return CATEGORY_REPAIR_PROMPT;
   return JSON_REPAIR_PROMPT;
 }
@@ -1037,7 +1062,9 @@ async function waitForCompletion(timeoutMs, previousRaw, port) {
         sawGenerationInProgress,
         hasJson: Boolean(extracted),
         kind: extracted
-          ? (isListingResponse(extracted.parsed) ? "listing" : "category")
+          ? (isTitleResponse(extracted.parsed)
+            ? "title"
+            : (isListingResponse(extracted.parsed) ? "listing" : "category"))
           : currentJobKind || null,
       });
       await report(port, "waiting");
@@ -1175,13 +1202,17 @@ async function finishWithJson(port, raw) {
       new Error(
         currentJobKind === "listing"
           ? "Réponse ChatGPT : JSON catégorie au lieu des champs."
-          : "Réponse ChatGPT : JSON champs au lieu de la catégorie.",
+          : currentJobKind === "title"
+            ? "Réponse ChatGPT : JSON TITLE invalide."
+            : "Réponse ChatGPT : JSON champs au lieu de la catégorie.",
       ),
       { raw },
     );
   }
   await recordDomDiagnostic("json_extracted", {
-    responseKind: isListingResponse(parsed) ? "listing" : "category",
+    responseKind: isTitleResponse(parsed)
+      ? "title"
+      : (isListingResponse(parsed) ? "listing" : "category"),
     rawLength: String(raw || "").length,
   });
   sendJobMessage(port, { type: "done", json: parsed, raw });
@@ -1241,7 +1272,7 @@ async function startChatgptJobFromPage() {
       sendJobMessage(port, { type: "error", error: "Aucun prompt ChatGPT en attente." });
       return;
     }
-    currentJobKind = job.kind === "listing" || job.kind === "category" ? job.kind : "";
+    currentJobKind = ["listing", "title", "category"].includes(job.kind) ? job.kind : "";
     currentDomDiagnostic = {
       ...(job.diagnosticContext || {}),
       diagnostic: Boolean(job.diagnostic && job.diagnosticContext?.runId),
@@ -1278,7 +1309,7 @@ async function resumeChatgptJobFromPage() {
   const job = stored.chatgptPendingJob;
   const status = stored.chatgptJob?.status;
   if (!job?.consumed) return;
-  currentJobKind = job.kind === "listing" || job.kind === "category" ? job.kind : "";
+  currentJobKind = ["listing", "title", "category"].includes(job.kind) ? job.kind : "";
   currentDomDiagnostic = {
     ...(job.diagnosticContext || {}),
     diagnostic: Boolean(job.diagnostic && job.diagnosticContext?.runId),

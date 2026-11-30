@@ -4,22 +4,27 @@ from projects.seller_workspace.core.database import connect_database
 import copy
 from dataclasses import dataclass, replace
 from pathlib import Path
+from urllib.parse import urlparse
 
 from projects.seller_workspace.core.database import DATABASE, sqlite3
 from projects.seller_workspace.services.ebay.accounts import get_shop_connection, get_valid_access_token
 from projects.seller_workspace.services.ebay.client import EbayApiError, EbayClient, EbayConfigurationError
 from projects.seller_workspace.services.ebay.config import load_ebay_config
 from projects.seller_workspace.services.ebay.discovered_listings import get_discovered_listing
+from projects.seller_workspace.services.ebay.inventory_client import EbayInventoryClient
 from projects.seller_workspace.services.ebay.listing.description_engine import (
     coerce_description_template,
     supplier_description_template_for_source,
 )
 from projects.seller_workspace.services.ebay.listing.ebay_offer_service import public_listing_url
-from projects.seller_workspace.services.ebay.listing.models import ListingContractError, ListingPreparationRequest, SUPPORTED_MARKETPLACES
+from projects.seller_workspace.services.ebay.listing.models import CanonicalProduct, ListingContractError, ListingPreparationRequest, SUPPORTED_MARKETPLACES
 from projects.seller_workspace.services.ebay.listing.publisher import PublicationDryRun
-from projects.seller_workspace.services.ebay.listing.repository import canonical_product_from_stored, get_product_source
+from projects.seller_workspace.services.ebay.listing.repository import canonical_product_from_stored, create_product_source, get_product_source
 from projects.seller_workspace.services.ebay.listing.schema import initialize_listing_regeneration_log_schema
-from projects.seller_workspace.services.ebay.listing.url_identity import parse_ebay_listing_url
+from projects.seller_workspace.services.ebay.listing.url_identity import (
+    parse_ebay_listing_url,
+    strip_url_query_and_fragment,
+)
 from projects.seller_workspace.services.ebay.listing_protection import get_blocked_listing_ids
 from projects.seller_workspace.services.ebay.listing_routes import get_listing_routes
 from projects.seller_workspace.services.ebay.listing_start_time import remember_ebay_listing_start
@@ -46,6 +51,7 @@ class RegenerableListing:
     sku: str | None
     offer_id: str | None
     current: dict
+    product_draft_id: int | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -57,6 +63,7 @@ class RegenerableListing:
             "categoryId": self.category_id,
             "categoryName": self.category_name,
             "productId": self.product_id,
+            "productDraftId": self.product_draft_id,
             "sourceUrl": self.source_url,
             "sourceTitle": self.source_title,
             "sourceReference": self.source_reference,
@@ -137,6 +144,7 @@ def resolve_listing_for_regeneration(
     *,
     database: str | Path = DATABASE,
     trading_client=None,
+    inventory_client=None,
 ) -> RegenerableListing:
     """Resolve one shop listing and its first attached supplier product."""
 
@@ -206,6 +214,50 @@ def resolve_listing_for_regeneration(
             "category_name": live.category_name or current["category_name"],
         }
         marketplace_id = marketplace_id
+    if (
+        route is not None
+        and route.api_model == "inventory"
+        and route.sku
+        and not current.get("images")
+    ):
+        inventory = inventory_client or _inventory_client(shop_id, database=database)
+        if inventory is not None:
+            try:
+                item_document = inventory.get_inventory_item(route.sku, marketplace_id)
+                offer_document = (
+                    inventory.get_offer_document(route.offer_id, marketplace_id)
+                    if route.offer_id
+                    else {}
+                )
+            except (EbayApiError, EbayConfigurationError):
+                item_document, offer_document = {}, {}
+            product = item_document.get("product") if isinstance(item_document.get("product"), dict) else {}
+            image_values = product.get("imageUrls") if isinstance(product.get("imageUrls"), list) else []
+            image_urls = [str(value).strip() for value in image_values if str(value).strip()]
+            raw_aspects = product.get("aspects") if isinstance(product.get("aspects"), dict) else {}
+            inventory_aspects = []
+            for name, values in raw_aspects.items():
+                candidates = values if isinstance(values, list) else [values]
+                inventory_aspects.extend(
+                    {"name": str(name).strip(), "value": str(value).strip()}
+                    for value in candidates
+                    if str(name).strip() and str(value).strip()
+                )
+            current = {
+                "title": str(product.get("title") or current.get("title") or ""),
+                "description": str(
+                    offer_document.get("listingDescription")
+                    or product.get("description")
+                    or current.get("description")
+                    or ""
+                ),
+                "images": image_urls or current.get("images") or [],
+                "aspects": inventory_aspects or current.get("aspects") or [],
+                "category_id": str(
+                    offer_document.get("categoryId") or current.get("category_id") or ""
+                ),
+                "category_name": str(current.get("category_name") or ""),
+            }
     category_id = str(current.get("category_id") or "")
     if not category_id:
         raise ListingContractError("the live listing category is missing; cannot regenerate")
@@ -225,7 +277,89 @@ def resolve_listing_for_regeneration(
         sku=route.sku if route else None,
         offer_id=route.offer_id if route else None,
         current=current,
+        product_draft_id=_attached_product_draft_id(
+            shop_id,
+            supplier[1],
+            supplier[3],
+            database=database,
+        ),
     )
+
+
+def migrate_attached_product_draft(
+    regenerable: RegenerableListing,
+    *,
+    database: str | Path = DATABASE,
+) -> RegenerableListing:
+    """Migrate one attached internal product into the canonical assistant schema."""
+
+    if regenerable.product_draft_id:
+        return regenerable
+    hostname = (urlparse(regenerable.source_url).hostname or "").casefold()
+    source_type = "vevor" if "vevor." in hostname else ("amazon" if "amazon." in hostname else "legacy")
+    facts = {
+        str(item.get("name") or "").strip(): item.get("value")
+        for item in regenerable.current.get("aspects", [])
+        if isinstance(item, dict) and str(item.get("name") or "").strip()
+    }
+    raw_payload = {
+            "schema_migration": "attached_internal_product",
+            "source": "internal_product_and_current_ebay_listing",
+    }
+    stored = create_product_source(
+        raw_payload,
+        CanonicalProduct(
+            source_type=source_type,
+            source_id=regenerable.source_reference or f"legacy-product-{regenerable.product_id}",
+            source_url=regenerable.source_url,
+            title=regenerable.listing_title or regenerable.source_title,
+            description="",
+            facts=facts,
+            images=tuple(regenerable.current.get("images") or ()),
+        ),
+        shop_id=regenerable.shop_id,
+        marketplace_id=regenerable.marketplace_id,
+        database=database,
+    )
+    return replace(regenerable, product_draft_id=stored.product_draft_id)
+
+
+def _attached_product_draft_id(
+    shop_id: int,
+    source_url: str,
+    source_reference: str,
+    *,
+    database: str | Path,
+) -> int | None:
+    """Resolve the assistant-owned draft matching the internal supplier product."""
+
+    canonical_url = strip_url_query_and_fragment(source_url)
+    reference = str(source_reference or "").strip()
+    with connect_database(database) as conn:
+        try:
+            rows = conn.execute(
+                """
+                SELECT draft.id, capture.sourceUrl, capture.sourceId
+                FROM ebayProductDrafts draft
+                JOIN ebaySourceCaptures capture ON capture.id = draft.sourceCaptureId
+                JOIN ebayProductDraftOwners owner ON owner.productDraftId = draft.id
+                WHERE owner.shopId = ?
+                ORDER BY draft.id DESC
+                """,
+                (shop_id,),
+            ).fetchall()
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc).lower():
+                return None
+            raise
+    for row in rows:
+        stored_url = strip_url_query_and_fragment(str(row[1] or ""))
+        stored_reference = str(row[2] or "").strip()
+        if canonical_url and stored_url == canonical_url:
+            return int(row[0])
+        if reference and stored_reference == reference:
+            return int(row[0])
+    return None
 
 
 def build_regeneration_listing_request(
@@ -266,7 +400,7 @@ def build_regeneration_listing_request(
 def list_oldest_regenerable_listings(
     shop_id: int,
     *,
-    limit: int,
+    limit: int | None,
     marketplace_id: str | None = None,
     database: str | Path = DATABASE,
 ) -> list[dict]:
@@ -274,12 +408,14 @@ def list_oldest_regenerable_listings(
 
     if shop_id <= 0:
         raise ListingContractError("shop_id must be greater than zero")
-    try:
-        count = int(limit)
-    except (TypeError, ValueError) as exc:
-        raise ListingContractError("limit must be an integer") from exc
-    if count < 1 or count > MAX_OLDEST_REGENERABLE:
-        raise ListingContractError(f"limit must be between 1 and {MAX_OLDEST_REGENERABLE}")
+    count = None
+    if limit is not None:
+        try:
+            count = int(limit)
+        except (TypeError, ValueError) as exc:
+            raise ListingContractError("limit must be an integer") from exc
+        if count < 1 or count > MAX_OLDEST_REGENERABLE:
+            raise ListingContractError(f"limit must be between 1 and {MAX_OLDEST_REGENERABLE}")
     selected = str(marketplace_id or "").strip().upper()
     if selected and selected not in SUPPORTED_MARKETPLACES:
         raise ListingContractError(f"unsupported marketplace_id: {selected}")
@@ -298,7 +434,10 @@ def list_oldest_regenerable_listings(
     if selected:
         where.append("discovered.marketplaceId = ?")
         params.append(selected)
-    params.append(count)
+    limit_clause = ""
+    if count is not None:
+        limit_clause = "LIMIT ?"
+        params.append(count)
     with connect_database(database) as conn:
         try:
             rows = conn.execute(
@@ -323,7 +462,7 @@ def list_oldest_regenerable_listings(
                 WHERE {' AND '.join(where)}
                 ORDER BY COALESCE(regen.regeneratedAt, discovered.created, 0) ASC,
                          CAST(listing.ebayId AS TEXT) ASC
-                LIMIT ?
+                {limit_clause}
                 """,
                 params,
             ).fetchall()
@@ -544,6 +683,77 @@ def apply_listing_content_revision(
     )
 
 
+def apply_listing_title_revision(
+    *,
+    api_model: str,
+    ebay_id: str,
+    marketplace_id: str,
+    title: str,
+    sku: str | None,
+    inventory_client=None,
+    trading_client=None,
+) -> None:
+    """Update only the live title, preserving every other eBay field verbatim."""
+
+    normalized_title = str(title or "").strip()
+    if not normalized_title or len(normalized_title) > 80:
+        raise ListingContractError("title must contain between 1 and 80 characters")
+    if api_model == "inventory":
+        if inventory_client is None or not sku:
+            raise ListingContractError("inventory title regeneration requires SKU and Inventory client")
+        existing_item = inventory_client.get_inventory_item(sku, marketplace_id)
+        if not isinstance(existing_item, dict) or not existing_item:
+            raise ListingContractError("eBay Inventory item could not be read before title revision")
+        item_payload = copy.deepcopy(existing_item)
+        product = item_payload.get("product")
+        if not isinstance(product, dict):
+            product = {}
+            item_payload["product"] = product
+        product["title"] = normalized_title
+        inventory_client.create_or_replace_inventory_item(sku, item_payload, marketplace_id)
+        return
+    if trading_client is None:
+        raise ListingContractError("trading title regeneration requires a Trading client")
+    trading_client.revise_fixed_price_title(ebay_id, normalized_title)
+
+
+def apply_listing_description_revision(
+    *,
+    api_model: str,
+    ebay_id: str,
+    marketplace_id: str,
+    description: str,
+    offer_id: str | None,
+    inventory_client=None,
+    trading_client=None,
+) -> None:
+    """Update only the live description, preserving every other eBay field."""
+
+    normalized_description = str(description or "").strip()
+    if not normalized_description:
+        raise ListingContractError("description must not be empty")
+    if api_model == "inventory":
+        if inventory_client is None or not offer_id:
+            raise ListingContractError(
+                "inventory description regeneration requires offerId and Inventory client"
+            )
+        offer_payload = copy.deepcopy(
+            inventory_client.get_offer_document(offer_id, marketplace_id)
+        )
+        if not offer_payload:
+            raise ListingContractError(
+                "eBay Inventory offer could not be read before description revision"
+            )
+        for key in ("offerId", "status", "listing", "listingStartDate", "listingId"):
+            offer_payload.pop(key, None)
+        offer_payload["listingDescription"] = normalized_description
+        inventory_client.update_offer(offer_id, offer_payload, marketplace_id)
+        return
+    if trading_client is None:
+        raise ListingContractError("trading description regeneration requires a Trading client")
+    trading_client.revise_fixed_price_description(ebay_id, normalized_description)
+
+
 def _first_attached_supplier(
     shop_id: int, ebay_id: str, *, database: str | Path
 ) -> tuple[int, str, str, str] | None:
@@ -590,6 +800,20 @@ def _trading_client(shop_id: int, marketplace_id: str, *, database: str | Path):
         return get_valid_access_token(shop_id, force_refresh=force_refresh, database=str(database))
 
     return EbayClient(config, token_provider=token_provider)
+
+
+def _inventory_client(shop_id: int, *, database: str | Path):
+    try:
+        connection = get_shop_connection(shop_id, database=str(database))
+    except sqlite3.OperationalError:
+        return None
+    if connection is None:
+        return None
+
+    def token_provider(force_refresh: bool = False) -> str:
+        return get_valid_access_token(shop_id, force_refresh=force_refresh, database=str(database))
+
+    return EbayInventoryClient(token_provider)
 
 
 def replace_dry_run_sku(dry_run: PublicationDryRun, sku: str) -> PublicationDryRun:

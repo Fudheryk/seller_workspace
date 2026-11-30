@@ -22,11 +22,13 @@ from projects.seller_workspace.services.ebay.listing.heater_listing_policy impor
     is_heater_product,
 )
 from projects.seller_workspace.services.ebay.listing.models import (
+    CategoryResolution,
     CategoryResolutionRequest,
     DevelopmentListingInput,
     ListingContractError,
     ListingPreparationRequest,
     PreparedListingDraft,
+    ListingProposal,
     parse_category_resolution,
     parse_development_input,
     parse_prepared_listing_draft,
@@ -409,6 +411,89 @@ def prepare_regenerated_listing_draft(
             "images": list(original_proposal.images),
             "primary_image": original_proposal.primary_image,
         },
+        database=database,
+    )
+    return stored
+
+
+def prepare_title_only_regenerated_listing_draft(
+    product_draft_id: int,
+    shop_id: int,
+    regenerable,
+    title_response: dict,
+    *,
+    database: str | Path = DATABASE,
+) -> StoredListingDraft:
+    """Persist a regeneration draft from a strict title-only LLM response."""
+
+    if not isinstance(title_response, dict) or set(title_response) != {"title"}:
+        raise ListingContractError('title-only response must contain exactly {"title"}')
+    title = str(title_response.get("title") or "").strip()
+    if not title:
+        raise ListingContractError("title must be a non-empty string")
+    if len(title) > 80:
+        raise ListingContractError("title must contain at most 80 characters")
+    source = get_product_source(product_draft_id, database=database)
+    if source is None:
+        raise ListingContractError(f"product draft does not exist: {product_draft_id}")
+    current = regenerable.current if isinstance(regenerable.current, dict) else {}
+    # A title-only regeneration must not duplicate the complete live listing in
+    # SQLite.  The live listing remains eBay's source of truth; one image is
+    # retained only so the persisted review snapshot remains schema-compatible.
+    images = tuple(
+        str(value).strip()
+        for value in (current.get("images") or ())[:1]
+        if str(value).strip()
+    )
+    draft = PreparedListingDraft(
+        marketplace_id=regenerable.marketplace_id,
+        source_id=source.source_id,
+        category=CategoryResolution(
+            selected_category_id=regenerable.category_id,
+            reason="Keep the current eBay category during title-only regeneration.",
+            evidence=str(current.get("category_name") or regenerable.category_name or regenerable.category_id),
+            refined_query=None,
+        ),
+        proposal=ListingProposal(
+            title=title,
+            description="",
+            aspects=(),
+            images=images,
+            primary_image=images[0] if images else "",
+        ),
+        description_template="none",
+    )
+    existing = get_listing_draft_for_product(product_draft_id, shop_id, database=database)
+    existing_snapshot = (
+        existing.current_snapshot
+        if existing is not None and isinstance(existing.current_snapshot, dict)
+        else {}
+    )
+    existing_proposal = (
+        existing_snapshot.get("proposal")
+        if isinstance(existing_snapshot.get("proposal"), dict)
+        else {}
+    )
+    if (
+        existing is not None
+        and existing.status in {"NEEDS_REVIEW", "NEEDS_REVALIDATION", "VALIDATED_DRAFT"}
+        and existing.target_ebay_id == regenerable.ebay_id
+        and str(existing_proposal.get("title") or "").strip() == title
+    ):
+        return existing
+    stored = create_listing_draft(
+        shop_id,
+        draft,
+        target_ebay_id=regenerable.ebay_id,
+        database=database,
+    )
+    link_listing_draft_source(stored.draft_id, product_draft_id, database=database)
+    record_llm_run(
+        product_draft_id,
+        stored.draft_id,
+        ListingLlmCallMetadata("FIELDS", "manual-chat", "browser", "mock"),
+        _request_hash({"purpose": "title_only", "ebay_id": regenerable.ebay_id}),
+        {"title": title},
         database=database,
     )
     return stored

@@ -52,13 +52,26 @@ function itemLocationField(label, name, value, required = false) {
   return wrapper;
 }
 
-function profitField(label, name, value, { step = "0.1", max = null } = {}) {
+function profitField(label, name, value, { step = "0.1", min = 0, max = null } = {}) {
   const field = itemLocationField(label, name, value, false);
   const input = field.querySelector("input");
   input.type = "number";
-  input.min = "0";
+  input.min = String(min);
   input.step = step;
   if (max !== null) input.max = String(max);
+  return field;
+}
+
+function checkboxField(label, name, checked) {
+  const field = document.createElement("label");
+  field.className = "location-field settings-checkbox-field";
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.name = name;
+  input.checked = Boolean(checked);
+  const text = document.createElement("span");
+  text.textContent = label;
+  field.append(input, text);
   return field;
 }
 
@@ -322,6 +335,7 @@ function renderItemLocations(locations) {
     const title = document.createElement("legend");
     title.textContent = `${marketplaceNames[location.marketplaceId] || location.marketplaceId} · ${location.marketplaceId}`;
     const profit = location.profitCalculation || {};
+    const adsAutomation = profit.adsAutomation || {};
     const stock = location.stockStrategy || {};
     const profitHint = document.createElement("small");
     profitHint.className = "settings-formula";
@@ -335,10 +349,15 @@ function renderItemLocations(locations) {
       itemLocationField("Postal code", "postalCode", location.postalCode),
       itemLocationField("Country (ISO 2)", "country", location.country),
     ]);
-    const profitGroup = settingsGroup("Pricing and fees", "Managed-price formula for this marketplace", [
+    const profitGroup = settingsGroup("Pricing, fees and Ads", "Managed pricing and per-listing Ads guardrail for this marketplace", [
       profitField("eBay sale fee (%)", "ebayVariableFeeRate", profit.ebayVariableFeeRate, { max: 100 }),
       profitField("Fixed fee per sale", "ebayFixedFee", profit.ebayFixedFee, { step: "0.01" }),
       profitField("Advertising rate (%)", "defaultAdvertisingRate", profit.defaultAdvertisingRate, { max: 100 }),
+      profitField("Maximum Ads rate (%)", "maximumAdvertisingRate", profit.maximumAdvertisingRate ?? 4, { max: 100 }),
+      checkboxField("Automatically optimize Managed Ads", "adsAutomationEnabled", adsAutomation.enabled),
+      profitField("Ads observation window (days)", "adsReviewWindowDays", adsAutomation.reviewWindowDays ?? 14, { step: "1", min: 7, max: 90 }),
+      profitField("Minimum delay between changes (days)", "adsCooldownDays", adsAutomation.cooldownDays ?? 14, { step: "1", min: 7, max: 90 }),
+      profitField("Maximum adjustment per review (points)", "adsStepRate", adsAutomation.stepRate ?? 1, { step: "0.1", min: 0.1, max: 2 }),
       profitField("Margin coefficient", "marginCoefficient", profit.marginCoefficient, { step: "0.01", max: 10 }),
       profitField("Margin base", "marginBase", profit.marginBase, { step: "0.01" }),
       profitHint,
@@ -413,18 +432,27 @@ function collectItemLocations() {
 function collectMarketplaceProfitSettings() {
   return [...itemLocations.querySelectorAll("fieldset[data-marketplace-id]")].map((section) => {
     const value = (name) => section.querySelector(`[name="${name}"]`).value.trim();
+    const checked = (name) => Boolean(section.querySelector(`[name="${name}"]`)?.checked);
     return {
       marketplaceId: section.dataset.marketplaceId,
       ebayVariableFeeRate: value("ebayVariableFeeRate"),
       ebayFixedFee: value("ebayFixedFee"),
       defaultAdvertisingRate: value("defaultAdvertisingRate"),
+      maximumAdvertisingRate: value("maximumAdvertisingRate"),
       marginCoefficient: value("marginCoefficient"),
       marginBase: value("marginBase"),
+      adsAutomation: {
+        enabled: checked("adsAutomationEnabled"),
+        reviewWindowDays: Number(value("adsReviewWindowDays")),
+        cooldownDays: Number(value("adsCooldownDays")),
+        stepRate: value("adsStepRate"),
+      },
     };
   }).filter((settings) => (
     settings.ebayVariableFeeRate
     || settings.ebayFixedFee
     || settings.defaultAdvertisingRate
+    || settings.maximumAdvertisingRate
   ));
 }
 

@@ -113,6 +113,20 @@ def provision_api_shop(
                 (seller_id, platform_id, email, current, current),
             ).lastrowid
         )
+        # Every internal shop owns a personal catalog.  Source-listing
+        # association relies on this record to create the supplier product
+        # before linking it to an existing eBay listing.
+        catalog_id = int(
+            conn.execute(
+                "INSERT INTO catalogs (shopId, created, updated) VALUES (?, ?, ?)",
+                (shop_id, current, current),
+            ).lastrowid
+        )
+        conn.execute(
+            """INSERT INTO shopCatalog
+               (shopId, catalogId, created, updated) VALUES (?, ?, ?, ?)""",
+            (shop_id, catalog_id, current, current),
+        )
         conn.execute(
             """INSERT INTO shopParameters
                (shopId, gsheetId, email, name, shippingDelay, defaultQuantity,

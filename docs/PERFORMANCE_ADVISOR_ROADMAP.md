@@ -1,5 +1,10 @@
 # Assistant Performance — période de test et pistes d’évolution
 
+Dernière mise à jour : **28 novembre 2026**.
+
+Plan d'implémentation de l'optimisation légère :
+[`EBAY_LISTING_LIGHT_OPTIMIZATION_ROADMAP.md`](EBAY_LISTING_LIGHT_OPTIMIZATION_ROADMAP.md).
+
 ## But
 
 Transformer les métriques déjà collectées en décisions prudentes, explicables et
@@ -105,6 +110,70 @@ catégories observées. Il ne doit pas être créé par défaut.
 
 ## Portefeuille des pistes
 
+### Socle transversal — standard qualité amont des annonces
+
+L'optimisation pilotée par les performances ne doit pas compenser une capture
+initiale volontairement minimale. La première capture et la régénération
+complète partagent le même objectif : produire immédiatement la fiche la plus
+complète et attractive que les preuves fournisseur permettent, sans rien
+inventer.
+
+Trois parcours restent distincts :
+
+| Parcours | Source utilisée | Étendue de la modification |
+|---|---|---|
+| Première capture | DOM fournisseur nouvellement capturé | Fiche complète : catégorie, titre, description, images et aspects |
+| Régénération complète | Nouveau DOM fournisseur + annonce eBay actuelle | Comparaison puis remise à niveau complète de la fiche |
+| Optimisation légère | Données fournisseur déjà enregistrées + annonce eBay actuelle + performances | Une seule famille ciblée : titre, aspects ou prix |
+
+#### Q1 — Titre vendeur commun à la capture et à la régénération
+
+- [ ] Utiliser une politique de titre unique pour la création et la
+  régénération, dans la langue de la marketplace.
+- [ ] Respecter la limite eBay de 80 caractères et viser généralement 65 à 80
+  caractères lorsque des informations factuelles utiles le permettent ; ne
+  jamais remplir artificiellement l'espace disponible.
+- [ ] Placer en premier le type de produit et les critères d'achat les plus
+  discriminants, puis selon pertinence marque, modèle, capacité, dimensions,
+  puissance, matière, quantité et usage.
+- [ ] Refuser les répétitions, le bruit fournisseur, les superlatifs non prouvés
+  et les mots-clés sans rapport direct avec le produit.
+- [ ] Lors d'une régénération, comparer le titre actuel à la proposition et
+  conserver le titre actuel si la nouvelle version n'est pas objectivement
+  plus informative et lisible.
+- [ ] Valider côté Python la longueur, la langue attendue, la présence du type
+  de produit et la cohérence de chaque fait avec les données source.
+
+#### Q2 — Complétude des caractéristiques
+
+- [ ] Parcourir tous les aspects fournis par la Taxonomy eBay et les retourner
+  exactement une fois dans le contrat IA.
+- [ ] Remplir par priorité les aspects `Required`, puis `Recommended`, puis les
+  aspects optionnels réellement étayés par la source.
+- [ ] Renseigner les identifiants produit uniquement lorsqu'ils sont
+  explicitement établis ; ne jamais utiliser un identifiant vendeur ou
+  fournisseur comme EAN, UPC ou MPN.
+- [ ] Conserver `null` pour un aspect optionnel inconnu. Réserver le fallback
+  localisé (`Non applicable`, `Nicht zutreffend`, `Does not apply`) aux champs
+  obligatoires pour lesquels eBay exige une valeur.
+- [ ] Conserver la preuve source de chaque valeur et signaler toute sélection
+  approchée dans une liste eBay avec `AUTO_CLOSEST_EBAY_VALUE`.
+- [ ] Calculer après la réponse IA les taux de complétude `Required`,
+  `Recommended` et optionnel, puis rejeter automatiquement une régénération
+  qui dégrade sans justification une fiche live déjà plus complète.
+
+#### Q3 — Escalade et contrôle
+
+- [ ] Utiliser l'optimisation légère sans nouvelle collecte fournisseur lorsque
+  les données enregistrées sont assez fraîches et complètes.
+- [ ] Escalader vers la régénération complète si un fait essentiel manque, si
+  les données sont contradictoires ou si la catégorie doit changer.
+- [ ] Ne modifier qu'une famille à la fois lors d'une expérience de performance
+  afin de rendre le résultat avant/après interprétable.
+- [ ] Journaliser un snapshot avant écriture, le diff appliqué, le motif, la
+  fenêtre de référence, la date de fin d'observation et les données nécessaires
+  à un rollback ciblé.
+
 ### A. Fiabilité et qualité des données — priorité avant toute sophistication
 
 - [ ] **A1 — Fraîcheur explicite.** Montrer le dernier jour finalisé pour trafic,
@@ -163,16 +232,33 @@ propre à l’annonce.
 
 ### D. Qualité et attractivité de la fiche
 
-- [ ] **D1 — Titre.** Détecter un faible passage impression → vue et proposer une
-  revue, sans générer automatiquement un nouveau titre.
+- [ ] **D1 — Diagnostic léger.** Classer le problème observé avant toute
+  proposition : faible visibilité, faible passage impression → vue, ou vues
+  sans vente. Ne pas présenter le prix comme réponse par défaut à un problème
+  de visibilité.
+- [ ] **D1a — Proposition de titre.** En cas de faible passage impression → vue,
+  générer un titre conforme au standard Q1, afficher le diff et exiger la
+  validation humaine dans la première version.
+- [ ] **D1b — Expérience isolée.** Après application, ne modifier ni aspects, ni
+  prix, ni publicité pendant la fenêtre d'observation lorsque cela est
+  opérationnellement possible ; sinon déclarer l'effet non isolable.
 - [ ] **D2 — Image principale.** Comparer uniquement après un changement daté et
   avec suffisamment de trafic.
-- [ ] **D3 — Catégorie et aspects.** Réutiliser readiness, restrictions et audit
-  existants ; ne pas créer un second moteur de conformité.
+- [ ] **D3 — Aspects ciblés.** Proposer d'abord les aspects `Required` ou
+  `Recommended` manquants et démontrables depuis les données fournisseur
+  enregistrées, sans recréer la description ni les images.
+- [ ] **D3a — Catégorie protégée.** Verrouiller la catégorie dans le workflow
+  léger. Toute correction de catégorie déclenche la régénération complète et
+  réutilise readiness, restrictions et audit existants.
 - [ ] **D4 — Localisation.** Vérifier langue, unités et vocabulaire propres à la
   marketplace avant de conclure à un problème de prix.
 - [ ] **D5 — Contenu concurrent.** Reporter tant qu’aucune source comparable et
   reproductible n’est validée.
+- [ ] **D6 — Écriture ciblée.** Ajouter une écriture eBay limitée au titre ou aux
+  aspects sélectionnés ; ne pas appeler telle quelle la révision complète qui
+  remplace catégorie, description, images et aspects.
+- [ ] **D7 — Prix en dernier recours.** N'étudier B3/B4 qu'après avoir vérifié la
+  visibilité, le titre, les aspects, la livraison et les protections de marge.
 
 **Adopter si :** les retours `wrong_lever` diminuent et une amélioration est
 visible après une modification isolée. **Risque :** attribuer au contenu une
@@ -290,3 +376,10 @@ Une annonce seule ne permet pas d’estimer la demande totale du marché.
 - estimation de marché sans données concurrentes validées ;
 - nouvel email ou nouveau journal ;
 - modification des politiques de rétention existantes.
+
+## Historique des décisions
+
+- **28 novembre 2026 — qualité initiale et optimisation légère :** décision de
+  renforcer dès la première capture et chaque régénération la qualité du titre
+  et la complétude des aspects. L'optimisation légère reste un parcours séparé,
+  piloté par les performances et limité à une famille de changements à la fois.

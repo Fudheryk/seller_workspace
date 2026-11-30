@@ -481,14 +481,11 @@ def campaign_warning_after_publish(
     marketplace_id: str,
     advertising_rate: object | None,
     scopes: str,
-    enabled: bool,
     session=None,
     client: EbayMarketingClient | None = None,
     sku: str = "",
     available_quantity: int | None = None,
 ) -> str | None:
-    if not enabled:
-        return None
     enrollment = enroll_listing_in_general_campaign(
         token_provider,
         listing_id=listing_id,

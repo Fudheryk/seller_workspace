@@ -5,14 +5,13 @@ import os
 import sys
 import time
 from pathlib import Path
-from projects.seller_workspace.core.database import connect_database
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 os.chdir(PROJECT_ROOT)
 
-from projects.seller_workspace.core.database import DATABASE, sqlite3  # noqa: E402
+from projects.seller_workspace.core.database import DATABASE, connect_database, sqlite3  # noqa: E402
 from projects.seller_workspace.services.ebay.selling_limit import refresh_ebay_selling_limit  # noqa: E402
 
 

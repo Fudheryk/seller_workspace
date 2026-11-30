@@ -14,7 +14,7 @@ def test_bulk_capture_queue_is_wired_for_the_side_panel():
     css = (EXTENSION / "popup.css").read_text(encoding="utf-8")
     providers = json.loads((EXTENSION / "providers.json").read_text(encoding="utf-8"))
 
-    assert manifest["version"] == "0.13.159"
+    assert manifest["version"] == "0.13.172"
     assert "continueAfterExhaustedLlmRetries" in javascript
     assert "function visibleCaptureQueueItems" in javascript
     assert 'appendQueueOmission(total - visible.end, "suivante(s) masquée(s)")' in javascript
@@ -52,10 +52,14 @@ def test_bulk_capture_queue_is_wired_for_the_side_panel():
     assert 'id="skipBulkCapture"' in html
     assert 'id="stopBulkCapture"' not in html
     assert "File d'URLs (bulk)" in html
+    assert "maximum de 500 URLs" in html
     assert "side panel" in html
 
     assert "function parseCaptureQueueInput" in javascript
     assert "function startCaptureQueue" in javascript
+    assert "const MAX_BULK_CAPTURE = 500;" in javascript
+    assert "merged.length > MAX_BULK_CAPTURE" in javascript
+    assert "sur ${total} chargées (maximum ${MAX_BULK_CAPTURE})" in javascript
     assert "startBulkCaptureButton.disabled = busy || captureQueueCanResume()" in javascript
     assert "function pauseCaptureQueue" in javascript
     assert "function advanceCaptureQueue" in javascript
@@ -209,7 +213,7 @@ def test_bulk_capture_queue_is_wired_for_the_side_panel():
     assert "nativeTelemetry: telemetry || null" in javascript
     assert 'id="pauseBulkRegenerate"' in html
     assert "Mettre en pause" in html
-    assert "Régénérer les plus anciennes" in html
+    assert "Démarrer / rejoindre" in html
     continue_fn = javascript.split("async function continueAfterInternalDraft", 1)[1].split(
         "async function finishInternalReviewDraft", 1
     )[0]

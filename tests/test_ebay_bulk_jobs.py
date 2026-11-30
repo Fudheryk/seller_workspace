@@ -9,6 +9,7 @@ from projects.seller_workspace.services.ebay.listing.bulk_error_policy import (
     classify_bulk_error,
 )
 from projects.seller_workspace.services.ebay.listing.bulk_jobs import (
+    append_bulk_job_items,
     claim_bulk_item,
     complete_bulk_item,
     create_bulk_job,
@@ -20,6 +21,83 @@ from projects.seller_workspace.services.ebay.listing.bulk_jobs import (
     retry_bulk_item,
     retry_failed_items,
 )
+
+
+def test_title_campaign_has_no_batch_cap_and_can_be_refilled(tmp_path):
+    database = tmp_path / "bulk.db"
+    items = [{"ebayId": str(number)} for number in range(75)]
+    job = create_bulk_job(
+        1,
+        "regenerate",
+        items,
+        campaign_type="title_powerup",
+        campaign_started_at=100,
+        campaign_criteria={"continuousRescan": True},
+        initial_succeeded_keys={"0", "1"},
+        now=100,
+        database=database,
+    )
+
+    assert job["totalCount"] == 75
+    assert job["succeededCount"] == 2
+    assert job["remainingCount"] == 73
+    first = claim_bulk_item(job["id"], "browser-a", now=101, database=database)
+    second = claim_bulk_item(job["id"], "browser-b", now=101, database=database)
+    assert first.item_key == "2"
+    assert second.item_key == "3"
+    assert first.id != second.id
+
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            """
+            UPDATE ebayBulkJobItems
+            SET status='succeeded', stage='completed', leaseOwner=NULL,
+                leaseExpiresAt=NULL, completedAt=102, updated=102
+            WHERE jobId=?
+            """,
+            (job["id"],),
+        )
+        conn.execute(
+            """
+            UPDATE ebayBulkJobs
+            SET status='completed', succeededCount=75, completedAt=102, updated=102
+            WHERE id=?
+            """,
+            (job["id"],),
+        )
+
+    inserted = append_bulk_job_items(
+        job["id"],
+        [{"ebayId": "74"}, {"ebayId": "75"}],
+        now=103,
+        database=database,
+    )
+    refilled = get_bulk_job(job["id"], include_items=False, database=database)
+
+    assert inserted == 1
+    assert refilled["status"] == "queued"
+    assert refilled["totalCount"] == 76
+    assert refilled["remainingCount"] == 1
+    assert "items" not in refilled
+
+
+def test_title_campaign_completion_records_optimized_listing(tmp_path):
+    database = tmp_path / "bulk.db"
+    job = create_bulk_job(
+        1,
+        "regenerate",
+        [{"ebayId": "123"}],
+        campaign_type="title_powerup",
+        database=database,
+    )
+    item = claim_bulk_item(job["id"], "browser-a", database=database)
+    complete_bulk_item(item.id, "browser-a", item.correlation_id, database=database)
+
+    with sqlite3.connect(database) as conn:
+        optimized = conn.execute(
+            "SELECT shopId, ebayId, source FROM ebayListingTitleOptimizations"
+        ).fetchone()
+    assert optimized == (1, "123", "bulk_title_powerup")
 
 
 def test_item_failure_does_not_stop_next_item(tmp_path):
@@ -75,6 +153,32 @@ def test_global_failure_blocks_queue(tmp_path):
                             message="token revoked", stage="publish", now=3, database=database)
     assert result["status"] == "blocked"
     assert claim_bulk_item(job["id"], "worker", now=4, database=database) is None
+
+
+def test_chatgpt_login_failure_is_worker_local_and_does_not_block_other_workers(tmp_path):
+    database = tmp_path / "bulk.db"
+    job = create_bulk_job(
+        1,
+        "regenerate",
+        [{"ebayId": "1"}, {"ebayId": "2"}],
+        now=1,
+        database=database,
+    )
+    item = claim_bulk_item(job["id"], "logged-out-browser", now=2, database=database)
+    result = fail_bulk_item(
+        item.id,
+        "logged-out-browser",
+        item.correlation_id,
+        classify_bulk_error(code="needs_login"),
+        message="Connexion ChatGPT requise.",
+        stage="chatgpt",
+        now=3,
+        database=database,
+    )
+
+    assert result["status"] == "queued"
+    assert result["itemDisposition"] == "retry_wait"
+    assert claim_bulk_item(job["id"], "connected-browser", now=4, database=database).item_key == "2"
 
 
 def test_failed_items_can_be_requeued_without_duplication(tmp_path):
@@ -160,6 +264,52 @@ def test_client_request_key_makes_job_creation_idempotent(tmp_path):
     assert second["id"] == first["id"]
     with sqlite3.connect(database) as conn:
         assert conn.execute("SELECT COUNT(*) FROM ebayBulkJobs").fetchone()[0] == 1
+
+
+def test_workers_join_one_active_regeneration_queue_and_claim_distinct_items(tmp_path):
+    database = tmp_path / "bulk.db"
+    first = create_bulk_job(
+        1,
+        "regenerate",
+        [{"ebayId": "1"}, {"ebayId": "2"}],
+        request_key="browser-a",
+        join_active=True,
+        now=100,
+        database=database,
+    )
+    joined = create_bulk_job(
+        1,
+        "regenerate",
+        [{"ebayId": "3"}],
+        request_key="browser-b",
+        join_active=True,
+        now=101,
+        database=database,
+    )
+
+    assert joined["id"] == first["id"]
+    assert joined["joinedExisting"] is True
+    assert [item["itemKey"] for item in joined["items"]] == ["1", "2"]
+    worker_a = claim_bulk_item(first["id"], "browser-a", now=102, database=database)
+    worker_b = claim_bulk_item(first["id"], "browser-b", now=102, database=database)
+    assert worker_a.item_key == "1"
+    assert worker_b.item_key == "2"
+    assert worker_a.id != worker_b.id
+
+
+def test_shared_queue_is_isolated_by_shop_and_kind(tmp_path):
+    database = tmp_path / "bulk.db"
+    regeneration = create_bulk_job(
+        1, "regenerate", [{"ebayId": "1"}], join_active=True, database=database,
+    )
+    capture = create_bulk_job(
+        1, "create", [{"url": "https://supplier.test/1"}], join_active=True, database=database,
+    )
+    other_shop = create_bulk_job(
+        2, "regenerate", [{"ebayId": "2"}], join_active=True, database=database,
+    )
+
+    assert len({regeneration["id"], capture["id"], other_shop["id"]}) == 3
 
 
 def test_intermediate_capture_events_keep_attempt_order_and_correlation(tmp_path):

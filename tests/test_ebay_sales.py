@@ -140,10 +140,13 @@ def test_sales_api_uses_the_authenticated_users_shop_scope(tmp_path):
     client.set_cookie("w3line_web_session", session.token, domain="localhost")
 
     response = client.post("/api/shops/sales", json={"shopId": 1, "year": 2026, "month": 11})
+    categories = client.post("/api/shops/sales-categories", json={"shopId": 1, "days": 90})
     missing = client.post("/api/shops/sales", json={"shopId": None, "year": 2026, "month": 11})
     denied = client.post("/api/shops/sales", json={"shopId": 12, "year": 2026, "month": 11})
 
     assert response.status_code == 200
+    assert categories.status_code == 200
+    assert categories.get_json()["period"]["days"] == 90
     assert {row["shopId"] for row in response.get_json()["rows"]} == {1}
     assert missing.status_code == 400
     assert denied.status_code == 403

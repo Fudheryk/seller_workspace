@@ -35,8 +35,8 @@
         </div>
         <p id="supportedProviders" class="intro"></p>
 
-        <section id="captureMode">
-          <h2>Capture</h2>
+        <details id="captureMode" open>
+          <summary>Capture</summary>
           <p class="intro">Mode par défaut : publier depuis la fiche fournisseur ouverte.</p>
 
           <label for="aiAssistant">Assistant IA</label>
@@ -58,6 +58,7 @@
           <input id="taxonomyQuery" type="text" spellcheck="false"
             placeholder="Ex. LED Streifen">
           <p class="intro">Prérempli avec le dernier nœud du fil d'Ariane Amazon ou VEVOR.</p>
+        </details>
 
           <details>
             <summary>Options de publication</summary>
@@ -90,14 +91,6 @@
               <input id="openAfterPublication" type="checkbox" checked>
               Afficher l'item après publication (y compris chaque régénération en file)
             </label>
-            <label class="checkbox-row" for="enableGeneralCampaign">
-              <input id="enableGeneralCampaign" type="checkbox" checked>
-              Activer la campagne générale
-            </label>
-            <label class="checkbox-row" for="autoConfirmZeroFees">
-              <input id="autoConfirmZeroFees" type="checkbox" checked>
-              Confirmer automatiquement si les frais sont à 0
-            </label>
           </details>
 
           <div class="actions">
@@ -117,7 +110,8 @@
           <details id="bulkCapture">
             <summary>File d'URLs (bulk)</summary>
             <p class="intro">
-              Une URL Amazon ou VEVOR par ligne. Garder le side panel ouvert :
+              Une URL Amazon ou VEVOR par ligne, avec un maximum de 500 URLs.
+              Garder le side panel ouvert :
               la file enchaîne toute seule et s'arrête si l'opérateur doit
               intervenir (timeout ChatGPT, champs eBay, confirmation des frais…).
               Elle reprend après la publication de la fiche en cours.
@@ -141,26 +135,57 @@
           <details id="listingRegeneration">
             <summary>Régénérer une annonce eBay</summary>
             <p class="intro">
-              Réécrit la fiche eBay à partir de la première source fournisseur
-              attachée. Sur une annonce de ce shop (FR, DE, UK, US), un bouton
-              Régénérer apparaît en haut à gauche : je vois, je lance.
+              Traite uniquement les éléments cochés. Sans actualisation de la
+              source, les données fournisseur déjà enregistrées sont utilisées.
+              Sur une annonce de ce shop (FR, DE, UK, US), un bouton Régénérer
+              apparaît en haut à gauche : je vois, je lance.
               En bulk, les plus anciennes (création ou dernière
               régénération) de toutes les marketplaces sont
               prises ensemble. Le sélecteur marketplace ne s'applique qu'aux
-              nouvelles publications. L'opérateur n'intervient pas : uniquement
-              prompts ChatGPT et retries.
+              nouvelles publications.
             </p>
+            <label>Éléments à traiter</label>
+            <label class="checkbox-row" for="regenerateTitle">
+              <input id="regenerateTitle" type="checkbox">
+              Optimiser le titre
+            </label>
+            <label class="checkbox-row" for="regenerateCategory">
+              <input id="regenerateCategory" type="checkbox">
+              Réévaluer la catégorie et les champs associés
+            </label>
+            <label class="checkbox-row" for="regenerateDescription">
+              <input id="regenerateDescription" type="checkbox" checked>
+              Reprendre uniquement la description de la fiche fournisseur
+            </label>
+            <label class="checkbox-row" for="refreshRegenerationSupplier">
+              <input id="refreshRegenerationSupplier" type="checkbox" checked>
+              Actualiser les données depuis la fiche fournisseur
+            </label>
+            <label class="checkbox-row" for="reviewRegenerationBeforeApply">
+              <input id="reviewRegenerationBeforeApply" type="checkbox" checked>
+              Demander une validation avant application
+            </label>
+            <p id="regenerationOptionsHelp" class="intro"></p>
             <label for="regenerateListingUrl">URL de l'annonce (FR, DE, UK, US)</label>
             <input id="regenerateListingUrl" type="url" spellcheck="false"
               placeholder="https://www.ebay.fr/itm/…">
             <div class="actions">
               <button id="regenerateListing" type="button">Régénérer cette annonce</button>
             </div>
-            <label for="bulkRegenerateCount">Nombre d'annonces suivantes</label>
+            <p class="intro">
+              Avec « Optimiser le titre » seul, toutes les annonces éligibles du
+              shop rejoignent une campagne serveur partagée entre les extensions.
+              Sont mises en file les annonces actives ou encore inconnues, liées à
+              un produit interne avec URL fournisseur, sur FR, DE, UK ou US, hors
+              associations ignorées. La liste est rescannée avant de se terminer.
+              Le nombre ci-dessous reste utilisé pour les régénérations avancées
+              incluant catégorie, champs ou actualisation fournisseur.
+            </p>
+            <label for="bulkRegenerateCount">Taille du lot avancé</label>
             <input id="bulkRegenerateCount" type="number" min="1" max="50" value="5">
             <div class="actions">
-              <button id="previewBulkRegenerate" class="secondary" type="button">Prévisualiser</button>
-              <button id="startBulkRegenerate" type="button">Régénérer les plus anciennes</button>
+              <button id="previewBulkRegenerate" class="secondary" type="button">Voir l'état de la file</button>
+              <button id="startBulkRegenerate" type="button">Démarrer / rejoindre</button>
               <button id="pauseBulkRegenerate" class="secondary" type="button" hidden>Mettre en pause</button>
               <button id="resumeBulkRegenerate" class="secondary" type="button" hidden>Relancer cette étape</button>
             </div>
@@ -185,7 +210,6 @@
             <p id="regenerateListingProgress" class="progress-line"></p>
             <ol id="bulkRegeneratePreview" class="bulk-capture-list"></ol>
           </details>
-        </section>
 
         <section id="shopOverview" hidden>
           <h2>Import Seller Hub</h2>
@@ -246,21 +270,21 @@
             </li>
             <li data-step="category">
               <div class="step-head">
-                <span>2. JSON catégorie</span>
+                <span id="categoryStepTitle">2. JSON catégorie</span>
                 <button id="retryCategoryStep" class="secondary" type="button">Relancer la catégorie</button>
               </div>
               <p id="categoryChatProgress" class="progress-line"></p>
-              <label for="categoryResponse">Réponse JSON catégorie</label>
+              <label id="categoryResponseLabel" for="categoryResponse">Réponse JSON catégorie</label>
               <textarea id="categoryResponse" rows="7" spellcheck="false"
                 placeholder='{"selected_category_id":"...",...}'></textarea>
             </li>
             <li data-step="listing">
               <div class="step-head">
-                <span>3. JSON champs</span>
+                <span id="listingStepTitle">3. JSON champs</span>
                 <button id="retryListingStep" class="secondary" type="button">Relancer les champs</button>
               </div>
               <p id="listingChatProgress" class="progress-line"></p>
-              <label for="listingResponse">Réponse JSON des champs</label>
+              <label id="listingResponseLabel" for="listingResponse">Réponse JSON des champs</label>
               <textarea id="listingResponse" rows="10" spellcheck="false"
                 placeholder='{"title":"...","description":"...",...}'></textarea>
             </li>
@@ -286,10 +310,10 @@
           <details id="assistantManual" hidden>
             <summary>Reprise manuelle des prompts</summary>
             <p class="intro">
-              Chaque réponse attend jusqu’à 120 s. Un JSON illisible peut être corrigé quatre fois
-              dans la même conversation avant la mise en pause opérateur.
-              Un collage dans les champs JSON reprend tout seul, sans
-              cliquer sur Valider.
+              Chaque réponse automatique attend jusqu’à 120 s. L’opérateur peut coller à tout
+              moment un JSON catégorie ou champs produit par une
+              autre IA. Un collage valide devient prioritaire, interrompt la génération en cours
+              et reprend automatiquement après la dernière étape validée, sans cliquer sur Valider.
             </p>
 
             <label for="categoryPrompt">Prompt catégorie</label>

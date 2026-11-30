@@ -13,9 +13,10 @@ const RETRIEVAL_TIMEOUT_MS = 240000;
 const RETRIEVAL_RETRY_COUNT = 4;
 const SUBMIT_TIMEOUT_MS = 60000;
 const TAB_LOAD_TIMEOUT_MS = 45000;
-const STEP_AUTO_RETRY_LIMIT = 2;
+const STEP_AUTO_RETRY_LIMIT = 3;
+const ASSISTANT_REQUEST_TIMEOUT_MS = 240000;
 const STEP_RETRY_DEBUG_DELAY_MS = 5000;
-const LLM_RESPONSE_ATTEMPT_LIMIT = 5;
+const LLM_RESPONSE_ATTEMPT_LIMIT = 6;
 const TERMINAL_STATUSES = new Set(["done", "error", "needs_login"]);
 const RETRIEVAL_TIMEOUT_ERROR = "JSON ChatGPT invalide.";
 const RETRIEVAL_SAFETY_MS =
@@ -175,9 +176,14 @@ async function applyWorkflowJson(kind, parsed, raw) {
   if (!workflow || !parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
   const normalized = JSON.stringify(parsed, null, 2);
   if (kind === "category") {
+    const responseRaw = String(raw || normalized);
+    if (workflow.categoryLastResponseRaw !== responseRaw) {
+      workflow.categoryResponseCount = (Number(workflow.categoryResponseCount) || 0) + 1;
+      workflow.categoryLastResponseRaw = responseRaw;
+    }
     workflow.categoryResponseText = normalized;
     workflow.status = "CATEGORY_RESPONSE";
-  } else if (kind === "listing") {
+  } else if (kind === "listing" || kind === "title") {
     workflow.listingResponseText = normalized;
     workflow.status = "LISTING_RESPONSE";
   }
@@ -590,7 +596,7 @@ async function fetchListingImagePayload(url) {
   }
 }
 
-async function startChatgptJob({
+async function startChatgptJobOnce({
   kind,
   prompt,
   chatUrl,
@@ -732,6 +738,32 @@ async function startChatgptJob({
   }
 }
 
+async function startChatgptJob(options) {
+  try {
+    return await startChatgptJobOnce(options);
+  } catch (error) {
+    if (error?.code !== "prompt_retry_exhausted") throw error;
+    const stored = await chrome.storage.local.get("chatgptJob");
+    const tabId = Number(stored.chatgptJob?.tabId || options?.reuseTabId || 0);
+    if (!tabId) throw error;
+    let tab;
+    try {
+      tab = await chrome.tabs.get(tabId);
+    } catch {
+      throw error;
+    }
+    if (!isChatgptUrl(tab.url || tab.pendingUrl || "")) throw error;
+    await setJob({
+      status: "waiting",
+      error: "Cinq JSON mal formés : rechargement unique puis reprise de la dernière étape non validée…",
+      tabId,
+    });
+    await chrome.tabs.reload(tabId);
+    await waitForChatgptReady(tabId, TAB_LOAD_TIMEOUT_MS, 500);
+    return startChatgptJobOnce({ ...options, reuseTabId: tabId });
+  }
+}
+
 async function loadAssistantSettings() {
   const stored = await chrome.storage.local.get([
     "serverUrl",
@@ -741,8 +773,6 @@ async function loadAssistantSettings() {
     "aiAssistant",
     "publicationMode",
     "descriptionTemplate",
-    "enableGeneralCampaign",
-    "autoConfirmZeroFees",
     "taxonomyQuery",
   ]);
   const serverUrl = String(stored.serverUrl || DEFAULT_SERVER_URL).replace(/\/+$/, "");
@@ -767,36 +797,57 @@ async function loadAssistantSettings() {
     descriptionTemplate: ["none", "story_v1", "hero_v1", "mosaic_v1", "showcase_v1", "vevor_supplier_v1", "amazon_homely_v1", "aliexpress_homelinetool_v1"].includes(stored.descriptionTemplate)
       ? stored.descriptionTemplate
       : "none",
-    enableGeneralCampaign: stored.enableGeneralCampaign !== false,
-    autoConfirmZeroFees: stored.autoConfirmZeroFees !== false,
     taxonomyQuery: String(stored.taxonomyQuery || "").trim(),
   };
 }
 
 async function assistantRequest(settings, workflow, step, extraPayload = {}) {
-  const response = await fetch(
-    `${settings.serverUrl}/api/ebay/listing-assistant/${step}`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${settings.shopToken}`,
-        "Content-Type": "application/json",
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), ASSISTANT_REQUEST_TIMEOUT_MS);
+  let response;
+  try {
+    response = await fetch(
+      `${settings.serverUrl}/api/ebay/listing-assistant/${step}`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${settings.shopToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          shopId: workflow.shopId,
+          productDraftId: workflow.productDraftId,
+          marketplaceId: workflow.marketplaceId,
+          ...(Array.isArray(workflow.taxonomyQueryHistory) && workflow.taxonomyQueryHistory.length
+            ? { taxonomyQueryHistory: workflow.taxonomyQueryHistory }
+            : {}),
+          ...(Array.isArray(workflow.categoryCandidateHistory) && workflow.categoryCandidateHistory.length
+            ? { categoryCandidateHistory: workflow.categoryCandidateHistory }
+            : {}),
+          categoryResponseCount: Number(workflow.categoryResponseCount) || 0,
+          ...(workflow.categoryDecisionMode
+            ? { categoryDecisionMode: workflow.categoryDecisionMode }
+            : {}),
+          ...(workflow.taxonomyQuery || settings.taxonomyQuery
+            ? { taxonomyQuery: workflow.taxonomyQuery || settings.taxonomyQuery }
+            : {}),
+          ...(workflow.regenerateEbayId ? { regenerateEbayId: workflow.regenerateEbayId } : {}),
+          ...(workflow.regenerationOptions
+            ? { regenerationOptions: workflow.regenerationOptions }
+            : {}),
+          ...extraPayload,
+        }),
+        signal: controller.signal,
       },
-      body: JSON.stringify({
-        shopId: workflow.shopId,
-        productDraftId: workflow.productDraftId,
-        marketplaceId: workflow.marketplaceId,
-        ...(Array.isArray(workflow.taxonomyQueryHistory) && workflow.taxonomyQueryHistory.length
-          ? { taxonomyQueryHistory: workflow.taxonomyQueryHistory }
-          : {}),
-        ...(workflow.taxonomyQuery || settings.taxonomyQuery
-          ? { taxonomyQuery: workflow.taxonomyQuery || settings.taxonomyQuery }
-          : {}),
-        ...(workflow.regenerateEbayId ? { regenerateEbayId: workflow.regenerateEbayId } : {}),
-        ...extraPayload,
-      }),
-    },
-  );
+    );
+  } catch (error) {
+    if (error?.name !== "AbortError") throw error;
+    throw Object.assign(new Error(`Timeout serveur après ${ASSISTANT_REQUEST_TIMEOUT_MS / 1000} s.`), {
+      code: "request_timeout",
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     const error = new Error(payload.error || `Erreur serveur HTTP ${response.status}`);
@@ -821,7 +872,9 @@ function localContractCorrectionPrompt(error, previousJson, kind) {
   previous = String(previous || "").trim() || "{}";
   const schema = kind === "category"
     ? "Return only {selected_category_id, reason, evidence, refined_query}. Use null for refined_query when a candidate is suitable."
-    : "Return one complete FIELDS JSON object with keys title, description, aspects, images, primary_image. Use null, not empty strings, for unknown optional aspect values.";
+    : kind === "title"
+      ? "Return only one JSON object containing exactly the non-empty title key."
+      : "Return one complete FIELDS JSON object with keys title, description, aspects, images, primary_image. Use null, not empty strings, for unknown optional aspect values.";
   return (
     "VALIDATION FAILED. Fix the previous JSON and return one complete corrected object.\n\n" +
     `ISSUES\n${JSON.stringify([{ code: "contract_error", message }], null, 2)}\n\n` +
@@ -849,11 +902,16 @@ function isOperatorOnlyError(error) {
     error?.code === "needs_login"
     || error?.code === "cancelled"
     || error?.code === "prompt_retry_exhausted"
-    || error?.code === "image_upload_timeout"
-    || error?.code === "composer_submit_unavailable"
-    || error?.code === "prompt_not_accepted"
   ) return true;
   return /21920443|Connectez-vous à ChatGPT|Aucun onglet actif|déjà été capturée|draft lineage|lineage already exists/i.test(message);
+}
+
+function isStepTimeoutError(error) {
+  const message = String(error?.payload?.error || error?.message || "");
+  return error?.code === "request_timeout"
+    || error?.name === "AbortError"
+    || message === RETRIEVAL_TIMEOUT_ERROR
+    || /timeout|timed out|trop long|tardive|aborted/i.test(message);
 }
 
 function validationCorrectionPrompt(error, originalPrompt, { reuseTab, previousJson, kind } = {}) {
@@ -873,6 +931,23 @@ function validationCorrectionPrompt(error, originalPrompt, { reuseTab, previousJ
   return `${context}\n\n---\n${followup}`;
 }
 
+function mergeCategoryCandidateHistory(current, incoming) {
+  const merged = [];
+  const seen = new Set();
+  for (const candidate of [...(Array.isArray(current) ? current : []), ...(Array.isArray(incoming) ? incoming : [])]) {
+    const categoryId = String(candidate?.category_id || "").trim();
+    const name = String(candidate?.name || "").trim();
+    if (!categoryId || !name || seen.has(categoryId)) continue;
+    merged.push({
+      category_id: categoryId,
+      name,
+      path: Array.isArray(candidate.path) ? candidate.path.map((value) => String(value)) : [],
+    });
+    seen.add(categoryId);
+  }
+  return merged.slice(0, 120);
+}
+
 async function persistCategoryRefinement(error, prompt, workflow) {
   if (!workflow) {
     const cancelled = new Error("Le workflow a été remplacé pendant l'affinage catégorie.");
@@ -880,7 +955,20 @@ async function persistCategoryRefinement(error, prompt, workflow) {
     throw cancelled;
   }
   const refinedQuery = String(error?.payload?.refinedQuery || "").trim();
-  if (!refinedQuery) return workflow;
+  const candidateHistory = mergeCategoryCandidateHistory(
+    workflow.categoryCandidateHistory,
+    error?.payload?.categoryCandidates,
+  );
+  const categoryDecisionMode = String(error?.payload?.categoryDecisionMode || "").trim()
+    || workflow.categoryDecisionMode
+    || "";
+  if (!refinedQuery) {
+    return patchWorkflow({
+      categoryPrompt: prompt,
+      categoryCandidateHistory: candidateHistory,
+      categoryDecisionMode,
+    });
+  }
   const history = Array.isArray(workflow?.taxonomyQueryHistory)
     ? workflow.taxonomyQueryHistory.map((value) => String(value || "").trim()).filter(Boolean)
     : [];
@@ -891,7 +979,9 @@ async function persistCategoryRefinement(error, prompt, workflow) {
   return patchWorkflow({
     categoryPrompt: prompt,
     taxonomyQuery: refinedQuery,
-    taxonomyQueryHistory: history.slice(-3),
+    taxonomyQueryHistory: history.slice(-6),
+    categoryCandidateHistory: candidateHistory,
+    categoryDecisionMode,
   });
 }
 
@@ -968,6 +1058,27 @@ function isListingShapedJson(value) {
   return Boolean(value && typeof value.title === "string" && value.title.trim() && Array.isArray(value.aspects));
 }
 
+function isTitleOnlyRegeneration(workflow) {
+  return Boolean(
+    workflow?.regenerateEbayId
+    && workflow?.regenerationOptions?.optimizeTitle === true
+    && workflow?.regenerationOptions?.reevaluateCategory !== true
+    && workflow?.regenerationOptions?.regenerateDescription !== true
+  );
+}
+
+function isExpectedListingJson(value, workflow) {
+  if (isTitleOnlyRegeneration(workflow)) {
+    return Boolean(
+      value
+      && typeof value.title === "string"
+      && value.title.trim()
+      && Object.keys(value).length === 1
+    );
+  }
+  return isListingShapedJson(value);
+}
+
 async function getCaptureQueueState() {
   const stored = await chrome.storage.local.get("captureQueue");
   return stored.captureQueue && Array.isArray(stored.captureQueue.items)
@@ -1029,7 +1140,8 @@ async function completeAssistedDraftWithRetry(settings, { chatTabId, restoreTabI
         throw error;
       }
       let workflow = await requireWorkflow(expectedChatKey, "correction du brouillon");
-      const kind = correctionJobKind(error);
+      let kind = correctionJobKind(error);
+      if (kind === "listing" && isTitleOnlyRegeneration(workflow)) kind = "title";
       const reuseTabId = await resolveSameItemChatTabId(workflow, currentChatTabId);
       const originalPrompt = kind === "category"
         ? workflow?.categoryPrompt
@@ -1110,6 +1222,14 @@ async function runStepWithRetries(step, task, { token, label, kind }) {
       if (isOperatorOnlyError(error)) throw error;
       lastError = error;
       retryReason = assistantErrorSummary(error);
+      // JSON correction is already handled by completeAssistedDraftWithRetry.
+      // The whole draft step is replayed only after a timeout: this supplies
+      // the three requested retries without duplicating persisted validation.
+      if (step === "draft" && !isStepTimeoutError(error)) throw error;
+      if (attempt >= STEP_AUTO_RETRY_LIMIT) {
+        error.code = "step_retry_exhausted";
+        throw error;
+      }
       await setJob({
         kind: kind || step,
         status: "step_retrying",
@@ -1117,13 +1237,6 @@ async function runStepWithRetries(step, task, { token, label, kind }) {
         retryReason,
       });
       await sleep(STEP_RETRY_DEBUG_DELAY_MS);
-      // JSON correction is already handled by completeAssistedDraftWithRetry;
-      // replaying the whole draft step could duplicate persisted work.
-      if (step === "draft") throw error;
-      if (attempt >= STEP_AUTO_RETRY_LIMIT) {
-        error.code = "step_retry_exhausted";
-        throw error;
-      }
       // A retry for the same product must remain in the same conversation so
       // ChatGPT receives the previous JSON and the validation feedback.
     }
@@ -1164,6 +1277,7 @@ async function runChatgptAssistedChain({ force = false, fromStep = "" } = {}) {
   let chatTabId = sameItemChatId || (diagnosticMode ? captureQueue?.chatTabId : null) || null;
 
   try {
+    const titleOnly = isTitleOnlyRegeneration(workflow);
     const categoryText = String(workflow.categoryResponseText || "").trim();
     let categoryResponse = null;
     if (categoryText) {
@@ -1173,7 +1287,7 @@ async function runChatgptAssistedChain({ force = false, fromStep = "" } = {}) {
         categoryResponse = null;
       }
     }
-    if (!isCategoryShapedJson(categoryResponse) && fromStep !== "complete") {
+    if (!titleOnly && !isCategoryShapedJson(categoryResponse) && fromStep !== "complete") {
       const category = await runStepWithRetries("category", async () => {
         chatTabId = await resolveSameItemChatTabId(workflow, chatTabId);
         let categoryPrompt = workflow.categoryPrompt;
@@ -1186,6 +1300,10 @@ async function runChatgptAssistedChain({ force = false, fromStep = "" } = {}) {
             status: "CATEGORY_PROMPT",
             categoryPrompt,
             chatUrl,
+            categoryCandidateHistory: mergeCategoryCandidateHistory(
+              workflow.categoryCandidateHistory,
+              payload.categoryCandidates,
+            ),
           });
         }
         return startChatgptJob({
@@ -1214,7 +1332,7 @@ async function runChatgptAssistedChain({ force = false, fromStep = "" } = {}) {
         listingResponse = null;
       }
     }
-    if (!isListingShapedJson(listingResponse) && fromStep !== "complete") {
+    if (!isExpectedListingJson(listingResponse, workflow) && fromStep !== "complete") {
       await runStepWithRetries("listing", async () => {
         await setJob({
           kind: "listing",
@@ -1225,11 +1343,14 @@ async function runChatgptAssistedChain({ force = false, fromStep = "" } = {}) {
         if (chatTabId) await focusTab(chatTabId);
         let listingPayload;
         try {
-          listingPayload = await assistantRequest(settings, workflow, "listing-prompt", {
-            categoryResponse,
-            descriptionTemplate: settings.descriptionTemplate,
-          });
+          listingPayload = titleOnly
+            ? await assistantRequest(settings, workflow, "title-prompt")
+            : await assistantRequest(settings, workflow, "listing-prompt", {
+              categoryResponse,
+              descriptionTemplate: settings.descriptionTemplate,
+            });
         } catch (error) {
+          if (titleOnly) throw error;
           const reuseTabId = await resolveSameItemChatTabId(workflow, chatTabId);
           const prompt = validationCorrectionPrompt(error, workflow.categoryPrompt, {
             reuseTab: Boolean(reuseTabId),
@@ -1272,7 +1393,7 @@ async function runChatgptAssistedChain({ force = false, fromStep = "" } = {}) {
           chatUrl: listingPayload.chatUrl || workflow.chatUrl,
         });
         const listing = await startChatgptJob({
-          kind: "listing",
+          kind: titleOnly ? "title" : "listing",
           prompt: listingPayload.prompt,
           chatUrl: listingPayload.chatUrl,
           reuseTabId: chatTabId,
@@ -1282,11 +1403,11 @@ async function runChatgptAssistedChain({ force = false, fromStep = "" } = {}) {
         });
         chatTabId = listing.tabId;
         workflow = await getWorkflow();
-        if (!listing.json || !isListingShapedJson(listing.json)) {
+        if (!listing.json || !isExpectedListingJson(listing.json, workflow)) {
           throw new Error("Extraction ChatGPT impossible.");
         }
         listingResponse = listing.json;
-      }, { token, label: "JSON champs", kind: "listing" });
+      }, { token, label: titleOnly ? "Titre" : "JSON champs", kind: "listing" });
     }
 
     if (diagnosticMode) {
@@ -1347,8 +1468,9 @@ async function runChatgptAssistedChain({ force = false, fromStep = "" } = {}) {
     let hasBothJson = false;
     try {
       hasBothJson = (
-        isCategoryShapedJson(parseStoredJson(current?.categoryResponseText, "c"))
-        && isListingShapedJson(parseStoredJson(current?.listingResponseText, "l"))
+        (isTitleOnlyRegeneration(current)
+          || isCategoryShapedJson(parseStoredJson(current?.categoryResponseText, "c")))
+        && isExpectedListingJson(parseStoredJson(current?.listingResponseText, "l"), current)
       );
     } catch {
       hasBothJson = false;
@@ -1776,6 +1898,60 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === "APPLY_MANUAL_ASSISTANT_JSON") {
+    (async () => {
+      const categoryJson = message.categoryJson;
+      const listingJson = message.listingJson;
+      const hasCategory = categoryJson && typeof categoryJson === "object" && !Array.isArray(categoryJson);
+      const hasListing = listingJson && typeof listingJson === "object" && !Array.isArray(listingJson);
+      if (!hasCategory && !hasListing) {
+        throw new Error("Aucun JSON opérateur valide à appliquer.");
+      }
+      assistedChainToken += 1;
+      cancelActiveChatgptJob("Réponse JSON remplacée par l’opérateur.");
+      assistedChainInFlight = null;
+      const current = await getWorkflow();
+      if (!current?.productDraftId) throw new Error("Aucun workflow produit actif.");
+      const patch = {
+        assistedChain: null,
+        assistantNeedsManual: false,
+        lastError: null,
+        lastErrorCode: null,
+        manualJsonOverrideAt: Date.now(),
+      };
+      if (hasCategory) {
+        const categoryText = JSON.stringify(categoryJson, null, 2);
+        patch.categoryResponseText = categoryText;
+        patch.categoryResponseCount = (Number(current.categoryResponseCount) || 0) + 1;
+        patch.categoryLastResponseRaw = categoryText;
+        patch.status = "CATEGORY_RESPONSE";
+        if (!hasListing && message.clearListing === true) {
+          patch.listingResponseText = "";
+          patch.listingPrompt = "";
+          patch.requiredAspects = [];
+          patch.primaryImageUrl = null;
+        }
+      }
+      if (hasListing) {
+        patch.listingResponseText = JSON.stringify(listingJson, null, 2);
+        patch.status = "LISTING_RESPONSE";
+      }
+      const workflow = await patchWorkflow(patch);
+      await chrome.storage.local.set({ chatgptPendingJob: null });
+      await setJob({
+        status: "manual_override",
+        error: "JSON fourni par l’opérateur. Reprise depuis l’étape suivante…",
+        raw: null,
+      });
+      return { ok: true, workflow };
+    })()
+      .then((result) => safeSendResponse(sendResponse, result))
+      .catch((error) => safeSendResponse(sendResponse, {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }));
+    return true;
+  }
   if (message?.type === "CHATGPT_RECOVERED_JSON") {
     (async () => {
       if (activeChatgptWait) return { ok: true, handledByLiveWaiter: true };
@@ -1785,7 +1961,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (!pending || pending.id !== message.jobId || job?.tabId !== _sender.tab?.id) {
         return { ok: false, stale: true };
       }
-      const kind = message.kind === "listing" ? "listing" : "category";
+      const kind = ["listing", "title", "category"].includes(message.kind)
+        ? message.kind
+        : "category";
       await applyWorkflowJson(kind, message.json, message.raw || JSON.stringify(message.json));
       await setJob({ status: "done", error: null, raw: null, tabId: job.tabId });
       return { ok: true, recovered: true };

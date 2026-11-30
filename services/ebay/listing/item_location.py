@@ -18,6 +18,7 @@ from projects.seller_workspace.services.ebay.listing.seller_config import (
 
 _COUNTRY = re.compile(r"^[A-Z]{2}$")
 LOCATION_REFRESH_SECONDS = 24 * 60 * 60
+SHARED_LOCATION_TEMPLATE_MARKETPLACES = ("EBAY_FR", "EBAY_DE")
 
 
 @dataclass(frozen=True)
@@ -135,6 +136,96 @@ def get_marketplace_item_location(
             return None
         raise
     return MarketplaceItemLocation(*row) if row else None
+
+
+def find_shared_marketplace_item_location_template(
+    shop_id: int,
+    marketplace_id: str,
+    *,
+    database: str | Path = DATABASE,
+) -> MarketplaceItemLocation | None:
+    """Find the newest valid FR/DE location owned by the same web user."""
+
+    marketplace = str(marketplace_id or "").strip().upper()
+    if marketplace not in SHARED_LOCATION_TEMPLATE_MARKETPLACES:
+        return None
+    expected_country = marketplace.removeprefix("EBAY_")
+    try:
+        with connect_database(database) as conn:
+            row = conn.execute(
+                """
+                SELECT location.ebayAccountId, location.marketplaceId,
+                       location.merchantLocationKey, location.name,
+                       location.addressLine1, location.city, location.postalCode,
+                       location.country, location.addressLine2,
+                       location.stateOrProvince, location.lastSyncedAt,
+                       location.lastError
+                FROM webUserShops targetOwner
+                JOIN webUserShops sourceOwner
+                  ON sourceOwner.userId = targetOwner.userId
+                 AND sourceOwner.shopId <> targetOwner.shopId
+                JOIN shopEbayAccounts targetAccount
+                  ON targetAccount.shopId = targetOwner.shopId
+                JOIN shopEbayAccounts sourceAccount
+                  ON sourceAccount.shopId = sourceOwner.shopId
+                 AND sourceAccount.ebayAccountId <> targetAccount.ebayAccountId
+                JOIN ebayMarketplaceItemLocations location
+                  ON location.ebayAccountId = sourceAccount.ebayAccountId
+                WHERE targetOwner.shopId = ?
+                  AND location.marketplaceId = ?
+                  AND location.country = ?
+                  AND location.lastSyncedAt IS NOT NULL
+                  AND COALESCE(location.lastError, '') = ''
+                ORDER BY location.lastSyncedAt DESC, location.updated DESC,
+                         sourceOwner.shopId ASC
+                LIMIT 1
+                """,
+                (int(shop_id), marketplace, expected_country),
+            ).fetchone()
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return None
+        raise
+    return MarketplaceItemLocation(*row) if row else None
+
+
+def configure_marketplace_item_location_from_shared_template(
+    shop_id: int,
+    marketplace_id: str,
+    *,
+    database: str | Path = DATABASE,
+    client=None,
+    now: int | None = None,
+) -> MarketplaceItemLocation | None:
+    """Create a missing FR/DE eBay location from a same-owner template.
+
+    Existing target locations are never modified. The source merchant key is
+    deliberately discarded so the target eBay account receives its own key.
+    """
+
+    marketplace = str(marketplace_id or "").strip().upper()
+    if marketplace not in SHARED_LOCATION_TEMPLATE_MARKETPLACES:
+        return None
+    connection = get_shop_connection(shop_id, database=str(database))
+    if connection is None:
+        return None
+    if get_marketplace_item_location(
+        connection.account_id, marketplace, database=database
+    ) is not None:
+        return None
+    template = find_shared_marketplace_item_location_template(
+        shop_id, marketplace, database=database
+    )
+    if template is None:
+        return None
+    return configure_marketplace_item_location(
+        shop_id,
+        marketplace,
+        template.to_dict(),
+        database=database,
+        client=client,
+        now=now,
+    )
 
 
 def list_marketplace_item_locations(

@@ -42,7 +42,13 @@ def test_regeneration_protected_before_write_never_revises_ebay(monkeypatch, tmp
         "resolve_listing_for_regeneration",
         lambda *args, **kwargs: listing,
     )
-    monkeypatch.setattr(service, "_context", lambda *args: {"token_provider": object()})
+    context_options = []
+
+    def fake_context(*args, **kwargs):
+        context_options.append(kwargs)
+        return {"token_provider": object()}
+
+    monkeypatch.setattr(service, "_context", fake_context)
     monkeypatch.setattr(service, "EbayPendingOfferClient", lambda *args: object())
 
     def forbidden_revision(**kwargs):
@@ -68,3 +74,4 @@ def test_regeneration_protected_before_write_never_revises_ebay(monkeypatch, tmp
         service.confirm_listing_regeneration(stored, database=tmp_path / "test.db")
 
     assert statuses == ["PUBLISHING", "FAILED"]
+    assert context_options == [{"preserve_live_price": True}]

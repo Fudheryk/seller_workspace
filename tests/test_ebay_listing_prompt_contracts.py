@@ -114,6 +114,13 @@ def test_category_chat_prompt_contains_cleaned_source_candidates_and_schema():
     assert "additional factual details visibly present on the MAIN PRODUCT IMAGE" in prompt
     assert "images must contain every candidate_images URL" in prompt
     assert "Do not drop a source photo" in prompt
+    assert "commercially strong eBay title" in prompt
+    assert "Front-load" in prompt
+    assert "buyer keywords most likely to be searched" in prompt
+    assert "Aim for 70 to 80 characters" in prompt
+    assert "never pad the title" in prompt
+    assert "Avoid generic titles and filler words" in prompt
+    assert "absolute maximum is 80" in prompt
 
 
 def test_fields_prompt_compacts_large_enumerations_to_source_matches():

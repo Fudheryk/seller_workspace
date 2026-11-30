@@ -183,7 +183,7 @@ def _policy_resources(payload: dict, container: str, id_field: str) -> tuple[Nam
 def _policy_details(policy: dict, container: str) -> dict:
     """Expose useful, non-secret Business Policy content to read-only UIs."""
 
-    common = ("marketplaceId", "description")
+    common = ("marketplaceId", "description", "categoryTypes")
     fields = {
         "paymentPolicies": common + ("immediatePay", "paymentMethods"),
         "returnPolicies": common + (

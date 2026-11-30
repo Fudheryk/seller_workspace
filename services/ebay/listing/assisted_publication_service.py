@@ -44,6 +44,8 @@ from projects.seller_workspace.services.ebay.listing.aspect_resolution import re
 from projects.seller_workspace.services.ebay.listing.marketing_client import campaign_warning_after_publish
 from projects.seller_workspace.services.ebay.listing.listing_regeneration import (
     apply_listing_content_revision,
+    apply_listing_title_revision,
+    apply_listing_description_revision,
     record_listing_regeneration,
     resolve_listing_for_regeneration,
 )
@@ -160,6 +162,7 @@ def prepare_assisted_publication(
     *,
     publication_mode: str = PUBLICATION_REVIEW,
     advertising_rate: object | None = None,
+    regeneration_options: dict | None = None,
     database: str | Path = DATABASE,
 ) -> dict:
     """Validate and create an unpublished offer, then retrieve Inventory fees."""
@@ -170,6 +173,7 @@ def prepare_assisted_publication(
             stored,
             publication_mode=publication_mode,
             advertising_rate=advertising_rate,
+            regeneration_options=regeneration_options,
             database=database,
         )
     publication_mode = normalize_publication_mode(publication_mode)
@@ -411,7 +415,6 @@ def confirm_assisted_publication(
     stored: StoredListingDraft,
     *,
     publication_mode: str = PUBLICATION_REVIEW,
-    enable_general_campaign: bool = True,
     database: str | Path = DATABASE,
 ) -> dict:
     """Publish with the fee-confirmed mode, then link DB, Sheet, and general campaign."""
@@ -577,7 +580,6 @@ def confirm_assisted_publication(
                 marketplace_id=stored.marketplace_id,
                 advertising_rate=advertising_rate,
                 scopes=context["connection"].scopes,
-                enabled=enable_general_campaign,
                 sku=pending.sku,
                 available_quantity=publication_quantity,
             )
@@ -817,6 +819,7 @@ def build_listing_regeneration_fee_estimate(
     regenerable,
     dry_run: PublicationDryRun,
     advertising_rate: object | None = None,
+    regeneration_options: dict | None = None,
 ) -> dict:
     """Shape a zero insertion-fee estimate that the confirmation UI can display."""
 
@@ -847,6 +850,17 @@ def build_listing_regeneration_fee_estimate(
         "inventoryItemPayload": dry_run.inventory_item_payload,
         "offerPayload": dry_run.offer_payload,
     }
+    if regeneration_options is not None:
+        estimate["regenerationOptions"] = dict(regeneration_options)
+    current = getattr(regenerable, "current", None)
+    if isinstance(current, dict):
+        product = dry_run.inventory_item_payload.get("product") or {}
+        estimate["regenerationChanges"] = {
+            "currentTitle": str(current.get("title") or ""),
+            "proposedTitle": str(product.get("title") or ""),
+            "currentCategoryId": str(current.get("category_id") or ""),
+            "proposedCategoryId": str(dry_run.offer_payload.get("categoryId") or ""),
+        }
     if advertising_rate is not None:
         estimate["advertisingRate"] = format(normalize_percentage(advertising_rate, "advertising rate"), "f")
     return estimate
@@ -857,9 +871,10 @@ def prepare_listing_regeneration(
     *,
     publication_mode: str = PUBLICATION_REVIEW,
     advertising_rate: object | None = None,
+    regeneration_options: dict | None = None,
     database: str | Path = DATABASE,
 ) -> dict:
-    """Upload media and stage a content revision of the live listing."""
+    """Stage a scoped content revision of the live listing."""
 
     publication_mode = normalize_publication_mode(publication_mode)
     configured_rate = shop_advertising_rate(stored.shop_id, stored.marketplace_id, database=database)
@@ -869,17 +884,78 @@ def prepare_listing_regeneration(
     repository = AssistedPublicationRepository(database)
     repository.set_status(stored.draft_id, "VALIDATING")
     try:
+        normalized_options = normalize_regeneration_options(regeneration_options)
+        if _title_only_regeneration_options(normalized_options):
+            title = _title_only_snapshot_title(stored)
+            dry_run = PublicationDryRun(
+                sku=str(regenerable.sku or ""),
+                inventory_item_payload={"product": {"title": title}},
+                offer_payload={"categoryId": regenerable.category_id},
+            )
+            fee_estimate = build_listing_regeneration_fee_estimate(
+                marketplace_id=stored.marketplace_id,
+                currency=MARKETPLACE_FEE_CURRENCY.get(stored.marketplace_id, "EUR"),
+                publication_mode=publication_mode,
+                publication_quantity=1,
+                regenerable=regenerable,
+                dry_run=dry_run,
+                advertising_rate=advertising_rate,
+                regeneration_options=normalized_options,
+            )
+            workflow = repository.set_status(
+                stored.draft_id,
+                "AWAITING_CONFIRMATION",
+                fee_estimate=fee_estimate,
+                offer_id=regenerable.offer_id,
+                listing_id=regenerable.ebay_id,
+            )
+            return {
+                **workflow_to_dict(workflow),
+                "stage": "AWAITING_CONFIRMATION",
+                "purpose": "regenerate",
+                "regenerateEbayId": regenerable.ebay_id,
+                "price": {
+                    "mode": "preserve_live",
+                    "message": "Existing eBay price and stock are preserved.",
+                },
+                "imageCount": 0,
+                "videoCount": 0,
+                "ebayVideoIds": [],
+                "videoWarning": None,
+                "published": False,
+                "publicationMode": publication_mode,
+                "publicationQuantity": 1,
+                "warning": "Only the existing eBay listing title will be revised.",
+            }
         context = _context(stored, database, preserve_live_price=True)
         _ensure_ready(context, database)
-        repository.set_status(stored.draft_id, "UPLOADING_MEDIA")
-        images = get_or_upload_ebay_images(
-            context["connection"].account_id,
-            prepare_approved_images(list(context["draft"].proposal.images)),
-            EbayMediaClient(context["token_provider"]),
-            EbayImageRepository(database),
-            rights_confirmed=True,
-        )
-        video_ids, video_warning = _best_effort_source_video_ids(context, database)
+        if normalized_options["fullContent"]:
+            repository.set_status(stored.draft_id, "UPLOADING_MEDIA")
+            images = get_or_upload_ebay_images(
+                context["connection"].account_id,
+                prepare_approved_images(list(context["draft"].proposal.images)),
+                EbayMediaClient(context["token_provider"]),
+                EbayImageRepository(database),
+                rights_confirmed=True,
+            )
+            image_urls = tuple(image.ebay_url for image in images)
+            video_ids, video_warning = _best_effort_source_video_ids(context, database)
+            video_urls = _source_video_urls(context)
+        else:
+            # A selective regeneration preserves live media. Avoiding supplier
+            # media preparation/upload is what keeps title/category runs light.
+            image_urls = tuple(
+                str(url).strip()
+                for url in (regenerable.current.get("images") or ())
+                if str(url).strip()
+            )
+            if not image_urls:
+                raise ListingContractError(
+                    "live listing images could not be read; selective regeneration is blocked"
+                )
+            video_ids = ()
+            video_warning = ""
+            video_urls = ()
         existing_quantity = 1
         if regenerable.api_model == "inventory" and regenerable.offer_id:
             pending_client = EbayPendingOfferClient(context["token_provider"])
@@ -889,17 +965,25 @@ def prepare_listing_regeneration(
             stored,
             context["draft"],
             context["seller"],
-            tuple(image.ebay_url for image in images),
+            image_urls,
             quantity=existing_quantity,
             condition="NEW",
             price=context["preparation"].selling_price,
             currency=context["preparation"].selling_currency,
             video_ids=video_ids,
-            video_urls=_source_video_urls(context),
+            video_urls=video_urls,
             sku=regenerable.sku,
             supplier_layout=_source_supplier_layout(context),
         )
-        dry_run = _apply_stored_regeneration_warranty(stored, context, regenerable.ebay_id, dry_run, database)
+        if normalized_options["reevaluateCategory"]:
+            dry_run = _apply_stored_regeneration_warranty(
+                stored,
+                context,
+                regenerable.ebay_id,
+                dry_run,
+                database,
+            )
+        dry_run = _apply_regeneration_scope(dry_run, regenerable, normalized_options)
         fee_estimate = build_listing_regeneration_fee_estimate(
             marketplace_id=stored.marketplace_id,
             currency=context["preparation"].selling_currency,
@@ -908,6 +992,7 @@ def prepare_listing_regeneration(
             regenerable=regenerable,
             dry_run=dry_run,
             advertising_rate=advertising_rate,
+            regeneration_options=normalized_options,
         )
         workflow = repository.set_status(
             stored.draft_id,
@@ -925,21 +1010,134 @@ def prepare_listing_regeneration(
                 "mode": "preserve_live",
                 "message": "Existing eBay price and stock are preserved.",
             },
-            "imageCount": len(context["draft"].proposal.images),
-            "videoCount": len(context["source"].canonical_payload.get("videos", [])),
+            "imageCount": len(image_urls),
+            "videoCount": len(video_ids),
             "ebayVideoIds": list(video_ids),
             "videoWarning": video_warning or None,
             "published": False,
             "publicationMode": publication_mode,
             "publicationQuantity": existing_quantity,
             "warning": (
-                "Confirmation will replace the live listing content "
-                "(title, description, photos, aspects). Price and stock stay unchanged."
+                "Confirmation will apply only the selected regeneration scope. "
+                "Price and stock stay unchanged."
             ),
         }
     except Exception as exc:
         repository.set_status(stored.draft_id, "FAILED", last_error=str(exc))
         raise
+
+
+def normalize_regeneration_options(value: dict | None) -> dict:
+    """Normalize the optional extension scope while preserving legacy full regeneration."""
+
+    if value is None:
+        return {
+            "optimizeTitle": True,
+            "reevaluateCategory": True,
+            "refreshSupplier": True,
+            "regenerateDescription": True,
+            "humanReview": False,
+            "fullContent": True,
+        }
+    if not isinstance(value, dict):
+        raise ListingContractError("regenerationOptions must be a JSON object")
+    optimize_title = value.get("optimizeTitle") is True
+    reevaluate_category = value.get("reevaluateCategory") is True
+    refresh_supplier = value.get("refreshSupplier") is True
+    regenerate_description = value.get("regenerateDescription") is True
+    if not (optimize_title or reevaluate_category or refresh_supplier or regenerate_description):
+        raise ListingContractError("select at least one regeneration option")
+    return {
+        "optimizeTitle": optimize_title,
+        "reevaluateCategory": reevaluate_category,
+        "refreshSupplier": refresh_supplier,
+        "regenerateDescription": regenerate_description,
+        "humanReview": reevaluate_category or value.get("humanReview") is not False,
+        "fullContent": (
+            optimize_title and reevaluate_category and refresh_supplier
+            and regenerate_description
+        ),
+    }
+
+
+def _title_only_regeneration_options(options: dict) -> bool:
+    return bool(
+        options.get("optimizeTitle") is True
+        and options.get("reevaluateCategory") is False
+        and options.get("refreshSupplier") is False
+        and options.get("regenerateDescription") is False
+    )
+
+
+def _description_only_regeneration_options(options: dict) -> bool:
+    return bool(
+        options.get("regenerateDescription") is True
+        and options.get("optimizeTitle") is False
+        and options.get("reevaluateCategory") is False
+    )
+
+
+def _title_only_snapshot_title(stored: StoredListingDraft) -> str:
+    snapshot = stored.current_snapshot if isinstance(stored.current_snapshot, dict) else {}
+    proposal = snapshot.get("proposal") if isinstance(snapshot.get("proposal"), dict) else {}
+    title = str(proposal.get("title") or "").strip()
+    if not title or len(title) > 80:
+        raise ListingContractError("title must contain between 1 and 80 characters")
+    return title
+
+
+def _current_aspect_payload(current: dict) -> dict[str, list[str]]:
+    aspects: dict[str, list[str]] = {}
+    for item in current.get("aspects") or ():
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        value = str(item.get("value") or "").strip()
+        if name and value:
+            aspects.setdefault(name, []).append(value)
+    return aspects
+
+
+def _apply_regeneration_scope(
+    dry_run: PublicationDryRun,
+    regenerable,
+    options: dict,
+) -> PublicationDryRun:
+    """Preserve every live field that the operator did not select."""
+
+    if options.get("fullContent"):
+        return dry_run
+    current = getattr(regenerable, "current", None)
+    if not isinstance(current, dict):
+        raise ListingContractError("live listing content is required for selective regeneration")
+    current_images = [str(url).strip() for url in current.get("images") or () if str(url).strip()]
+    if not current_images:
+        raise ListingContractError(
+            "live listing images could not be read; selective regeneration is blocked"
+        )
+    inventory_payload = copy.deepcopy(dry_run.inventory_item_payload)
+    offer_payload = copy.deepcopy(dry_run.offer_payload)
+    product = inventory_payload.setdefault("product", {})
+    if not options.get("optimizeTitle"):
+        product["title"] = str(current.get("title") or "")
+    if not options.get("reevaluateCategory"):
+        offer_payload["categoryId"] = str(current.get("category_id") or "")
+        current_aspects = _current_aspect_payload(current)
+        if current_aspects:
+            product["aspects"] = current_aspects
+        else:
+            product.pop("aspects", None)
+    if not options.get("regenerateDescription"):
+        offer_payload["listingDescription"] = str(current.get("description") or "")
+    # Selective regeneration never rewrites photos.
+    product["imageUrls"] = current_images
+    return PublicationDryRun(
+        dry_run.sku,
+        inventory_payload,
+        offer_payload,
+        dry_run.writes_performed,
+        dry_run.fallback_return_policy_id,
+    )
 
 
 def _apply_stored_regeneration_warranty(
@@ -1010,7 +1208,6 @@ def confirm_listing_regeneration(
     if requested_mode != stored_mode:
         raise ListingContractError("publication mode changed after regeneration preparation")
     regenerable = resolve_listing_for_regeneration(stored.shop_id, stored.target_ebay_id, database=database)
-    context = _context(stored, database)
     dry_run = PublicationDryRun(
         sku=str(workflow.fee_estimate.get("sku") or regenerable.sku or ""),
         inventory_item_payload=workflow.fee_estimate.get("inventoryItemPayload") or {},
@@ -1018,6 +1215,223 @@ def confirm_listing_regeneration(
     )
     if not isinstance(dry_run.inventory_item_payload, dict) or not isinstance(dry_run.offer_payload, dict):
         raise ListingContractError("stored regeneration payloads are missing")
+    normalized_options = normalize_regeneration_options(
+        workflow.fee_estimate.get("regenerationOptions")
+    )
+    if _title_only_regeneration_options(normalized_options):
+        title = _title_only_snapshot_title(stored)
+
+        def title_token_provider(force_refresh: bool = False):
+            return get_valid_access_token(
+                stored.shop_id,
+                force_refresh=force_refresh,
+                database=str(database),
+            )
+
+        pending_client = (
+            EbayPendingOfferClient(title_token_provider)
+            if regenerable.api_model == "inventory"
+            else None
+        )
+        trading_client = (
+            None
+            if regenerable.api_model == "inventory"
+            else EbayClient(
+                load_ebay_config(
+                    stored.shop_id,
+                    get_ebay_marketplace_site_id(stored.marketplace_id),
+                ),
+                token_provider=title_token_provider,
+            )
+        )
+        workflow_repository.set_status(
+            stored.draft_id,
+            "PUBLISHING",
+            listing_id=regenerable.ebay_id,
+        )
+        try:
+            from projects.seller_workspace.services.ebay.listing_protection import (
+                assert_listings_writable,
+            )
+
+            assert_listings_writable(
+                stored.shop_id,
+                [regenerable.ebay_id],
+                database=database,
+            )
+            apply_listing_title_revision(
+                api_model=regenerable.api_model,
+                ebay_id=regenerable.ebay_id,
+                marketplace_id=stored.marketplace_id,
+                title=title,
+                sku=regenerable.sku,
+                inventory_client=pending_client,
+                trading_client=trading_client,
+            )
+            verified = resolve_listing_for_regeneration(
+                stored.shop_id,
+                regenerable.ebay_id,
+                database=database,
+                trading_client=trading_client,
+                inventory_client=pending_client,
+            )
+            verified_title = str(
+                verified.current.get("title") or verified.listing_title or ""
+            ).strip()
+            if verified_title != title:
+                raise ListingContractError(
+                    "eBay did not apply the regenerated title: "
+                    f"expected {title!r}, got {verified_title!r}"
+                )
+        except Exception as exc:
+            workflow_repository.set_status(
+                stored.draft_id,
+                "FAILED",
+                offer_id=regenerable.offer_id,
+                listing_id=regenerable.ebay_id,
+                last_error=str(exc),
+            )
+            raise
+        completed = workflow_repository.set_status(
+            stored.draft_id,
+            "COMPLETED",
+            offer_id=regenerable.offer_id,
+            listing_id=regenerable.ebay_id,
+            last_error=None,
+        )
+        record_listing_regeneration(
+            stored.shop_id,
+            regenerable.ebay_id,
+            category_id=verified.category_id,
+            category_name=verified.category_name,
+            database=database,
+        )
+        return {
+            **workflow_to_dict(completed),
+            "stage": "COMPLETED",
+            "purpose": "regenerate",
+            "published": True,
+            "regenerateEbayId": regenerable.ebay_id,
+            "listingId": regenerable.ebay_id,
+            "categoryId": verified.category_id,
+            "publicListingUrl": public_listing_url(
+                stored.marketplace_id, regenerable.ebay_id
+            ),
+            "publicationMode": requested_mode,
+        }
+
+    if _description_only_regeneration_options(normalized_options):
+        description = str(
+            dry_run.offer_payload.get("listingDescription") or ""
+        ).strip()
+        if not description:
+            raise ListingContractError("the supplier description is empty")
+
+        def description_token_provider(force_refresh: bool = False):
+            return get_valid_access_token(
+                stored.shop_id,
+                force_refresh=force_refresh,
+                database=str(database),
+            )
+
+        pending_client = (
+            EbayPendingOfferClient(description_token_provider)
+            if regenerable.api_model == "inventory"
+            else None
+        )
+        trading_client = (
+            None
+            if regenerable.api_model == "inventory"
+            else EbayClient(
+                load_ebay_config(
+                    stored.shop_id,
+                    get_ebay_marketplace_site_id(stored.marketplace_id),
+                ),
+                token_provider=description_token_provider,
+            )
+        )
+        workflow_repository.set_status(
+            stored.draft_id,
+            "PUBLISHING",
+            listing_id=regenerable.ebay_id,
+        )
+        try:
+            from projects.seller_workspace.services.ebay.listing_protection import (
+                assert_listings_writable,
+            )
+
+            assert_listings_writable(
+                stored.shop_id,
+                [regenerable.ebay_id],
+                database=database,
+            )
+            apply_listing_description_revision(
+                api_model=regenerable.api_model,
+                ebay_id=regenerable.ebay_id,
+                marketplace_id=stored.marketplace_id,
+                description=description,
+                offer_id=regenerable.offer_id,
+                inventory_client=pending_client,
+                trading_client=trading_client,
+            )
+            if regenerable.api_model == "inventory":
+                verified_document = pending_client.get_offer_document(
+                    regenerable.offer_id, stored.marketplace_id
+                )
+                verified_description = str(
+                    verified_document.get("listingDescription") or ""
+                ).strip()
+            else:
+                verified_description = str(
+                    trading_client.get_listing_content(
+                        regenerable.ebay_id
+                    ).description_html
+                    or ""
+                ).strip()
+            if verified_description != description:
+                raise ListingContractError(
+                    "eBay did not apply the regenerated supplier description"
+                )
+        except Exception as exc:
+            workflow_repository.set_status(
+                stored.draft_id,
+                "FAILED",
+                offer_id=regenerable.offer_id,
+                listing_id=regenerable.ebay_id,
+                last_error=str(exc),
+            )
+            raise
+        completed = workflow_repository.set_status(
+            stored.draft_id,
+            "COMPLETED",
+            offer_id=regenerable.offer_id,
+            listing_id=regenerable.ebay_id,
+            last_error=None,
+        )
+        record_listing_regeneration(
+            stored.shop_id,
+            regenerable.ebay_id,
+            category_id=regenerable.category_id,
+            category_name=regenerable.category_name,
+            database=database,
+        )
+        return {
+            **workflow_to_dict(completed),
+            "stage": "COMPLETED",
+            "purpose": "regenerate",
+            "published": True,
+            "regenerateEbayId": regenerable.ebay_id,
+            "listingId": regenerable.ebay_id,
+            "categoryId": regenerable.category_id,
+            "publicListingUrl": public_listing_url(
+                stored.marketplace_id, regenerable.ebay_id
+            ),
+            "publicationMode": requested_mode,
+        }
+
+    # Broader regeneration scopes still build and validate a complete content
+    # payload. Their price and quantity remain preserved.
+    context = _context(stored, database, preserve_live_price=True)
     workflow_repository.set_status(stored.draft_id, "PUBLISHING", listing_id=regenerable.ebay_id)
     pending_client = EbayPendingOfferClient(context["token_provider"])
     trading_client = None

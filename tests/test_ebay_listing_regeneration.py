@@ -1,4 +1,5 @@
 import sqlite3
+from types import SimpleNamespace
 from xml.etree import ElementTree
 
 from flask import Flask
@@ -9,6 +10,9 @@ from projects.seller_workspace.services.ebay.discovered_listings import DISCOVER
 from projects.seller_workspace.services.ebay.listing.capture_api import init_app as init_capture
 from projects.seller_workspace.services.ebay.listing.listing_regeneration import (
     apply_listing_content_revision,
+    apply_listing_description_revision,
+    apply_listing_title_revision,
+    migrate_attached_product_draft,
     list_oldest_regenerable_listings,
     merge_inventory_revision,
     parse_listing_identity,
@@ -97,8 +101,209 @@ def test_resolve_uses_first_attached_supplier_and_live_listing(tmp_path):
     assert resolved.marketplace_id == "EBAY_FR"
     assert resolved.source_url == "https://www.amazon.fr/dp/B0FXG8GV2B"
     assert resolved.product_id == 9
+    assert resolved.product_draft_id is None
     assert resolved.current["title"] == "Live title"
     assert resolved.category_id == "259090"
+
+
+def test_resolve_inventory_listing_falls_back_to_inventory_item_media(tmp_path, monkeypatch):
+    database = _shop_db(tmp_path)
+    route = SimpleNamespace(
+        marketplace_id="EBAY_FR",
+        api_model="inventory",
+        sku="SKU-1",
+        offer_id="OFFER-1",
+    )
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.ebay.listing.listing_regeneration.get_listing_routes",
+        lambda *args, **kwargs: {"398339327597": route},
+    )
+
+    class EmptyTrading:
+        def get_listing_content(self, item_id):
+            return None
+
+    class Inventory:
+        def get_inventory_item(self, sku, marketplace_id):
+            return {
+                "product": {
+                    "title": "Inventory title",
+                    "description": "Inventory description",
+                    "imageUrls": ["https://i.ebayimg.com/images/g/live/s-l1600.jpg"],
+                    "aspects": {"Marque": ["VEVOR"]},
+                }
+            }
+
+        def get_offer_document(self, offer_id, marketplace_id):
+            return {"categoryId": "259090", "listingDescription": "Offer description"}
+
+    resolved = resolve_listing_for_regeneration(
+        1,
+        "398339327597",
+        database=database,
+        trading_client=EmptyTrading(),
+        inventory_client=Inventory(),
+    )
+
+    assert resolved.current["images"] == ["https://i.ebayimg.com/images/g/live/s-l1600.jpg"]
+    assert resolved.current["description"] == "Offer description"
+    assert resolved.current["aspects"] == [{"name": "Marque", "value": "VEVOR"}]
+
+
+def test_inventory_title_revision_preserves_item_without_requiring_images():
+    original = {
+        "availability": {"shipToLocationAvailability": {"quantity": 3}},
+        "condition": "NEW",
+        "product": {
+            "title": "Old title",
+            "description": "Existing description",
+            "aspects": {"Brand": ["VEVOR"]},
+        },
+    }
+
+    class Inventory:
+        written = None
+
+        def get_inventory_item(self, sku, marketplace_id):
+            return original
+
+        def create_or_replace_inventory_item(self, sku, payload, marketplace_id):
+            self.written = payload
+
+    inventory = Inventory()
+    apply_listing_title_revision(
+        api_model="inventory",
+        ebay_id="398339327597",
+        marketplace_id="EBAY_FR",
+        title="VEVOR Tapis antidérapant robuste 80 x 120 cm noir extérieur",
+        sku="SKU-1",
+        inventory_client=inventory,
+    )
+
+    assert inventory.written["product"]["title"].startswith("VEVOR Tapis")
+    assert inventory.written["product"]["description"] == "Existing description"
+    assert inventory.written["product"]["aspects"] == {"Brand": ["VEVOR"]}
+    assert inventory.written["availability"] == original["availability"]
+    assert "imageUrls" not in inventory.written["product"]
+
+
+def test_inventory_description_revision_changes_only_offer_description():
+    original = {
+        "offerId": "OFFER-1",
+        "status": "PUBLISHED",
+        "listing": {"listingId": "398339327597"},
+        "sku": "SKU-1",
+        "categoryId": "259090",
+        "availableQuantity": 3,
+        "listingPolicies": {"paymentPolicyId": "PAY-1"},
+        "listingDescription": "Old description",
+    }
+
+    class Inventory:
+        written = None
+
+        def get_offer_document(self, offer_id, marketplace_id):
+            return original
+
+        def update_offer(self, offer_id, payload, marketplace_id):
+            self.written = payload
+
+    inventory = Inventory()
+    apply_listing_description_revision(
+        api_model="inventory",
+        ebay_id="398339327597",
+        marketplace_id="EBAY_FR",
+        description="<section>Supplier description</section>",
+        offer_id="OFFER-1",
+        inventory_client=inventory,
+    )
+
+    assert inventory.written["listingDescription"] == "<section>Supplier description</section>"
+    assert inventory.written["categoryId"] == "259090"
+    assert inventory.written["availableQuantity"] == 3
+    assert inventory.written["listingPolicies"] == {"paymentPolicyId": "PAY-1"}
+    assert "offerId" not in inventory.written
+    assert "status" not in inventory.written
+    assert "listing" not in inventory.written
+
+
+def test_trading_description_revision_uses_description_only_call():
+    class Trading:
+        call = None
+
+        def revise_fixed_price_description(self, ebay_id, description):
+            self.call = (ebay_id, description)
+
+    trading = Trading()
+    apply_listing_description_revision(
+        api_model="trading",
+        ebay_id="398339327597",
+        marketplace_id="EBAY_FR",
+        description="<p>Supplier description</p>",
+        offer_id=None,
+        trading_client=trading,
+    )
+
+    assert trading.call == ("398339327597", "<p>Supplier description</p>")
+
+
+def test_attached_internal_product_can_be_migrated_to_an_owned_product_draft(tmp_path):
+    database = _shop_db(tmp_path)
+    resolved = resolve_listing_for_regeneration(
+        1, "398339327597", database=database, trading_client=FakeLive()
+    )
+
+    initialized = migrate_attached_product_draft(resolved, database=database)
+
+    assert initialized.product_draft_id is not None
+    with sqlite3.connect(database) as conn:
+        raw_payload, owner = conn.execute(
+            """
+            SELECT capture.rawPayloadJson, owner.shopId
+            FROM ebayProductDrafts draft
+            JOIN ebaySourceCaptures capture ON capture.id=draft.sourceCaptureId
+            JOIN ebayProductDraftOwners owner ON owner.productDraftId=draft.id
+            WHERE draft.id=?
+            """,
+            (initialized.product_draft_id,),
+        ).fetchone()
+    assert '"schema_migration":"attached_internal_product"' in raw_payload
+    assert owner == 1
+
+
+def test_resolve_returns_assistant_product_draft_for_stored_source(tmp_path):
+    database = _shop_db(tmp_path)
+    with sqlite3.connect(database) as conn:
+        capture_id = conn.execute(
+            """
+            INSERT INTO ebaySourceCaptures (
+                sourceType, sourceId, sourceUrl, rawPayloadJson, capturedAt
+            ) VALUES ('amazon', 'B0FXG8GV2B', ?, '{}', 1)
+            """,
+            ("https://www.amazon.fr/dp/B0FXG8GV2B",),
+        ).lastrowid
+        product_draft_id = conn.execute(
+            """
+            INSERT INTO ebayProductDrafts (
+                sourceCaptureId, canonicalPayloadJson, status, created, updated
+            ) VALUES (?, '{}', 'CANONICALIZED', 1, 1)
+            """,
+            (capture_id,),
+        ).lastrowid
+        conn.execute(
+            "INSERT INTO ebayProductDraftOwners (productDraftId, shopId) VALUES (?, 1)",
+            (product_draft_id,),
+        )
+
+    resolved = resolve_listing_for_regeneration(
+        1,
+        "398339327597",
+        database=database,
+        trading_client=FakeLive(),
+    )
+
+    assert resolved.product_draft_id == product_draft_id
+    assert resolved.to_dict()["productDraftId"] == product_draft_id
 
 
 

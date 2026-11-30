@@ -37,6 +37,13 @@ def test_bulk_capture_uses_durable_server_jobs_and_continues_after_item_failure(
     assert "if (!item)" in javascript
     assert "workflowMatchesQueueItem(item)" in javascript
     assert 'sourceUrl: submittedSourceUrl' in javascript
+    assert 'joinActive: captureQueue.kind === "regenerate"' in javascript
+    assert "Array.isArray(payload.job.items)" in javascript
+    assert "Traitement attribué à une autre extension." in javascript
+    assert 'job?.status === "running" && leasedCount' in javascript
+    assert "en cours sur les autres extensions" in javascript
+    assert "passage automatique à la campagne globale des titres" in javascript
+    assert "await joinGlobalTitleCampaign();" in javascript
 
 
 def test_failed_bulk_items_remain_operator_retriable():
@@ -70,7 +77,7 @@ def test_non_amazon_regeneration_terminal_errors_leave_the_current_item():
 
 
 def test_durable_bulk_extension_version():
-    assert '"version": "0.13.159"' in MANIFEST.read_text(encoding="utf-8")
+    assert '"version": "0.13.172"' in MANIFEST.read_text(encoding="utf-8")
 
 
 def test_new_capture_atomically_replaces_stale_chatgpt_state():

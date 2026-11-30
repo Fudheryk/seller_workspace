@@ -25,7 +25,10 @@ def _snapshot(severity: str | None = None):
         "database": "/srv/database.db",
         "databaseBytes": 1,
         "walBytes": 0,
-        "filesystem": {"path": "/srv", "usedPercent": 93},
+        "filesystem": {
+            "path": "/srv",
+            "usedPercent": 50 if severity is None else (86 if severity == "WARNING" else 93),
+        },
         "pageCount": 1,
         "freelistCount": 0,
         "tables": {},
@@ -79,24 +82,106 @@ def _operational_database(tmp_path):
     return database
 
 
-def test_sqlite_ok_does_not_alter_global_health(tmp_path):
+def _selling_limits_database(tmp_path):
+    database = tmp_path / "selling-limits-health.db"
+    with sqlite3.connect(database) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE ebayAccounts (id INTEGER PRIMARY KEY, status TEXT);
+            CREATE TABLE shopEbayAccounts (
+                shopId INTEGER, ebayAccountId INTEGER, enabled INTEGER, updateMode TEXT
+            );
+            CREATE TABLE features (id INTEGER PRIMARY KEY, functionName TEXT);
+            CREATE TABLE shopFeatures (
+                shopId INTEGER, featureId INTEGER, start INTEGER, end INTEGER
+            );
+            CREATE TABLE ebayShopSellingLimits (
+                shopId INTEGER PRIMARY KEY, fetchedAt INTEGER, usageFetchedAt INTEGER,
+                lastError TEXT, usageLastError TEXT
+            );
+            INSERT INTO ebayAccounts VALUES (1, 'connected');
+            INSERT INTO shopEbayAccounts VALUES (11, 1, 1, 'api');
+            INSERT INTO features VALUES (1, 'access');
+            INSERT INTO shopFeatures VALUES (11, 1, 0, 9999999999);
+            """
+        )
+    return database
+
+
+def test_ebay_selling_limits_must_be_fresh_for_every_active_api_shop(tmp_path):
+    database = _selling_limits_database(tmp_path)
+    missing = global_health.run_ebay_selling_limits_freshness_check(database, now=NOW)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "INSERT INTO ebayShopSellingLimits VALUES (11, ?, ?, NULL, NULL)",
+            (NOW - 60, NOW - 60),
+        )
+    fresh = global_health.run_ebay_selling_limits_freshness_check(database, now=NOW)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "UPDATE ebayShopSellingLimits SET usageFetchedAt=? WHERE shopId=11",
+            (NOW - 5401,),
+        )
+    stale = global_health.run_ebay_selling_limits_freshness_check(database, now=NOW)
+
+    assert missing.ok is False and "missing refresh" in missing.detail
+    assert (fresh.ok, fresh.severity) == (True, "OK")
+    assert stale.ok is False and "stale" in stale.detail
+
+
+def test_ebay_selling_limits_quota_exhaustion_is_bounded_warning(tmp_path):
+    database = _selling_limits_database(tmp_path)
+    quota_error = (
+        "518: Your application has exceeded usage limit on this call"
+    )
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "INSERT INTO ebayShopSellingLimits VALUES (11, ?, ?, NULL, ?)",
+            (NOW - 60, NOW - 12 * 60 * 60, quota_error),
+        )
+
+    warning = global_health.run_ebay_selling_limits_freshness_check(
+        database, now=NOW
+    )
+    critical = global_health.run_ebay_selling_limits_freshness_check(
+        database, now=NOW + 13 * 60 * 60
+    )
+
+    assert (warning.ok, warning.severity) == (True, "WARNING")
+    assert "quota exhausted" in warning.detail
+    assert critical.ok is False
+    assert critical.severity == "CRITICAL"
+
+
+def test_sqlite_ok_does_not_alter_global_health(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "collect_snapshot", lambda *_args, **_kwargs: _snapshot())
     result = global_health.run_sqlite_storage_health_check(_history(tmp_path), now=NOW)
     assert result.ok is True
     assert result.severity == "OK"
 
 
-def test_sqlite_warning_keeps_global_health_ok(tmp_path):
+def test_sqlite_warning_keeps_global_health_ok(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        storage,
+        "collect_snapshot",
+        lambda *_args, **_kwargs: _snapshot("WARNING"),
+    )
     result = global_health.run_sqlite_storage_health_check(
-        _history(tmp_path, "WARNING"), now=NOW
+        _history(tmp_path), now=NOW
     )
     assert result.ok is True
     assert result.severity == "WARNING"
     assert "filesystem_usage" in result.detail
 
 
-def test_sqlite_critical_makes_global_health_fail(tmp_path):
+def test_sqlite_critical_makes_global_health_fail(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        storage,
+        "collect_snapshot",
+        lambda *_args, **_kwargs: _snapshot("CRITICAL"),
+    )
     result = global_health.run_sqlite_storage_health_check(
-        _history(tmp_path, "CRITICAL"), now=NOW
+        _history(tmp_path), now=NOW
     )
     assert result.ok is False
     assert result.severity == "CRITICAL"
@@ -113,6 +198,25 @@ def test_stale_or_missing_snapshot_is_a_distinct_technical_failure(tmp_path):
     assert (stale.ok, stale.severity) == (False, "TECHNICAL_ERROR")
 
 
+def test_hourly_check_replaces_resolved_alert_from_daily_snapshot(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "collect_snapshot", lambda *_args, **_kwargs: _snapshot())
+    current_path = tmp_path / "current.json"
+    result = global_health.run_sqlite_storage_health_check(
+        _history(tmp_path, "CRITICAL"),
+        now=NOW,
+        current_path=current_path,
+    )
+    assert (result.ok, result.severity, result.detail) == (
+        True,
+        "OK",
+        "current snapshot OK",
+    )
+    persisted = storage.load_history(current_path)
+    assert len(persisted) == 1
+    assert persisted[0]["timestamp"] == NOW
+    assert persisted[0]["alerts"] == []
+
+
 def test_critical_uses_the_existing_global_health_email_path(monkeypatch):
     successful = global_health.CheckResult("base", True, "OK")
     critical = global_health.CheckResult("sqlite_storage_health", False, "critical", "CRITICAL")
@@ -122,6 +226,7 @@ def test_critical_uses_the_existing_global_health_email_path(monkeypatch):
     monkeypatch.setattr(global_health, "run_routes_check", lambda *_args: successful)
     monkeypatch.setattr(global_health, "run_command_check", lambda *_args: next(command_results))
     monkeypatch.setattr(global_health, "run_sqlite_storage_health_check", lambda: critical)
+    monkeypatch.setattr(global_health, "run_ebay_selling_limits_freshness_check", lambda: successful)
     monkeypatch.setattr(
         global_health,
         "run_operational_events_check",
@@ -151,6 +256,7 @@ def test_operational_warning_uses_the_existing_daily_heartbeat(monkeypatch):
     monkeypatch.setattr(global_health, "run_routes_check", lambda *_args: successful)
     monkeypatch.setattr(global_health, "run_command_check", lambda *_args: next(command_results))
     monkeypatch.setattr(global_health, "run_sqlite_storage_health_check", lambda: successful)
+    monkeypatch.setattr(global_health, "run_ebay_selling_limits_freshness_check", lambda: successful)
     monkeypatch.setattr(global_health, "run_operational_events_check", lambda: warning)
     monkeypatch.setattr(global_health, "console", lambda *_args, **_kwargs: None)
     alerts = []
@@ -194,6 +300,25 @@ def test_recent_audit_error_and_overdue_retry_are_daily_warnings(tmp_path):
     assert (result.ok, result.severity) == (True, "WARNING")
     assert "audit events=1" in result.detail
     assert "overdue performance retries=1" in result.detail
+
+
+def test_recovered_supplier_scrape_audit_event_is_not_reported(tmp_path):
+    database = _operational_database(tmp_path)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "INSERT INTO ebayActivityEvents VALUES (1,'error','supplier_scrape_failed','42',?,'error')",
+            (NOW - 60,),
+        )
+        conn.execute(
+            "INSERT INTO supplierMonitorJobs VALUES (1,42,1,'catalog','succeeded',?,NULL)",
+            (NOW - 30,),
+        )
+    result = global_health.run_operational_events_check(database, now=NOW)
+    assert (result.ok, result.severity, result.detail) == (
+        True,
+        "OK",
+        "no active operational errors",
+    )
 
 
 def test_only_truly_stalled_advertising_reports_are_warnings(tmp_path):

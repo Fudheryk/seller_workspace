@@ -46,6 +46,7 @@ from projects.seller_workspace.services.ebay.listing_economics import (
     get_marketplace_profit_settings,
     get_shop_profit_settings,
     minimum_selling_price,
+    normalize_percentage,
     save_listing_advertising_rate,
     shop_advertising_rate,
 )
@@ -374,6 +375,97 @@ def _apply_advertising_rate_compliance(
             if warnings is not None:
                 warnings.append(f"Listing {ebay_id}: taux publicitaire non réappliqué ({exc})")
     return calls
+
+
+def apply_listing_advertising_rate(
+    shop_id: int,
+    ebay_id: str,
+    *,
+    advertising_rate: object | None = None,
+    managed: bool = False,
+    automation: bool = False,
+    database=DATABASE,
+) -> dict:
+    """Apply one listing bid, either explicitly or from the shop policy."""
+
+    item_id = str(ebay_id or "").strip()
+    if shop_id <= 0 or not item_id.isdigit():
+        raise ListingContractError("shop_id and numeric eBay Item ID are required")
+    with connect_database(database) as conn:
+        row = conn.execute(
+            """SELECT marketplaceId, sku FROM ebayDiscoveredListings
+               WHERE shopId=? AND ebayId=? AND remoteState='active'""",
+            (int(shop_id), item_id),
+        ).fetchone()
+    if row is None:
+        raise ListingContractError("active listing not found")
+    marketplace_id, sku = str(row[0] or ""), str(row[1] or "")
+    if managed and automation:
+        raise ListingContractError("managed and automation modes are mutually exclusive")
+    if managed:
+        rate = shop_advertising_rate(shop_id, marketplace_id, database=database)
+        if rate is None:
+            raise ListingContractError("shop advertising rate is not configured")
+        source = "shop_settings"
+    else:
+        rate = normalize_percentage(
+            advertising_rate, "advertising rate", minimum=Decimal("2")
+        )
+        settings = get_marketplace_profit_settings(
+            shop_id, marketplace_id, fallback_to_shop=True, database=database
+        )
+        maximum_rate = (
+            settings.maximum_advertising_rate if settings is not None else Decimal("4")
+        )
+        if rate > maximum_rate:
+            raise ListingContractError(
+                f"advertising rate exceeds the {format(maximum_rate, 'f')}% marketplace guardrail"
+            )
+        source = "ads_automation" if automation else "listing_override"
+
+    connection = get_shop_connection(shop_id, database=str(database))
+    if connection is None or not connection.enabled or connection.update_mode not in {"api", "both"}:
+        raise ListingContractError("eBay API writes are not enabled for this shop")
+
+    from projects.seller_workspace.services.ebay.listing.marketing_client import (
+        EbayMarketingClient,
+        align_promoted_listing_rate,
+    )
+    from projects.seller_workspace.services.ebay.performance_collection import (
+        record_listing_observation,
+    )
+
+    def token_provider(force_refresh=False):
+        return get_valid_access_token(
+            shop_id, force_refresh=force_refresh, database=str(database)
+        )
+
+    formatted = format(rate, "f")
+    calls = align_promoted_listing_rate(
+        EbayMarketingClient(token_provider),
+        item_id,
+        marketplace_id,
+        formatted,
+        sku=sku,
+    )
+    save_listing_advertising_rate(
+        shop_id, item_id, formatted, source=source, database=database
+    )
+    record_listing_observation(
+        shop_id,
+        item_id,
+        {"ad_rate": formatted},
+        observed_at=int(time.time()),
+        source=source,
+        database=database,
+    )
+    return {
+        "ebayId": item_id,
+        "marketplaceId": marketplace_id,
+        "mode": "managed" if managed else ("automatic" if automation else "custom"),
+        "advertisingRate": formatted,
+        "calls": calls,
+    }
 
 
 def _compliance_due_listing_ids(

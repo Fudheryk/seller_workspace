@@ -275,11 +275,13 @@ CREATE INDEX IF NOT EXISTS idx_ebayProductDraftOwners_shop
 LISTING_PIPELINE_AUDIT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS ebayListingDraftSources (
     listingDraftId INTEGER PRIMARY KEY,
-    productDraftId INTEGER NOT NULL UNIQUE,
+    productDraftId INTEGER NOT NULL,
     created INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
     FOREIGN KEY (listingDraftId) REFERENCES ebayListingDrafts(id),
     FOREIGN KEY (productDraftId) REFERENCES ebayProductDrafts(id)
 );
+CREATE INDEX IF NOT EXISTS idx_ebayListingDraftSources_product
+    ON ebayListingDraftSources(productDraftId, listingDraftId);
 
 CREATE TABLE IF NOT EXISTS ebayLlmRuns (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -693,14 +695,64 @@ def initialize_listing_pipeline_audit_schema(
     database: str | Path = DATABASE,
     backup_dir: str | Path = "projects/seller_workspace/runtime/backups/ebay-listing-schema",
 ) -> SchemaChangeResult:
-    """Install source lineage and validated LLM-run audit tables."""
+    """Install lineage audit and migrate one product to multiple generations."""
 
-    return apply_listing_schema_change(
-        "008-listing-pipeline-audit",
-        LISTING_PIPELINE_AUDIT_SCHEMA,
-        database=database,
-        backup_dir=backup_dir,
-    )
+    database_path = Path(database)
+    database_path.parent.mkdir(parents=True, exist_ok=True)
+    with connect_database(database_path) as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ebayListingDraftSources'"
+        ).fetchone()
+    if not exists:
+        return apply_listing_schema_change(
+            "008-listing-pipeline-audit",
+            LISTING_PIPELINE_AUDIT_SCHEMA,
+            database=database_path,
+            backup_dir=backup_dir,
+        )
+    with connect_database(database_path) as conn:
+        product_unique = False
+        for index_row in conn.execute("PRAGMA index_list(ebayListingDraftSources)"):
+            if not int(index_row[2]):
+                continue
+            columns = [
+                str(row[2])
+                for row in conn.execute(f"PRAGMA index_info('{index_row[1]}')")
+            ]
+            if columns == ["productDraftId"]:
+                product_unique = True
+                break
+    if not product_unique:
+        with connect_database(database_path) as conn:
+            conn.executescript(LISTING_PIPELINE_AUDIT_SCHEMA)
+        return SchemaChangeResult("021-listing-lineage-generations", None)
+
+    backup_path = backup_sqlite_database(database_path, backup_dir)
+    with connect_database(database_path) as conn:
+        # Legacy compatibility views may still reference tables removed by a
+        # previous storage migration. SQLite otherwise refuses an unrelated
+        # DROP/RENAME while reparsing that already-invalid view.
+        conn.execute("PRAGMA legacy_alter_table = ON")
+        conn.executescript(
+            """
+            BEGIN IMMEDIATE;
+            CREATE TABLE ebayListingDraftSources_new (
+                listingDraftId INTEGER PRIMARY KEY,
+                productDraftId INTEGER NOT NULL,
+                created INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+                FOREIGN KEY (listingDraftId) REFERENCES ebayListingDrafts(id),
+                FOREIGN KEY (productDraftId) REFERENCES ebayProductDrafts(id)
+            );
+            INSERT INTO ebayListingDraftSources_new (listingDraftId, productDraftId, created)
+            SELECT listingDraftId, productDraftId, created FROM ebayListingDraftSources;
+            DROP TABLE ebayListingDraftSources;
+            ALTER TABLE ebayListingDraftSources_new RENAME TO ebayListingDraftSources;
+            CREATE INDEX idx_ebayListingDraftSources_product
+                ON ebayListingDraftSources(productDraftId, listingDraftId);
+            COMMIT;
+            """
+        )
+    return SchemaChangeResult("021-listing-lineage-generations", backup_path)
 
 
 def initialize_image_cache_schema(

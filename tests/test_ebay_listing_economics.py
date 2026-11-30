@@ -12,6 +12,7 @@ from projects.seller_workspace.services.ebay.listing_economics import (
     estimate_profit,
     advertising_rate_drift,
     get_listing_advertising_rates,
+    get_listing_advertising_settings,
     get_product_draft_advertising_rate,
     get_shop_profit_settings,
     minimum_selling_price,
@@ -50,6 +51,22 @@ def test_profit_settings_and_listing_advertising_override_are_persisted(tmp_path
     assert get_shop_profit_settings(1, database=database) == settings
     assert get_listing_advertising_rates(1, ["398339327597"], database=database) == {"398339327597": Decimal("4.5")}
     assert get_product_draft_advertising_rate(1, 12, database=database) == Decimal("3.5")
+
+
+def test_listing_advertising_settings_distinguish_managed_and_override(tmp_path):
+    database = tmp_path / "economics.db"
+    ensure_core_parent_tables(database, shop_ids=(1,))
+    save_listing_advertising_rate(
+        1, "111", "2", source="shop_settings", database=database
+    )
+    save_listing_advertising_rate(
+        1, "222", "3.5", source="listing_override", database=database
+    )
+
+    assert get_listing_advertising_settings(1, ["111", "222"], database=database) == {
+        "111": {"rate": Decimal("2.0"), "source": "shop_settings", "managed": True},
+        "222": {"rate": Decimal("3.5"), "source": "listing_override", "managed": False},
+    }
 
 
 @pytest.mark.parametrize(
@@ -132,4 +149,14 @@ def test_advertising_rate_drift_is_the_shop_setting_mismatch(tmp_path):
     assert advertising_rate_drift(1, database=database) == [("111", "EBAY_FR"), ("222", "")]
     save_listing_advertising_rate(1, "111", "2", database=database)
     save_listing_advertising_rate(1, "222", "2", database=database)
+    assert advertising_rate_drift(1, database=database) == []
+
+    save_listing_advertising_rate(
+        1, "111", "4", source="listing_override", database=database
+    )
+    assert advertising_rate_drift(1, database=database) == []
+
+    save_listing_advertising_rate(
+        1, "111", "3", source="ads_automation", database=database
+    )
     assert advertising_rate_drift(1, database=database) == []

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <title>Catégories de ventes · Seller Workspace</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='web_auth.css') }}">
+    {% include "web_ui_boot.html" %}
+  </head>
+  <body class="dashboard-page sales-categories-page" data-shop-id="{{ shop_id }}" data-shop-name="{{ shop_name }}">
+    <header class="app-header">
+      <a class="wordmark compact" href="{{ url_for('web_auth_api.dashboard_page') }}"><span class="shield" aria-hidden="true">◆</span><span>Seller Workspace</span></a>
+      <div class="account-actions"><span class="account-email">{{ user.email }}</span><button id="logoutButton" class="secondary-button" type="button">Log out</button></div>
+    </header>
+    <div class="workspace-shell">
+      <nav class="workspace-nav" aria-label="Main navigation">
+        <a href="{{ url_for('web_auth_api.shop_overview_page', shop_id=shop_id) }}">Overview</a>
+        <a href="{{ url_for('web_auth_api.listings_page', shop_id=shop_id) }}">Listings</a>
+        <a href="/shops/{{ shop_id }}/marketplaces/onbuy">OnBuy</a>
+        <a href="{{ url_for('web_auth_api.review_page', shop_id=shop_id) }}">Review</a>
+        <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}">Aspects</a>
+        <a href="{{ url_for('web_auth_api.performance_page', shop_id=shop_id) }}">Performance</a>
+        <a href="{{ url_for('web_auth_api.sales_page', shop_id=shop_id) }}">Sales</a>
+        <a href="{{ url_for('web_auth_api.sales_categories_page', shop_id=shop_id) }}" aria-current="page">Catégories</a>
+        <a href="{{ url_for('web_auth_api.alerts_page', shop_id=shop_id) }}">Alerte</a>
+        <a href="{{ url_for('web_auth_api.health_page', shop_id=shop_id) }}">Health</a>
+        <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}">Audit</a>
+        <a href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}">Settings</a>
+      </nav>
+      <main class="workspace-main sales-categories-main">
+        <div class="page-heading">
+          <div><h1>Catégories de ventes</h1><p id="salesCategoriesStatus">Chargement de l’analyse…</p></div>
+          <button id="refreshSalesCategories" class="secondary-button" type="button" data-local-action>Actualiser</button>
+        </div>
+
+        <section class="sales-filter-card" aria-label="Filtres de l’analyse">
+          <label><span>Shop</span><select id="salesCategoriesShop">{% for shop in shops %}<option value="{{ shop.shop_id }}"{% if shop.shop_id == shop_id %} selected{% endif %}>Shop #{{ shop.shop_id }}{% if shop.name %} · {{ shop.name }}{% endif %}</option>{% endfor %}</select></label>
+          <label><span>Plateforme</span><select id="salesCategoriesMarketplace"><option value="">Toutes les plateformes</option></select></label>
+          <label><span>Période de vente</span><select id="salesCategoriesDays"><option value="30">30 derniers jours</option><option value="60">60 derniers jours</option><option value="90" selected>90 derniers jours</option><option value="180">180 derniers jours</option><option value="365">365 derniers jours</option></select></label>
+        </section>
+
+        <section id="salesCategoriesSummary" class="sales-summary-grid" aria-label="Résumé de l’analyse"></section>
+
+        <section class="category-analysis-card" aria-labelledby="categoryAnalysisTitle">
+          <div class="category-analysis-lead">
+            <h2 id="categoryAnalysisTitle">Lecture de la période</h2>
+            <strong id="categoryAnalysisHeadline"></strong>
+            <p id="categoryAnalysisIntro" class="muted-copy"></p>
+          </div>
+          <div class="category-analysis-body">
+            <div><h3>Ce qui ressort</h3><ul id="categoryAnalysisHighlights"></ul></div>
+            <div class="category-watch"><h3>À surveiller</h3><p id="categoryAnalysisWatch"></p></div>
+            <p id="categoryAnalysisCatalog"></p>
+            <p id="categoryAnalysisConclusion" class="category-analysis-conclusion"></p>
+          </div>
+        </section>
+
+        <section class="category-advice-card" aria-labelledby="categoryAdviceTitle">
+          <div class="sales-table-heading"><div><h2 id="categoryAdviceTitle">Top des catégories à renforcer</h2><p class="muted-copy">Le classement exige au moins cinq ventes afin de limiter les faux signaux.</p></div></div>
+          <div id="categoryRecommendations" class="category-recommendations"></div>
+          <div id="categoryExploratory" class="category-exploratory" hidden></div>
+        </section>
+
+        <section class="sales-table-card" aria-labelledby="salesCategoriesTableTitle">
+          <div class="sales-table-heading"><div><h2 id="salesCategoriesTableTitle">Ventes comparées à l’exposition</h2><p id="salesCategoriesMeta" class="muted-copy"></p></div></div>
+          <div class="table-scroll">
+            <table class="sales-categories-table">
+              <thead><tr><th>Catégorie</th><th>Ventes retenues</th><th>Part des ventes</th><th>Annonces actives</th><th>Exposées en moyenne</th><th>Part de l’exposition</th><th>Indice</th><th>Conseil</th></tr></thead>
+              <tbody id="salesCategoriesRows"></tbody>
+            </table>
+          </div>
+          <p id="salesCategoriesEmpty" class="empty-state" hidden>Aucune donnée exploitable pour cette période.</p>
+        </section>
+
+        <details class="category-method-card">
+          <summary>Méthode de catégorisation et de calcul</summary>
+          <div>
+            <p>La sous-catégorie est extraite de l’URL fournisseur, puis rattachée à la famille du fil d’Ariane VEVOR. Les correspondances sont mises en cache ; les anciennes catégories utilisent une table de migration explicite.</p>
+            <p>L’indice vaut <strong>part des ventes ÷ part des jours-annonces exposés</strong>. 1× est proportionnel, plus de 1× surperforme et moins de 1× sous-performe. Les annulations et remboursements intégraux sont exclus.</p>
+            <p id="salesCategoriesMethodMeta" class="muted-copy"></p>
+          </div>
+        </details>
+        <p id="salesCategoriesError" class="form-error" hidden></p>
+      </main>
+    </div>
+    {% include "web_ui_scripts.html" %}
+    <script src="{{ url_for('static', filename='web_sales_categories.js') }}" defer></script>
+  </body>
+</html>

@@ -176,3 +176,42 @@ def test_location_requires_complete_address_and_iso_country():
         locations.build_marketplace_item_location(
             7, "EBAY_DE", input_address(country="Germany")
         )
+
+
+def test_same_owner_fr_template_is_copied_with_a_new_account_key(tmp_path):
+    path = database(tmp_path)
+    with sqlite3.connect(path) as conn:
+        conn.executescript("""
+            INSERT INTO shops VALUES (2);
+            INSERT INTO ebayAccounts (
+                id, environment, identityHash, refreshTokenEncrypted, scopes
+            ) VALUES (8, 'production', 'target-hash', 'token', 'scope');
+            INSERT INTO shopEbayAccounts (
+                shopId, ebayAccountId, marketplaceId, siteId, enabled, updateMode,
+                maxUpdatesPerRun, maxPriceChangePercent, allowZeroQuantity
+            ) VALUES (2, 8, 'EBAY_FR', 71, 0, 'dry_run', 1, 20, 0);
+            CREATE TABLE webUserShops (
+                userId INTEGER NOT NULL, shopId INTEGER NOT NULL,
+                PRIMARY KEY(userId, shopId)
+            );
+            INSERT INTO webUserShops VALUES (1, 1), (1, 2);
+        """)
+    locations.configure_marketplace_item_location(
+        1, "EBAY_FR", input_address(), database=path,
+        client=InventoryClient(), now=100,
+    )
+    client = InventoryClient()
+
+    copied = locations.configure_marketplace_item_location_from_shared_template(
+        2, "EBAY_FR", database=path, client=client, now=200,
+    )
+
+    assert copied is not None
+    assert copied.ebay_account_id == 8
+    assert copied.merchant_location_key == "w3line_8_ebay_fr"
+    assert copied.address_line1 == "1 rue Test"
+    assert copied.last_synced_at == 200
+    assert client.calls[1][0] == "create"
+    assert locations.configure_marketplace_item_location_from_shared_template(
+        2, "EBAY_FR", database=path, client=client, now=300,
+    ) is None

@@ -5,6 +5,7 @@ from projects.seller_workspace.services.ebay.listing_routes import (
     get_listing_routes,
     initialize_ebay_listing_routes_schema,
     save_inventory_listing_route,
+    save_trading_listing_route,
 )
 
 
@@ -59,3 +60,44 @@ def test_inventory_route_can_replace_a_trading_route(tmp_path):
     )
     route = get_listing_routes(1, ["123"], database=database)["123"]
     assert (route.api_model, route.offer_id, route.sku) == ("inventory", "offer", "sku")
+
+
+def test_trading_route_is_idempotent_and_never_downgrades_inventory(tmp_path):
+    database = tmp_path / "route.db"
+    save_trading_listing_route(
+        EbayListingRoute(15, "377673779312", 3, "EBAY_FR", "trading"),
+        database=database,
+    )
+    save_inventory_listing_route(
+        EbayListingRoute(
+            15, "377673779312", 3, "EBAY_FR", "inventory", "offer", "sku"
+        ),
+        database=database,
+    )
+    save_trading_listing_route(
+        EbayListingRoute(15, "377673779312", 3, "EBAY_DE", "trading"),
+        database=database,
+    )
+    route = get_listing_routes(15, ["377673779312"], database=database)["377673779312"]
+    assert (route.api_model, route.marketplace_id, route.offer_id, route.sku) == (
+        "inventory",
+        "EBAY_FR",
+        "offer",
+        "sku",
+    )
+
+
+def test_trading_route_remembers_confirmed_remote_sku(tmp_path):
+    database = tmp_path / "routes.db"
+    save_trading_listing_route(
+        EbayListingRoute(
+            15, "377673779312", 3, "EBAY_FR", "trading", sku="SW-ABC"
+        ),
+        database=database,
+    )
+
+    stored = get_listing_routes(
+        15, ["377673779312"], database=database
+    )["377673779312"]
+    assert stored.api_model == "trading"
+    assert stored.sku == "SW-ABC"

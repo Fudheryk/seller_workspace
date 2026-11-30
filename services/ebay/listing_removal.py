@@ -16,6 +16,7 @@ from projects.seller_workspace.services.ebay.inventory_client import EbayInvento
 from projects.seller_workspace.services.ebay.listing.models import ListingContractError
 from projects.seller_workspace.services.ebay.listing_history import archive_listing
 from projects.seller_workspace.services.ebay.listing_routes import get_listing_routes
+from projects.seller_workspace.services.ebay.listing_series import mark_listing_series_ended
 from projects.seller_workspace.services.ebay.service import get_ebay_marketplace_site_id
 
 ENDING_REASON_TO_EBAY = {
@@ -49,12 +50,27 @@ class ListingRemovalResult:
         }
 
 
+def validate_bulk_removal_confirmations(item_ids, confirmations: object) -> None:
+    """Require three explicit acknowledgements bound to the selected count."""
+
+    values = list(dict.fromkeys(str(value).strip() for value in item_ids))
+    steps = confirmations if isinstance(confirmations, dict) else {}
+    if steps.get("selectionReviewed") is not True:
+        raise ListingContractError("confirmation 1/3: review the exact eBay Item ID selection")
+    if steps.get("permanentRemovalAccepted") is not True:
+        raise ListingContractError("confirmation 2/3: accept that the eBay removal is permanent")
+    expected_phrase = f"DELETE {len(values)}"
+    if steps.get("phrase") != expected_phrase:
+        raise ListingContractError(f"confirmation 3/3: type {expected_phrase} exactly")
+
+
 def remove_shop_listings(
     shop_id: int,
     item_ids,
     reason: str,
     *,
     operator_comment: str = "",
+    confirmations: object = None,
     database: str | Path = DATABASE,
 ) -> ListingRemovalResult:
     """End selected active listings through their authoritative API model."""
@@ -62,6 +78,7 @@ def remove_shop_listings(
     values = list(dict.fromkeys(str(value).strip() for value in item_ids))
     if not values or len(values) > MAX_BULK_REMOVALS or any(not value.isdigit() for value in values):
         raise ListingContractError("select between 1 and 50 numeric eBay Item IDs")
+    validate_bulk_removal_confirmations(values, confirmations)
     if reason not in ENDING_REASONS:
         raise ListingContractError("unsupported eBay listing ending reason")
     comment = str(operator_comment or "").strip()
@@ -212,6 +229,12 @@ def _record_local_removals(
             }.get(reason, reason),
             occurred_at=end_evidence["endAt"],
             details=history_details,
+            database=database,
+        )
+        mark_listing_series_ended(
+            shop_id,
+            item_id,
+            ended_at=end_evidence["endAt"],
             database=database,
         )
         cleanup = purge_ended_listing_references(shop_id, item_id, database=database)

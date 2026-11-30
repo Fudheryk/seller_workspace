@@ -1,5 +1,9 @@
 # Extension Chrome de capture eBay
 
+Le document [EBAY_LISTING_CAPTURE_WORKFLOW.md](EBAY_LISTING_CAPTURE_WORKFLOW.md)
+décrit l'état courant du workflow automatisé, ses limites, ses reprises et
+l'historique des changements.
+
 ## Parcours NO API : import Seller Hub
 
 Quand le shop est enrole en `manual_csv`, l'extension n'utilise pas OAuth et ne
@@ -157,12 +161,13 @@ utiliser son `productDraftId` dans l'assistant.
      (stock ≥ 1) ;
    - **Publication immediate**: la quantite initiale provient de
      `shopParameters.defaultQuantity`, le rattachement utilise `Suiveur` et le
-     lien final ouvre la fiche publique.
+   lien final ouvre la fiche publique.
    Cocher **Afficher l'item apres publication** pour ouvrir automatiquement ce
-   lien apres la reponse eBay. **Activer la campagne générale** (cochee par
-   defaut) inscrit l'annonce au tarif publicitaire. **Confirmer automatiquement
-   si les frais sont à 0** publie sans second clic lorsque `getListingFees`
-   renvoie un total nul. Choisir le **modèle de description** : **Aucun**
+   lien apres la reponse eBay, y compris pour chaque item d'une file bulk.
+   La campagne générale est appliquée automatiquement selon la policy
+   publicitaire du shop; elle n'est pas désactivable depuis l'extension. Un
+   total nul renvoyé par `getListingFees` est toujours confirmé
+   automatiquement. Choisir le **modèle de description** : **Aucun**
    (défaut, description factuelle épurée), **Récit visuel** (texte d'envie
    intercalé avec les photos), **Visuel d'accroche** (grande photo puis
    arguments) ou **Vitrine photo** (bandeau puis texte). Si un modèle visuel
@@ -173,7 +178,7 @@ utiliser son `productDraftId` dans l'assistant.
 9. Le mode developpeur est desactive par defaut. S'il est coche, aucun appel
    eBay n'est fait apres le brouillon interne (suite en CLI). Decoche, la
    capture enchaine jusqu'a l'estimation des frais; un second bouton confirme
-   la publication, sauf auto-confirmation à frais nuls.
+   la publication, sauf lorsque les frais nuls sont confirmés automatiquement.
 10. Cliquer **Capturer la fiche**. **Réinitialiser** vide le workflow, les JSON
    et le type de produit (reprérempli depuis la page), sans toucher aux options
    de publication. Après une publication réussie, le même RAZ est automatique.
@@ -203,12 +208,13 @@ d'être embarqué en iframe (`X-Frame-Options: SAMEORIGIN`, cookies de session
 absents hors origine). L'extension ouvre donc ChatGPT au premier plan et
 réutilise le même chat temporaire pendant tout le traitement d'un item, y
 compris les corrections JSON, champs requis et raffinements de catégorie. Un
-JSON seulement mal formé reçoit la consigne `Renvoie ce JSON valide :` suivie
-du JSON rejeté. L'onglet reste disponible jusqu'au passage à l'item suivant
-afin de préserver l'historique. Si ChatGPT demande une connexion ou si les
-sélecteurs DOM ont changé, le prompt reste disponible pour un collage manuel.
-Ce pont web sert au test ponctuel des prompts; il ne remplace pas l'API OpenAI /
-structured output en production.
+JSON mal formé déclenche jusqu'à cinq tentatives au total, puis une seule
+actualisation de l'onglet et une nouvelle série de cinq tentatives. L'opérateur
+peut à tout moment coller un JSON valide dans les zones catégorie ou champs;
+ce collage devient prioritaire sur la réponse automatique en cours. L'onglet
+reste disponible jusqu'au passage à l'item suivant afin de préserver
+l'historique. Ce pont web sert au test ponctuel des prompts; il ne remplace pas
+l'API OpenAI / structured output en production.
 
 Le serveur valide la categorie avant de produire le second prompt, puis execute
 le Validator Python avant de persister `NEEDS_REVIEW`. L'extension n'extrait le
@@ -221,12 +227,13 @@ auditees en SQLite comme runs `manual-chat`.
 
 Le prompt catégorie expose jusqu'à 20 catégories feuilles, dans l'ordre de
 pertinence renvoyé par eBay. Les requêtes `refined_query` déjà tentées sont
-mémorisées sans répéter l'appel Taxonomy correspondant. Une requête identique
-est explicitement rejetée et trois raffinements distincts au maximum sont
-autorisés avant de demander une sélection manuelle. Pour une régénération, la
-catégorie actuelle de l'annonce eBay est toujours épinglée en première position
-à chaque recherche : elle est conservée si elle reste compatible, sans empêcher
-une recatégorisation justifiée.
+mémorisées sans répéter l'appel Taxonomy correspondant. Les cinq premières
+réponses explorent si possible des requêtes et propositions différentes. Après
+la cinquième réponse, un sixième et dernier prompt impose de choisir la catégorie
+la plus proche parmi les propositions déjà vues, avec `refined_query: null`.
+Pour une régénération, la catégorie actuelle de l'annonce eBay est toujours
+épinglée en première position à chaque recherche : elle est conservée si elle
+reste compatible, sans empêcher une recatégorisation justifiée.
 
 En mode developpeur, le message final rappelle la sequence `show`,
 `accept/correct`, `dry-run`, `submit`. En mode direct, la premiere action
@@ -239,19 +246,18 @@ navigateur : le popup se ferme lors de la bascule vers ChatGPT, donc `confirm()`
 n'apparaitrait plus. L'estimation des frais est relancee a la reouverture du
 popup (le service worker ne peut pas la terminer une fois ChatGPT et le popup
 fermes). Pendant la validation, le bouton reste visible mais inactif
-(« En attente de l'estimation eBay… ») puis s'active. Si **Confirmer
-automatiquement si les frais sont à 0** est coche et que le total eBay est
-nul, la confirmation part sans second clic. En **Validation requise**,
+(« En attente de l'estimation eBay… ») puis s'active. Si le total eBay est nul,
+la confirmation part automatiquement sans second clic. En **Validation requise**,
 il publie avec `availableQuantity=0`, lie le listing avec `Validation req.` et
 propose l'URL eBay `mode=ReviseItem`. En **Publication immediate**, l'Inventory
 Item et l'Offer utilisent des la preparation le
 `shopParameters.defaultQuantity` de la BDD, puis le listing est lie avec le
 stock `Suiveur`; l'URL proposee est sa page publique. Le mode et la quantite
 sont inclus dans l'estimation persistee: ils ne peuvent pas etre modifies entre
-l'estimation des frais et la confirmation. Si **Activer la campagne générale**
-est coche, l'annonce est ensuite inscrite dans `Campagne générale
-<marketplace>` via la Marketing API (`create_ads_by_inventory_reference`
-puis, si besoin, `createAd` par listingId) au tarif publicitaire choisi.
+l'estimation des frais et la confirmation. L'annonce est ensuite inscrite
+automatiquement dans `Campagne générale <marketplace>` via la Marketing API
+(`create_ads_by_inventory_reference` puis, si besoin, `createAd` par listingId)
+au tarif publicitaire défini par la policy du shop, actuellement 2 %.
 C'est cet appel qui active le toggle Basis, sauf listing à stock
 nul (voir mode Validation requise). Les champs
 de capture (type de produit, JSON, workflow) sont ensuite vidés; les

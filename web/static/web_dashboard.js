@@ -24,7 +24,7 @@ addShopForm.addEventListener("submit", async (event) => {
   submit.disabled = true;
   addShopError.hidden = true;
   try {
-    const response = await fetch("/api/shops", {
+    const response = await fetch("/api/shops/create", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
@@ -34,7 +34,9 @@ addShopForm.addEventListener("submit", async (event) => {
       }),
     });
     const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.error || "Unable to create the shop");
+    if (!response.ok) {
+      throw new Error(payload.error || `Unable to create the shop (HTTP ${response.status})`);
+    }
     createdShop = payload;
     document.querySelector("#createdShopId").textContent = String(payload.shopId);
     document.querySelector("#createdShopToken").textContent = payload.shopToken;

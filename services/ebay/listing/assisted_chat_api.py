@@ -1,6 +1,7 @@
 from __future__ import annotations
 from projects.seller_workspace.core.database import connect_database
 
+import copy
 import json
 import hashlib
 from dataclasses import asdict
@@ -47,6 +48,7 @@ from projects.seller_workspace.services.ebay.listing.models import (
     CategoryCandidate,
     CategoryResolutionRequest,
     ListingContractError,
+    parse_prepared_listing_draft,
     parse_category_resolution,
 )
 from projects.seller_workspace.services.ebay.listing.repository import (
@@ -55,7 +57,12 @@ from projects.seller_workspace.services.ebay.listing.repository import (
     get_listing_draft_product_id,
     get_product_source,
     product_draft_belongs_to_shop,
+    record_draft_review,
     record_llm_run,
+)
+from projects.seller_workspace.services.ebay.listing.review import (
+    DraftReviewFeedback,
+    build_draft_review_feedback,
 )
 from projects.seller_workspace.services.ebay.listing.aspect_completion import MissingRequiredAspectsError
 from projects.seller_workspace.services.ebay.listing.product_identifiers import (
@@ -78,6 +85,7 @@ from projects.seller_workspace.services.ebay.listing.workflow import (
     build_persisted_listing_request,
     prepare_persisted_listing_draft,
     prepare_regenerated_listing_draft,
+    prepare_title_only_regenerated_listing_draft,
 )
 from projects.seller_workspace.services.ebay.listing_economics import shop_advertising_rate
 from projects.seller_workspace.services.ebay.llm.mock_provider import ManualChatListingLlmProvider
@@ -105,7 +113,9 @@ from projects.seller_workspace.services.ebay.taxonomy.rejection_memory import Ta
 from projects.seller_workspace.services.ebay.taxonomy.resolver import LazyTaxonomyResolver, normalize_taxonomy_query
 
 CHATGPT_TEMPORARY_URL = "https://chatgpt.com/?temporary-chat=true"
-MAX_CATEGORY_REFINEMENTS = 3
+MAX_CATEGORY_REFINEMENTS = 6
+FINAL_CATEGORY_DECISION_AFTER = 5
+MAX_CATEGORY_CANDIDATE_HISTORY = 120
 
 assisted_chat_api = Blueprint("ebay_listing_assisted_chat", __name__)
 
@@ -262,6 +272,94 @@ def _taxonomy_query_history(payload: dict) -> tuple[str, ...]:
         if normalize_taxonomy_query(normalized) not in {normalize_taxonomy_query(item) for item in history}:
             history.append(normalized)
     return tuple(history)
+
+
+def _category_response_count(payload: dict) -> int:
+    raw = payload.get("categoryResponseCount", 0)
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        raise ListingContractError("categoryResponseCount must be a non-negative integer")
+    return min(raw, FINAL_CATEGORY_DECISION_AFTER + 1)
+
+
+def _category_candidate_history(payload: dict) -> tuple[CategoryCandidate, ...]:
+    raw = payload.get("categoryCandidateHistory")
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or len(raw) > MAX_CATEGORY_CANDIDATE_HISTORY:
+        raise ListingContractError(
+            f"categoryCandidateHistory must contain at most {MAX_CATEGORY_CANDIDATE_HISTORY} candidates"
+        )
+    candidates = []
+    seen = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ListingContractError("categoryCandidateHistory entries must be objects")
+        category_id = str(item.get("category_id") or "").strip()
+        name = str(item.get("name") or "").strip()
+        path = item.get("path")
+        if not category_id or not name or not isinstance(path, list):
+            raise ListingContractError("categoryCandidateHistory entries require category_id, name and path")
+        if category_id in seen:
+            continue
+        normalized_path = tuple(str(value).strip() for value in path if str(value).strip())
+        candidates.append(CategoryCandidate(category_id, name[:350], normalized_path, True))
+        seen.add(category_id)
+    return tuple(candidates)
+
+
+def _candidate_payload(candidates) -> list[dict]:
+    return [
+        {
+            "category_id": candidate.category_id,
+            "name": candidate.name,
+            "path": list(candidate.path),
+        }
+        for candidate in candidates
+    ]
+
+
+def _with_candidate_history(
+    request: CategoryResolutionRequest,
+    history: tuple[CategoryCandidate, ...],
+) -> CategoryResolutionRequest:
+    if not history:
+        return request
+    merged = []
+    seen = set()
+    for candidate in (*history, *request.candidates):
+        if candidate.category_id in seen:
+            continue
+        merged.append(candidate)
+        seen.add(candidate.category_id)
+    return CategoryResolutionRequest(request.marketplace_id, request.source, tuple(merged))
+
+
+def _prefer_unseen_candidates(
+    request: CategoryResolutionRequest,
+    history: tuple[CategoryCandidate, ...],
+) -> CategoryResolutionRequest:
+    seen = {candidate.category_id for candidate in history}
+    unseen = tuple(candidate for candidate in request.candidates if candidate.category_id not in seen)
+    if not unseen:
+        return request
+    return CategoryResolutionRequest(request.marketplace_id, request.source, unseen)
+
+
+def _closest_fallback_enabled(payload: dict, response_count: int) -> bool:
+    return (
+        payload.get("categoryDecisionMode") == "closest_fallback"
+        and response_count >= FINAL_CATEGORY_DECISION_AFTER + 1
+    )
+
+
+def _normalize_closest_fallback(raw_category: dict, enabled: bool) -> dict:
+    if not enabled:
+        return raw_category
+    return {
+        **raw_category,
+        "reason": "Closest available category selected after exhaustive taxonomy search.",
+        "refined_query": None,
+    }
 
 
 def _category_request(
@@ -558,6 +656,9 @@ def _category_refinement_response(
     taxonomy_query_history: tuple[str, ...] = (),
     pinned_category: CategoryCandidate | None = None,
     category_request: CategoryResolutionRequest | None = None,
+    category_response_count: int = 0,
+    candidate_history: tuple[CategoryCandidate, ...] = (),
+    closest_fallback: bool = False,
 ):
     if not isinstance(raw_category, dict):
         return None
@@ -573,11 +674,12 @@ def _category_refinement_response(
             taxonomy_query_history,
             pinned_category,
         )
+        original = _with_candidate_history(original, candidate_history)
         current_query = (taxonomy_query or original.source.title).strip()
         selected = raw_category.get("selected_category_id")
         candidate_ids = {candidate.category_id for candidate in original.candidates}
         if isinstance(selected, str) and selected.strip() in candidate_ids:
-            if memory.get_rejection(marketplace_id, current_query) is None:
+            if not closest_fallback and memory.get_rejection(marketplace_id, current_query) is None:
                 memory.record_acceptance(marketplace_id, current_query)
             return None
         # Recover automatically when the model refuses to copy a candidate ID.
@@ -602,7 +704,11 @@ def _category_refinement_response(
     )
     normalized_refined_query = normalize_taxonomy_query(refined_query)
     repeated_query = normalized_refined_query in attempted_queries
-    if not repeated_query and len(taxonomy_query_history) >= MAX_CATEGORY_REFINEMENTS:
+    if (
+        not repeated_query
+        and len(taxonomy_query_history) >= MAX_CATEGORY_REFINEMENTS
+        and category_response_count < FINAL_CATEGORY_DECISION_AFTER
+    ):
         return _error(
             "eBay category refinement limit reached; select a candidate manually",
             422,
@@ -620,6 +726,7 @@ def _category_refinement_response(
         taxonomy_query_history,
         pinned_category,
     )
+    original = _with_candidate_history(original, candidate_history)
     current_query = (taxonomy_query or original.source.title).strip()
     if explicit_refinement:
         memory.record_rejection(
@@ -629,6 +736,33 @@ def _category_refinement_response(
             source_type=original.source.source_type,
             source_id=original.source.source_id,
             product_draft_id=product_draft_id,
+        )
+    if category_response_count >= FINAL_CATEGORY_DECISION_AFTER:
+        final_request = _with_candidate_history(original, candidate_history)
+        prompt = (
+            "FINAL CATEGORY DECISION. Five category responses have already explored "
+            "the eBay taxonomy. The exploration is finished: do not request another "
+            "taxonomy search. Select the closest semantically relevant leaf from the "
+            "deduplicated candidates below, even when none is perfect. Set refined_query "
+            "to null. Prefer the candidate whose meaning and path best match the actual "
+            "product family. Return strict RFC 8259 JSON only. Keep reason concise and "
+            "avoid nonessential quotes, backslashes, line breaks, control characters, "
+            "or decorative symbols inside strings. Evidence must remain a short verbatim "
+            "source excerpt and any required JSON-sensitive character must be escaped.\n\n"
+            + render_chat_prompt(category_prompt_contract(final_request))
+        )
+        return _error(
+            "eBay taxonomy exploration complete; select the closest category",
+            422,
+            {
+                "code": "category_final_selection_required",
+                "correctionKind": "category",
+                "correctionPrompt": prompt,
+                "replaceOriginalPrompt": True,
+                "categoryDecisionMode": "closest_fallback",
+                "categoryCandidates": _candidate_payload(final_request.candidates),
+                "attemptedQueries": list(attempted_queries),
+            },
         )
     historical_rejection = memory.get_rejection(marketplace_id, refined_query)
     if historical_rejection is not None:
@@ -688,8 +822,9 @@ def _category_refinement_response(
         taxonomy_query_history,
         pinned_category,
     )
+    prompt_request = _prefer_unseen_candidates(category_request, candidate_history)
     prompt = _render_category_prompt(
-        category_request,
+        prompt_request,
         pinned_category,
         current_query=effective_query,
     )
@@ -710,7 +845,8 @@ def _category_refinement_response(
             "correctionPrompt": prompt,
             "replaceOriginalPrompt": True,
             "refinedQuery": effective_query,
-            "candidateCount": len(category_request.candidates),
+            "candidateCount": len(prompt_request.candidates),
+            "categoryCandidates": _candidate_payload(prompt_request.candidates),
             "repeatedQuery": repeated_query,
             "attemptedQueries": list(attempted_queries),
         },
@@ -772,6 +908,7 @@ def category_prompt():
                     "prompt": prompt,
                     "chatUrl": CHATGPT_TEMPORARY_URL,
                     "candidateCount": len(category_request.candidates),
+                    "categoryCandidates": _candidate_payload(category_request.candidates),
                     "pinnedCurrentCategoryId": (pinned_category.category_id if pinned_category else None),
                     "rememberedCategoryId": (remembered_category.category_id if remembered_category else None),
                     "browseCategoryQuery": (browse_discovery.query if browse_discovery else None),
@@ -809,6 +946,9 @@ def listing_prompt():
     try:
         payload, _, product_draft_id, marketplace_id, taxonomy_query = _authenticated_request_payload()
         query_history = _taxonomy_query_history(payload)
+        response_count = _category_response_count(payload)
+        candidate_history = _category_candidate_history(payload)
+        closest_fallback = _closest_fallback_enabled(payload, response_count)
         regenerate_ebay_id = str(payload.get("regenerateEbayId") or "").strip()
         if regenerate_ebay_id:
             regenerable = resolve_listing_for_regeneration(payload["shopId"], regenerate_ebay_id, database=_database())
@@ -823,9 +963,11 @@ def listing_prompt():
                 query_history,
                 pinned_category,
             )
+            category_request = _with_candidate_history(category_request, candidate_history)
             if is_heater_product(category_request.source):
                 pinned_category = None
             raw_category = _apply_server_category_policy(raw_category, category_request)
+            raw_category = _normalize_closest_fallback(raw_category, closest_fallback)
             refinement = _category_refinement_response(
                 raw_category,
                 product_draft_id,
@@ -834,16 +976,20 @@ def listing_prompt():
                 query_history,
                 pinned_category,
                 category_request,
+                response_count,
+                candidate_history,
+                closest_fallback,
             )
             if refinement is not None:
                 return refinement
             category = parse_category_resolution(raw_category)
             validate_category_resolution(category_request, category)
-            _remember_category_acceptance(
-                category_request,
-                category.selected_category_id,
-                taxonomy_query,
-            )
+            if not closest_fallback:
+                _remember_category_acceptance(
+                    category_request,
+                    category.selected_category_id,
+                    taxonomy_query,
+                )
             listing_request = build_regeneration_listing_request(
                 product_draft_id,
                 regenerable,
@@ -879,6 +1025,7 @@ def listing_prompt():
         raw_category = payload.get("categoryResponse")
         if not isinstance(raw_category, dict):
             raise ListingContractError("categoryResponse must be a JSON object")
+        raw_category = _normalize_closest_fallback(raw_category, closest_fallback)
         category_request = None
         browse_discovery = None
         # A refinement response is bounded before doing another Taxonomy lookup.
@@ -892,7 +1039,9 @@ def listing_prompt():
                 query_history,
             )
         if category_request is not None:
+            category_request = _with_candidate_history(category_request, candidate_history)
             raw_category = _apply_server_category_policy(raw_category, category_request)
+            raw_category = _normalize_closest_fallback(raw_category, closest_fallback)
         refinement = _category_refinement_response(
             raw_category,
             product_draft_id,
@@ -900,6 +1049,9 @@ def listing_prompt():
             taxonomy_query,
             query_history,
             category_request=category_request,
+            category_response_count=response_count,
+            candidate_history=candidate_history,
+            closest_fallback=closest_fallback,
         )
         if refinement is not None:
             return refinement
@@ -910,13 +1062,16 @@ def listing_prompt():
                 taxonomy_query,
                 query_history,
             )
+            category_request = _with_candidate_history(category_request, candidate_history)
+            raw_category = _normalize_closest_fallback(raw_category, closest_fallback)
         category = parse_category_resolution(raw_category)
         validate_category_resolution(category_request, category)
-        _remember_category_acceptance(
-            category_request,
-            category.selected_category_id,
-            taxonomy_query or (browse_discovery.query if browse_discovery else None),
-        )
+        if not closest_fallback:
+            _remember_category_acceptance(
+                category_request,
+                category.selected_category_id,
+                taxonomy_query or (browse_discovery.query if browse_discovery else None),
+            )
         listing_request = build_persisted_listing_request(
             category_request,
             category,
@@ -956,6 +1111,136 @@ def listing_prompt():
         return _error(str(exc), 502)
 
 
+def _title_only_regeneration(payload: dict) -> bool:
+    options = payload.get("regenerationOptions")
+    return bool(
+        isinstance(options, dict)
+        and options.get("optimizeTitle") is True
+        and options.get("reevaluateCategory") is not True
+        and options.get("regenerateDescription") is not True
+    )
+
+
+def _title_only_contract_error(exc: ListingContractError, previous_json: object):
+    previous = previous_json if isinstance(previous_json, dict) else {}
+    prompt = (
+        "The title-only JSON was rejected. Fix it without changing the product facts.\n"
+        f"Issue: {exc}\n"
+        f"Previous JSON: {json.dumps(previous, ensure_ascii=False)}\n"
+        'Return exactly one RFC 8259 JSON object on one line: {"title":"..."}. '
+        "The title must be non-empty and contain at most 80 characters."
+    )
+    return _error(
+        str(exc),
+        422,
+        {
+            "issues": [{"code": "contract_error", "field": "title", "message": str(exc)}],
+            "correctionKind": "listing",
+            "correctionPrompt": prompt,
+        },
+    )
+
+
+def _accept_title_only_extension_draft(draft_id: int, shop_id: int):
+    """Accept the minimal title contract without parsing full listing content."""
+
+    stored = get_listing_draft(draft_id, database=_database())
+    if stored is None or stored.shop_id != shop_id:
+        raise PermissionError("listing draft does not belong to this shop")
+    if stored.status == "VALIDATED_DRAFT":
+        return stored
+    if stored.status not in {"NEEDS_REVIEW", "NEEDS_REVALIDATION"}:
+        raise ListingContractError(
+            f"listing draft {draft_id} cannot be submitted from status {stored.status}"
+        )
+    if not stored.target_ebay_id:
+        raise ListingContractError("title-only validation requires a target eBay listing")
+    snapshot = copy.deepcopy(stored.current_snapshot)
+    proposal = snapshot.get("proposal") if isinstance(snapshot.get("proposal"), dict) else {}
+    title = str(proposal.get("title") or "").strip()
+    if not title or len(title) > 80:
+        raise ListingContractError("title must contain between 1 and 80 characters")
+    feedback = DraftReviewFeedback(
+        decision="ACCEPT",
+        reviewer=f"extension-shop-{shop_id}",
+        comment="Title-only regeneration; current category, aspects, description and media preserved",
+        resulting_status="VALIDATED_DRAFT",
+        proposed_snapshot=snapshot,
+        final_snapshot=snapshot,
+        changes=(),
+    )
+    record_draft_review(draft_id, feedback, database=_database())
+    accepted = get_listing_draft(draft_id, database=_database())
+    if accepted is None or accepted.status != "VALIDATED_DRAFT":
+        raise ListingContractError("unable to validate the title-only draft")
+    return accepted
+
+
+@assisted_chat_api.route(
+    "/api/ebay/listing-assistant/title-prompt",
+    methods=["POST"],
+    provide_automatic_options=False,
+)
+def title_prompt():
+    """Return the lightweight title contract without Taxonomy or aspect work."""
+
+    try:
+        payload, shop_id, product_draft_id, _, _ = _authenticated_request_payload()
+        regenerate_ebay_id = str(payload.get("regenerateEbayId") or "").strip()
+        if not regenerate_ebay_id or not _title_only_regeneration(payload):
+            raise ListingContractError("title-prompt is reserved for title-only regeneration")
+        regenerable = resolve_listing_for_regeneration(
+            shop_id,
+            regenerate_ebay_id,
+            database=_database(),
+        )
+        stored = get_product_source(product_draft_id, database=_database())
+        if stored is None:
+            raise ListingContractError(f"product draft does not exist: {product_draft_id}")
+        source = canonical_product_from_stored(stored)
+        language = {
+            "EBAY_DE": "German",
+            "EBAY_FR": "French",
+            "EBAY_GB": "English (UK)",
+            "EBAY_US": "English (US)",
+        }.get(regenerable.marketplace_id, "the marketplace language")
+        facts = json.dumps(source.facts, ensure_ascii=False, separators=(",", ":"))
+        prompt = (
+            "Improve one eBay listing title. Return no category, aspects, description, images, or commentary.\n"
+            f"Marketplace language: {language}. Maximum length: 80 characters. Aim for 70-80 characters "
+            "only when the factual product data supports it.\n"
+            "Use a specific product type, brand, important capacity/dimensions/material and the strongest "
+            "factual buyer keywords. Avoid generic filler, repetition, invented claims, promotional wording, "
+            "ALL CAPS and special decorative characters.\n"
+            f"Current eBay title: {regenerable.current.get('title') or regenerable.listing_title}\n"
+            f"Supplier title: {source.title}\n"
+            f"Supplier description: {source.description[:2000]}\n"
+            f"Supplier facts: {facts[:5000]}\n"
+            'STRICT OUTPUT: exactly one RFC 8259 JSON object on one line: {"title":"..."}'
+        )
+        return _cors(
+            jsonify(
+                {
+                    "ok": True,
+                    "stage": "TITLE",
+                    "purpose": "regenerate",
+                    "regenerateEbayId": regenerable.ebay_id,
+                    "prompt": prompt,
+                    "chatUrl": CHATGPT_TEMPORARY_URL,
+                    "requiredAspects": [],
+                    "primaryImageUrl": None,
+                    "nextStep": "TITLE_RESPONSE",
+                }
+            )
+        )
+    except PermissionError as exc:
+        return _error(str(exc), 401)
+    except ListingContractError as exc:
+        return _contract_error_response(exc, None, "fields")
+    except (EbayApiError, EbayConfigurationError) as exc:
+        return _error(str(exc), 502)
+
+
 @assisted_chat_api.route(
     "/api/ebay/listing-assistant/complete",
     methods=["POST"],
@@ -969,6 +1254,9 @@ def complete_assisted_chat():
     try:
         payload, shop_id, product_draft_id, marketplace_id, taxonomy_query = _authenticated_request_payload()
         query_history = _taxonomy_query_history(payload)
+        response_count = _category_response_count(payload)
+        candidate_history = _category_candidate_history(payload)
+        closest_fallback = _closest_fallback_enabled(payload, response_count)
         category_response = payload.get("categoryResponse")
         listing_response = payload.get("listingResponse")
         regenerate_ebay_id = str(payload.get("regenerateEbayId") or "").strip()
@@ -976,45 +1264,62 @@ def complete_assisted_chat():
             if not isinstance(category_response, dict) or not isinstance(listing_response, dict):
                 raise ListingContractError("categoryResponse and listingResponse must be JSON objects")
             regenerable = resolve_listing_for_regeneration(shop_id, regenerate_ebay_id, database=_database())
-            pinned_category = _current_regeneration_category(regenerable)
-            regeneration_category_request = _category_request(
-                product_draft_id,
-                regenerable.marketplace_id,
-                taxonomy_query,
-                query_history,
-                pinned_category,
-            )
-            if is_heater_product(regeneration_category_request.source):
-                pinned_category = None
-            category_response = _apply_server_category_policy(
-                category_response,
-                regeneration_category_request,
-            )
-            refinement = _category_refinement_response(
-                category_response,
-                product_draft_id,
-                regenerable.marketplace_id,
-                taxonomy_query,
-                query_history,
-                pinned_category,
-                regeneration_category_request,
-            )
-            if refinement is not None:
-                return refinement
-            stored = prepare_regenerated_listing_draft(
-                product_draft_id,
-                shop_id,
-                regenerable,
-                ManualChatListingLlmProvider(
-                    category_response,
+            if _title_only_regeneration(payload):
+                stored = prepare_title_only_regenerated_listing_draft(
+                    product_draft_id,
+                    shop_id,
+                    regenerable,
                     listing_response,
-                ),
-                _taxonomy(),
-                category_request=regeneration_category_request,
-                taxonomy_query=taxonomy_query,
-                description_template=coerce_description_template(payload.get("descriptionTemplate")),
-                database=_database(),
-            )
+                    database=_database(),
+                )
+            else:
+                pinned_category = _current_regeneration_category(regenerable)
+                regeneration_category_request = _category_request(
+                    product_draft_id,
+                    regenerable.marketplace_id,
+                    taxonomy_query,
+                    query_history,
+                    pinned_category,
+                )
+                regeneration_category_request = _with_candidate_history(
+                    regeneration_category_request,
+                    candidate_history,
+                )
+                if is_heater_product(regeneration_category_request.source):
+                    pinned_category = None
+                category_response = _apply_server_category_policy(
+                    category_response,
+                    regeneration_category_request,
+                )
+                category_response = _normalize_closest_fallback(category_response, closest_fallback)
+                refinement = _category_refinement_response(
+                    category_response,
+                    product_draft_id,
+                    regenerable.marketplace_id,
+                    taxonomy_query,
+                    query_history,
+                    pinned_category,
+                    regeneration_category_request,
+                    response_count,
+                    candidate_history,
+                    closest_fallback,
+                )
+                if refinement is not None:
+                    return refinement
+                stored = prepare_regenerated_listing_draft(
+                    product_draft_id,
+                    shop_id,
+                    regenerable,
+                    ManualChatListingLlmProvider(
+                        category_response,
+                        listing_response,
+                    ),
+                    _taxonomy(),
+                    category_request=regeneration_category_request,
+                    taxonomy_query=taxonomy_query,
+                    description_template=coerce_description_template(payload.get("descriptionTemplate")),
+                    database=_database(),
+                )
         else:
             if not isinstance(category_response, dict) or not isinstance(listing_response, dict):
                 raise ListingContractError("categoryResponse and listingResponse must be JSON objects")
@@ -1024,7 +1329,9 @@ def complete_assisted_chat():
                 taxonomy_query,
                 query_history,
             )
+            category_request = _with_candidate_history(category_request, candidate_history)
             category_response = _apply_server_category_policy(category_response, category_request)
+            category_response = _normalize_closest_fallback(category_response, closest_fallback)
             refinement = _category_refinement_response(
                 category_response,
                 product_draft_id,
@@ -1032,6 +1339,9 @@ def complete_assisted_chat():
                 taxonomy_query,
                 query_history,
                 category_request=category_request,
+                category_response_count=response_count,
+                candidate_history=candidate_history,
+                closest_fallback=closest_fallback,
             )
             if refinement is not None:
                 return refinement
@@ -1084,6 +1394,8 @@ def complete_assisted_chat():
         )
         return _validation_error_response(exc, rejected_response, kind=kind)
     except ListingContractError as exc:
+        if regenerate_ebay_id and _title_only_regeneration(payload):
+            return _title_only_contract_error(exc, listing_response)
         _audit_rejected_response(product_draft_id, listing_response, exc, kind="fields")
         return _contract_error_response(exc, listing_response, "fields")
     except ValueError as exc:
@@ -1414,16 +1726,22 @@ def prepare_extension_publication():
         if payload.get("confirmImageRights") is not True:
             raise ListingContractError("confirmImageRights must be true")
         publication_mode = normalize_publication_mode(payload.get("publicationMode", PUBLICATION_REVIEW))
-        stored = _validate_and_accept_extension_draft(
-            draft_id,
-            shop_id,
-            allow_mpn_fallback=True,
+        stored = (
+            _accept_title_only_extension_draft(draft_id, shop_id)
+            if _title_only_regeneration(payload)
+            else _validate_and_accept_extension_draft(
+                draft_id,
+                shop_id,
+                allow_mpn_fallback=True,
+            )
         )
-        result = prepare_assisted_publication(
-            stored,
-            publication_mode=publication_mode,
-            database=_database(),
-        )
+        preparation_kwargs = {
+            "publication_mode": publication_mode,
+            "database": _database(),
+        }
+        if "regenerationOptions" in payload:
+            preparation_kwargs["regeneration_options"] = payload.get("regenerationOptions")
+        result = prepare_assisted_publication(stored, **preparation_kwargs)
         return _cors(jsonify({"ok": True, **result, "draftId": stored.draft_id}))
     except PermissionError as exc:
         return _error(str(exc), 401)
@@ -1436,6 +1754,23 @@ def prepare_extension_publication():
         return _error(message, status, extra)
     except (EbayApiError, EbayConfigurationError) as exc:
         return _error(str(exc), 502)
+
+
+def _require_regeneration_human_confirmation(payload: dict, draft_id: int) -> None:
+    """Enforce human review from persisted preparation, not browser state."""
+
+    workflow = AssistedPublicationRepository(_database()).get(draft_id)
+    fee_estimate = workflow.fee_estimate if workflow else None
+    if not isinstance(fee_estimate, dict) or fee_estimate.get("source") != "listing_regeneration":
+        return
+    options = fee_estimate.get("regenerationOptions")
+    if not isinstance(options, dict) or options.get("humanReview") is not True:
+        return
+    expected = f"CONFIRM-HUMAN-REGENERATION-{draft_id}"
+    if payload.get("humanReviewConfirmation") != expected:
+        raise ListingContractError(
+            "explicit human confirmation is required for this listing regeneration"
+        )
 
 
 @assisted_chat_api.route(
@@ -1516,10 +1851,10 @@ def confirm_extension_publication():
         stored = get_listing_draft(draft_id, database=_database())
         if stored is None or stored.shop_id != shop_id:
             raise PermissionError("listing draft does not belong to this shop")
+        _require_regeneration_human_confirmation(payload, draft_id)
         result = confirm_assisted_publication(
             stored,
             publication_mode=publication_mode,
-            enable_general_campaign=payload.get("enableGeneralCampaign") is not False,
             database=_database(),
         )
         return _cors(jsonify({"ok": True, **result})), 201

@@ -22,6 +22,7 @@
       <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}">Aspects</a>
       <a href="{{ url_for('web_auth_api.performance_page', shop_id=shop_id) }}">Performance</a>
       <a href="{{ url_for('web_auth_api.sales_page', shop_id=shop_id) }}">Sales</a>
+      <a href="{{ url_for('web_auth_api.sales_categories_page', shop_id=shop_id) }}">Catégories</a>
       <a href="{{ url_for('web_auth_api.health_page', shop_id=shop_id) }}">Health</a>
       <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}">Audit</a>
       <a href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}" aria-current="page">Settings</a>
@@ -46,7 +47,7 @@
         <div class="onboarding-actions">
           <section class="overview-panel onboarding-action-card" id="connectionAction">
             <p class="settings-eyebrow">Account</p><h2>Connect and discover</h2>
-            <p class="muted-copy">OAuth and discovery remain read-only at this stage.</p>
+            <p class="muted-copy">Seller and listing discovery remain read-only. A verified FR/DE inventory-location template may be copied to this eBay account automatically.</p>
             <div class="onboarding-button-row"><button id="connectEbay" class="primary-button" type="button">Connect eBay</button><button id="runDiscovery" class="secondary-button" type="button">Run discovery</button></div>
             <p id="discoveryMessage" class="settings-inline-hint"></p>
           </section>
@@ -62,7 +63,8 @@
           <section class="overview-panel onboarding-action-card" id="resourcesAction" hidden>
             <p class="settings-eyebrow">eBay prerequisites</p><h2>Business Policies and location</h2>
             <p id="resourcesMessage" class="muted-copy">Connect the account to inspect its seller resources.</p>
-            <a class="secondary-button onboarding-link-button" href="https://www.ebay.co.uk/sh/str/business-policies" target="_blank" rel="noopener">Open eBay Business Policies</a>
+            <a id="businessPoliciesLink" class="secondary-button onboarding-link-button" href="https://www.ebay.fr/sh/str/business-policies" target="_blank" rel="noopener">Open eBay Business Policies</a>
+            <a class="secondary-button onboarding-link-button" href="{{ url_for('web_auth_api.settings_page', shop_id=shop_id) }}#marketplace-settings">Configure API inventory location</a>
             <button id="recheckResources" class="secondary-button" type="button">Recheck eBay</button>
           </section>
 

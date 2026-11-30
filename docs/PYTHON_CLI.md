@@ -122,6 +122,17 @@ categorie choisie sera rechargee paresseusement au prochain prompt.
 projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/init_ebay_listing_schema.py
 ```
 
+### `projects/seller_workspace/scripts/maintenance/reconcile_ebay_listing_series.py`
+
+Installe puis reconstruit l'identite durable des annonces a partir du shop, du
+produit interne et de la marketplace. Les anciens et nouveaux Item ID restent
+dans une meme serie; un doublon actif ambigu est signale comme conflit au lieu
+d'etre choisi silencieusement.
+
+```bash
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/maintenance/reconcile_ebay_listing_series.py
+```
+
 ### `projects/seller_workspace/scripts/maintenance/init_ebay_automatic_sync_schema.py`
 
 Installe les parametres de synchronisation automatique et la file persistante
@@ -328,12 +339,25 @@ existantes. L'historique JSON est borné à 35 jours et 64 snapshots. La command
 ne purge aucune table métier et n'exécute ni checkpoint ni VACUUM. `--json`
 fournit la sortie d'automatisation. Codes : 0 OK, 1 warning, 2 critical,
 3 erreur technique. Le résultat est projeté dans le journal d'activité existant.
-Le Health global horaire lit le dernier snapshot : warning conserve le Health
-OK, critical ou erreur technique le rend KO et utilise l'email Health existant.
+Le Health global horaire vérifie la fraîcheur du snapshot quotidien puis
+recollecte l'état courant en lecture seule : warning conserve le Health OK,
+critical ou erreur technique le rend KO et utilise l'email Health existant. La
+vue courante est publiée séparément pour la page Santé sans réduire la fenêtre
+de l'historique quotidien.
 
 ```bash
 projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.check_sqlite_storage_health
 projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.check_sqlite_storage_health --json
+```
+
+### `projects/seller_workspace/scripts/maintenance/prune_supplier_monitor_history.py`
+
+Applique la rétention bornée Supplier Monitor indépendamment des réclamations
+de jobs par l'extension. La commande peut être appelée chaque heure ; le
+garde-fou du repository n'effectue une purge réelle que toutes les six heures.
+
+```bash
+projects/infra/.venv/bin/python -m projects.seller_workspace.scripts.maintenance.prune_supplier_monitor_history
 ```
 
 ### `projects/seller_workspace/scripts/maintenance/migrate_internal_product_urls.py`
@@ -1134,6 +1158,8 @@ de ventilation des vues ne sont pas journalisés. Aucun cron n’est installé p
 ce traitement dans cette phase.
 ## Outils de maintenance Performance et migration
 
+- `projects/seller_workspace/scripts/apply_audited_title_corrections.py` : applique le CSV de corrections de titres auditées aux shops concernés, avec validation à 80 caractères et journalisation des résultats eBay.
+- `projects/seller_workspace/scripts/maintenance/migrate_ebay_product_drafts.py` : initialise les brouillons produit assistant manquants pour les annonces déjà rattachées à une fiche fournisseur interne.
 - `projects/seller_workspace/scripts/diagnostics/analyze_ebay_listing_performance.py` : diagnostic en lecture seule d'une annonce eBay et de ses périodes de prix et de trafic.
 - `projects/seller_workspace/scripts/diagnostics/report_performance_advisor_feedback.py` : agrège en lecture seule le dernier feedback opérateur par recommandation de l’Assistant Performance. Exemple : `PYTHONPATH=/home/frederic/project projects/infra/.venv/bin/python projects/seller_workspace/scripts/diagnostics/report_performance_advisor_feedback.py --days 28` ; `--shop-id` limite facultativement le rapport à un shop.
 - `projects/seller_workspace/scripts/maintenance/init_marketplace_schema.py` : initialise de façon additive les contrats marketplace communs et les tables OnBuy dans la base principale. La commande ne contacte aucune marketplace et ne publie aucune offre.
@@ -1143,6 +1169,7 @@ ce traitement dans cette phase.
 - `projects/seller_workspace/scripts/maintenance/collect_bounded_france_traffic.py` : collecte française bornée.
 - `projects/seller_workspace/scripts/maintenance/reread_bounded_france_traffic.py` : relecture française bornée sans inventer de zéros.
 - `projects/seller_workspace/scripts/maintenance/audit_performance_scores.py` : audit en lecture seule des scores Performance.
+- `projects/seller_workspace/scripts/maintenance/refresh_sales_category_mappings.py` : actualise le cache des catégories fournisseur utilisé par l'analyse des ventes ; les pages temporairement indisponibles restent à réessayer sans faire échouer toute la routine.
 - `projects/seller_workspace/scripts/maintenance/reset_empty_ebay_shop.py` : réinitialisation contrôlée d'un shop eBay vide.
 - `projects/seller_workspace/scripts/maintenance/remove_legacy_sheet_listing_links.py` : retrait définitif des liaisons listing héritées du tableur.
 - `projects/seller_workspace/scripts/maintenance/backfill_supplier_product_guards.py` : simule par défaut le rattachement déterministe des restrictions eBay actives à une référence fournisseur globale. `--apply` crée uniquement les protections résolues, sans appel ni écriture eBay ; les cas non résolus restent listés séparément.

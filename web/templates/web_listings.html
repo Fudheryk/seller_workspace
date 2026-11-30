@@ -27,6 +27,7 @@
         <a href="{{ url_for('web_auth_api.aspects_page', shop_id=shop_id) }}">Aspects</a>
         <a href="{{ url_for('web_auth_api.performance_page', shop_id=shop_id) }}">Performance</a>
         <a href="{{ url_for('web_auth_api.sales_page', shop_id=shop_id) }}">Sales</a>
+        <a href="{{ url_for('web_auth_api.sales_categories_page', shop_id=shop_id) }}">Catégories</a>
         <a href="{{ url_for('web_auth_api.alerts_page', shop_id=shop_id) }}">Alerte</a>
         <a href="{{ url_for('web_auth_api.health_page', shop_id=shop_id) }}">Health</a>
         <a href="{{ url_for('web_auth_api.activity_page', shop_id=shop_id) }}">Audit</a>
@@ -131,7 +132,7 @@
             <span>Loading listings…</span>
           </div>
           <table id="activeListingsTable" class="listings-table">
-            <thead><tr><th class="selection"><input id="selectAllListings" type="checkbox" aria-label="Select all matching active listings"></th><th data-sort-key="product"><button class="listing-sort" type="button">Product<span aria-hidden="true"></span></button></th><th data-sort-key="marketplace"><button class="listing-sort" type="button">Marketplace<span aria-hidden="true"></span></button></th><th data-sort-key="cost"><button class="listing-sort" type="button">Cost<span aria-hidden="true"></span></button></th><th data-sort-key="markup" title="+50% means cost 100 → price 150"><button class="listing-sort" type="button">Markup<span aria-hidden="true"></span></button></th><th data-sort-key="price"><button class="listing-sort" type="button">eBay price<span aria-hidden="true"></span></button></th><th data-sort-key="profit"><button class="listing-sort" type="button">Estimated profit<span aria-hidden="true"></span></button></th><th data-sort-key="stock"><button class="listing-sort" type="button">Stock<span aria-hidden="true"></span></button></th><th data-sort-key="available" title="Days the supplier product has been available"><button class="listing-sort" type="button">Dispo<span aria-hidden="true"></span></button></th><th data-sort-key="unavailable" title="Days the supplier product has been unavailable"><button class="listing-sort" type="button">Indispo<span aria-hidden="true"></span></button></th><th data-sort-key="status"><button class="listing-sort" type="button">Status<span aria-hidden="true"></span></button></th><th data-sort-key="ebay_id"><button class="listing-sort" type="button">eBay<span aria-hidden="true"></span></button></th></tr></thead>
+            <thead><tr><th class="selection"><input id="selectAllListings" type="checkbox" aria-label="Select all matching active listings"></th><th data-sort-key="product"><button class="listing-sort" type="button">Product<span aria-hidden="true"></span></button></th><th data-sort-key="marketplace"><button class="listing-sort" type="button">Marketplace<span aria-hidden="true"></span></button></th><th data-sort-key="cost"><button class="listing-sort" type="button">Cost<span aria-hidden="true"></span></button></th><th data-sort-key="markup" title="+50% means cost 100 → price 150"><button class="listing-sort" type="button">Markup<span aria-hidden="true"></span></button></th><th data-sort-key="price"><button class="listing-sort" type="button">eBay price<span aria-hidden="true"></span></button></th><th data-sort-key="profit"><button class="listing-sort" type="button">Estimated profit<span aria-hidden="true"></span></button></th><th class="ads-heading" data-sort-key="ads"><button class="listing-sort" type="button">Ads<span aria-hidden="true"></span></button></th><th data-sort-key="stock"><button class="listing-sort" type="button">Stock<span aria-hidden="true"></span></button></th><th data-sort-key="available" title="Days the supplier product has been available"><button class="listing-sort" type="button">Dispo<span aria-hidden="true"></span></button></th><th data-sort-key="unavailable" title="Days the supplier product has been unavailable"><button class="listing-sort" type="button">Indispo<span aria-hidden="true"></span></button></th><th data-sort-key="status"><button class="listing-sort" type="button">Status<span aria-hidden="true"></span></button></th><th data-sort-key="ebay_id"><button class="listing-sort" type="button">eBay<span aria-hidden="true"></span></button></th></tr></thead>
             <tbody id="listingRows"></tbody>
           </table>
           <table id="historyListingsTable" class="listings-table listing-history-table" hidden>
@@ -271,11 +272,20 @@
       <form method="dialog">
         <h2>End selected eBay listings</h2>
         <p id="bulkRemovalSummary"></p>
+        <pre id="bulkRemovalItemIds" class="bulk-removal-item-ids" aria-label="Exact eBay Item IDs selected"></pre>
         <p>Trading listings will be ended and Inventory offers will be deleted. They disappear from the active shop, but eBay may retain transaction and listing history. This cannot be undone by this tool.</p>
         <p>The supplier reference and reason remain in Seller Workspace. A normal removal causes a warning—not a global block—if the product is added again. Only a confirmed eBay policy violation blocks every internal shop and marketplace.</p>
         <label for="bulkRemovalComment">Operator note <span class="muted-copy">(required for compliance or listing error)</span></label>
         <textarea id="bulkRemovalComment" rows="3" maxlength="1000"></textarea>
-        <label for="bulkRemovalConfirmation">Type <strong>DELETE</strong> to confirm</label>
+        <label class="bulk-removal-check" for="bulkRemovalSelectionReviewed">
+          <input id="bulkRemovalSelectionReviewed" type="checkbox">
+          <span><strong>1/3</strong> I reviewed the exact Item IDs and the number of selected listings.</span>
+        </label>
+        <label class="bulk-removal-check" for="bulkRemovalPermanentAccepted">
+          <input id="bulkRemovalPermanentAccepted" type="checkbox">
+          <span><strong>2/3</strong> I understand that this operation is permanent and that republishing creates new Item IDs.</span>
+        </label>
+        <label for="bulkRemovalConfirmation"><strong>3/3</strong> Type <strong id="bulkRemovalExpectedPhrase">DELETE 0</strong> exactly</label>
         <input id="bulkRemovalConfirmation" type="text" autocomplete="off">
         <p id="bulkRemovalFeedback" class="form-feedback" aria-live="polite"></p>
         <div class="dialog-actions">

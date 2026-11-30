@@ -47,6 +47,10 @@ from projects.seller_workspace.services.ebay.automatic_sync import (
     configure_automatic_sync,
     get_automatic_sync_settings,
 )
+from projects.seller_workspace.services.ebay.ads_automation import (
+    get_ads_automation_settings,
+    save_ads_automation_settings,
+)
 from projects.seller_workspace.services.ebay.client import EbayApiError, EbayConfigurationError
 from projects.seller_workspace.services.ebay.config import load_ebay_oauth_config
 from projects.seller_workspace.services.ebay.listing.capture_api import (
@@ -56,6 +60,9 @@ from projects.seller_workspace.services.ebay.listing.capture_api import (
 )
 from projects.seller_workspace.services.ebay.listing.aspect_completion import MissingRequiredAspectsError
 from projects.seller_workspace.services.ebay.listing.models import SUPPORTED_MARKETPLACES, ListingContractError
+from projects.seller_workspace.services.ebay.listing.title_editor import (
+    update_inline_listing_title,
+)
 from projects.seller_workspace.services.ebay.listing.review_workspace import (
     complete_shop_review_draft,
     get_shop_review_draft,
@@ -70,6 +77,7 @@ from projects.seller_workspace.services.ebay.listing_economics import (
     calculate_required_net_margin,
     estimate_profit,
     get_listing_advertising_rates,
+    get_listing_advertising_settings,
     get_product_draft_advertising_rates,
     get_marketplace_profit_settings,
     get_shop_profit_settings,
@@ -89,8 +97,14 @@ from projects.seller_workspace.services.ebay.listing.seller_config import (
     get_seller_marketplace_config,
     save_seller_marketplace_config,
 )
+from projects.seller_workspace.services.ebay.listing.seller_resolution import (
+    auto_bind_existing_shop_marketplace_resources,
+    provision_shop_marketplace_from_shared_template,
+)
 from projects.seller_workspace.services.ebay.listing.item_location import (
+    SHARED_LOCATION_TEMPLATE_MARKETPLACES,
     configure_marketplace_item_location,
+    configure_marketplace_item_location_from_shared_template,
     get_marketplace_item_location,
     import_existing_marketplace_item_location,
     list_marketplace_item_locations,
@@ -175,14 +189,17 @@ from projects.seller_workspace.services.ebay.listing_audit import (
     persist_seller_listing_audit,
     prune_missing_untracked_listings,
 )
-from projects.seller_workspace.services.ebay.listing_removal import remove_shop_listings
+from projects.seller_workspace.services.ebay.listing_removal import (
+    remove_shop_listings,
+    validate_bulk_removal_confirmations,
+)
 from projects.seller_workspace.services.ebay.listing_pricing import (
     apply_listing_markups,
     default_markup_payload,
     get_listing_markups,
 )
 from projects.seller_workspace.services.ebay.listing_routes import get_listing_routes
-from projects.seller_workspace.services.ebay.sku_identity import get_canonical_skus, reconcile_shop_sku_identities
+from projects.seller_workspace.services.ebay.sku_identity import get_canonical_skus
 from projects.seller_workspace.services.ebay.listing.source_adapters import resolve_source_adapter
 from projects.seller_workspace.services.ebay.source_listing_association import (
     confirm_source_listing_association,
@@ -325,7 +342,9 @@ def shop_listing_action_preflight():
 
 
 @shop_overview_api.route("/api/shops/listings/markup", methods=["OPTIONS"])
+@shop_overview_api.route("/api/shops/listings/ads", methods=["OPTIONS"])
 @shop_overview_api.route("/api/shops/listings/stock-mode", methods=["OPTIONS"])
+@shop_overview_api.route("/api/shops/listings/title", methods=["OPTIONS"])
 def shop_listing_markup_preflight():
     return _cors(current_app.response_class(status=204))
 
@@ -414,6 +433,62 @@ def shop_onboarding_status():
     if not _authorized_shop(shop_id):
         return _error("invalid shop credentials", 401)
     return _cors(jsonify({"ok": True, **_onboarding_status_payload(shop_id, _database())}))
+
+
+@shop_overview_api.route(
+    "/api/shops/onboarding/recheck-resources",
+    methods=["POST"],
+    provide_automatic_options=False,
+)
+def shop_onboarding_recheck_resources():
+    """Reconcile reusable locations and unambiguous target-account policies."""
+
+    payload = request.get_json(silent=True)
+    shop_id = payload.get("shopId") if isinstance(payload, dict) else None
+    if isinstance(shop_id, bool) or not isinstance(shop_id, int) or shop_id <= 0:
+        return _error("shopId must be a positive integer", 400)
+    if not _authorized_shop(shop_id):
+        return _error("invalid shop credentials", 401)
+    if get_shop_connection(shop_id, database=str(_database())) is None:
+        return _error("Connect the eBay seller account first", 400)
+    copied_locations = []
+    bound_policies = []
+    warnings = []
+    for marketplace_id in sorted(SUPPORTED_MARKETPLACES):
+        try:
+            copied = (
+                configure_marketplace_item_location_from_shared_template(
+                    shop_id, marketplace_id, database=_database()
+                )
+                if marketplace_id in SHARED_LOCATION_TEMPLATE_MARKETPLACES
+                else None
+            )
+            if copied is not None:
+                copied_locations.append(marketplace_id)
+            bound = auto_bind_existing_shop_marketplace_resources(
+                shop_id, marketplace_id, database=_database()
+            )
+            if bound is None:
+                bound = provision_shop_marketplace_from_shared_template(
+                    shop_id, marketplace_id, database=_database()
+                )
+            if bound is not None:
+                bound_policies.append(marketplace_id)
+        except (EbayApiError, EbayConfigurationError, ListingContractError, ValueError) as exc:
+            warnings.append(f"{marketplace_id}: {exc}")
+    return _cors(
+        jsonify(
+            {
+                "ok": True,
+                **_onboarding_status_payload(shop_id, _database()),
+                "reconciliation": {
+                    "copiedLocations": copied_locations,
+                    "boundPolicies": bound_policies,
+                    "warnings": warnings,
+                },
+            }
+        )
+    )
 
 
 @shop_overview_api.route(
@@ -721,8 +796,35 @@ def shop_settings():
                         format(current_marketplace_profit.margin_base, "f")
                         if current_marketplace_profit else "7"
                     ),
+                    maximum_advertising_rate=raw_profit.get("maximumAdvertisingRate")
+                    or (
+                        format(current_marketplace_profit.maximum_advertising_rate, "f")
+                        if current_marketplace_profit else "4"
+                    ),
                     database=_database(),
                 )
+                automation = raw_profit.get("adsAutomation")
+                if automation is not None:
+                    if not isinstance(automation, dict):
+                        raise ListingContractError("adsAutomation must be an object")
+                    current_automation = get_ads_automation_settings(
+                        shop_id, marketplace_id, database=_database()
+                    )
+                    save_ads_automation_settings(
+                        shop_id,
+                        marketplace_id,
+                        enabled=automation.get("enabled", current_automation.enabled),
+                        review_window_days=automation.get(
+                            "reviewWindowDays", current_automation.review_window_days
+                        ),
+                        cooldown_days=automation.get(
+                            "cooldownDays", current_automation.cooldown_days
+                        ),
+                        step_rate=automation.get(
+                            "stepRate", format(current_automation.step_rate, "f")
+                        ),
+                        database=_database(),
+                    )
         raw_marketplace_stock = payload.get("marketplaceStockSettings")
         if raw_marketplace_stock is not None:
             if not isinstance(raw_marketplace_stock, list):
@@ -860,6 +962,12 @@ def shop_settings():
                     format(current_profit.margin_base, "f")
                     if current_profit
                     else "7"
+                ),
+                maximum_advertising_rate=payload.get("maximumAdvertisingRate")
+                or (
+                    format(current_profit.maximum_advertising_rate, "f")
+                    if current_profit
+                    else "4"
                 ),
                 database=_database(),
             )
@@ -1276,6 +1384,44 @@ def shop_sales():
     return _cors(jsonify({"ok": True, **page}))
 
 
+@shop_overview_api.post("/api/shops/sales-categories")
+def shop_sales_categories():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _error("a JSON object is required", 400)
+    user = current_request_web_user(database=_database())
+    if user is None:
+        return _error("authentication required", 401)
+    selected_shop = payload.get("shopId")
+    if isinstance(selected_shop, bool) or not isinstance(selected_shop, int) or selected_shop <= 0:
+        return _error("shopId must be a positive integer", 400)
+    if selected_shop not in user.shop_ids:
+        return _error("shop is not available to this user", 403)
+    days = payload.get("days", 90)
+    if isinstance(days, bool) or not isinstance(days, int):
+        return _error("days must be an integer", 400)
+    from projects.seller_workspace.services.ebay.sales_categories import (
+        SalesCategoryError,
+        analyze_sales_categories,
+    )
+
+    try:
+        report = analyze_sales_categories(
+            user.shop_ids,
+            shop_id=selected_shop,
+            days=days,
+            marketplace_id=str(payload.get("marketplaceId") or ""),
+            database=_database(),
+        )
+    except SalesCategoryError as exc:
+        return _error(str(exc), 400)
+    except sqlite3.OperationalError as exc:
+        if "locked" in str(exc).lower():
+            return _error("Sales categories is temporarily busy; retry shortly.", 503)
+        raise
+    return _cors(jsonify({"ok": True, **report}))
+
+
 @shop_overview_api.post("/api/shops/performance/month")
 def shop_performance_month():
     payload = request.get_json(silent=True)
@@ -1604,9 +1750,6 @@ def shop_listings():
                     "hasMore": offset + len(history) < total,
                 },
             }))
-        reconcile_discovered_listing_links(shop_id, database=_database())
-        isolate_missing_listings_after_discovery(shop_id, database=_database())
-        ensure_protected_listings_are_discoverable(shop_id, database=_database())
         if ids_only:
             item_ids = list_discovered_listing_ids(
                 shop_id,
@@ -1833,6 +1976,8 @@ def _run_listing_refresh(job_id: str, shop_id: int, database: str) -> None:
         persist_seller_listing_audit(audit, observed_at=observed_at, database=database)
         removed = prune_missing_untracked_listings(audit, database=database)
         reconcile_discovered_listing_links(shop_id, database=database)
+        isolate_missing_listings_after_discovery(shop_id, database=database)
+        ensure_protected_listings_are_discoverable(shop_id, database=database)
         summary = audit.to_dict()
         result = {
             "activeListings": summary["remoteActiveCount"],
@@ -2445,14 +2590,14 @@ def shop_listings_remove():
     item_ids = payload.get("itemIds")
     if not isinstance(item_ids, list):
         return _error("itemIds must be an array", 400)
-    if payload.get("confirmation") != "DELETE":
-        return _error("type DELETE to confirm permanent eBay listing removal", 400)
     try:
+        validate_bulk_removal_confirmations(item_ids, payload.get("confirmations"))
         result = remove_shop_listings(
             shop_id,
             item_ids,
             str(payload.get("reason") or ""),
             operator_comment=str(payload.get("operatorComment") or ""),
+            confirmations=payload.get("confirmations"),
             database=_database(),
         )
     except (EbayApiError, EbayConfigurationError, ListingContractError) as exc:
@@ -2652,6 +2797,65 @@ def shop_listing_markup():
         )
     except ListingContractError as exc:
         return _error(str(exc), 400)
+    return _cors(jsonify({"ok": True, "shopId": shop_id, **result}))
+
+
+@shop_overview_api.route("/api/shops/listings/ads", methods=["PUT"], provide_automatic_options=False)
+def shop_listing_ads():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _error("a JSON object is required", 400)
+    shop_id = payload.get("shopId")
+    ebay_id = str(payload.get("ebayId") or "").strip()
+    managed = payload.get("managed", False)
+    if isinstance(shop_id, bool) or not isinstance(shop_id, int) or shop_id <= 0:
+        return _error("shopId must be a positive integer", 400)
+    if not _authorized_shop(shop_id):
+        return _error("invalid shop credentials", 401)
+    if not ebay_id.isdigit():
+        return _error("ebayId must be a numeric Item ID", 400)
+    if not isinstance(managed, bool):
+        return _error("managed must be a boolean", 400)
+    try:
+        from projects.seller_workspace.services.ebay.service import (
+            apply_listing_advertising_rate,
+        )
+
+        result = apply_listing_advertising_rate(
+            shop_id,
+            ebay_id,
+            advertising_rate=payload.get("advertisingRate"),
+            managed=managed,
+            database=_database(),
+        )
+    except ListingContractError as exc:
+        return _error(str(exc), 400)
+    except (EbayApiError, EbayConfigurationError) as exc:
+        return _error(f"unable to update eBay advertising: {exc}", 502)
+    return _cors(jsonify({"ok": True, "shopId": shop_id, **result}))
+
+
+@shop_overview_api.route("/api/shops/listings/title", methods=["PUT"], provide_automatic_options=False)
+def shop_listing_title():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _error("a JSON object is required", 400)
+    shop_id = payload.get("shopId")
+    if isinstance(shop_id, bool) or not isinstance(shop_id, int) or shop_id <= 0:
+        return _error("shopId must be a positive integer", 400)
+    if not _authorized_shop(shop_id):
+        return _error("invalid shop credentials", 401)
+    try:
+        result = update_inline_listing_title(
+            shop_id,
+            payload.get("ebayId"),
+            payload.get("title"),
+            database=_database(),
+        )
+    except ListingContractError as exc:
+        return _error(str(exc), 400)
+    except (EbayApiError, EbayConfigurationError) as exc:
+        return _error(f"unable to update the eBay title: {exc}", 502)
     return _cors(jsonify({"ok": True, "shopId": shop_id, **result}))
 
 
@@ -3084,30 +3288,13 @@ def _onboarding_status_payload(shop_id: int, database: str | Path) -> dict:
             connection.account_id, marketplace_id, database=database
         )
         if seller_config is None and readiness and readiness.ready:
-            enabled_locations = tuple(
-                value
-                for value in readiness.inventory_locations
-                if value.status in {None, "ENABLED"}
+            seller_config = auto_bind_existing_shop_marketplace_resources(
+                shop_id,
+                marketplace_id,
+                database=database,
+                readiness=readiness,
             )
-            deterministic = (
-                len(readiness.payment_policies) == 1
-                and len(readiness.fulfillment_policies) == 1
-                and len(readiness.return_policies) == 1
-                and len(enabled_locations) == 1
-            )
-            if deterministic:
-                seller_config = save_seller_marketplace_config(
-                    SellerMarketplaceConfig(
-                        ebay_account_id=connection.account_id,
-                        marketplace_id=marketplace_id,
-                        payment_policy_id=readiness.payment_policies[0].resource_id,
-                        fulfillment_policy_id=readiness.fulfillment_policies[0].resource_id,
-                        return_policy_id=readiness.return_policies[0].resource_id,
-                        inventory_location_key=enabled_locations[0].resource_id,
-                        enabled=True,
-                    ),
-                    database=database,
-                )
+            if seller_config is not None:
                 record_activity_event(
                     shop_id,
                     "settings",
@@ -3117,7 +3304,10 @@ def _onboarding_status_payload(shop_id: int, database: str | Path) -> dict:
                     source="onboarding",
                     actor="system",
                     after=seller_config.__dict__,
-                    details={"selection": "single_unambiguous_resource_per_kind"},
+                    details={
+                        "selection": "single_unambiguous_target_account_resource_per_kind",
+                        "fallbackReturnPolicyId": seller_config.fallback_return_policy_id,
+                    },
                     database=database,
                 )
         item_location = get_marketplace_item_location(
@@ -3254,6 +3444,7 @@ def _onboarding_status_payload(shop_id: int, database: str | Path) -> dict:
         "returnPolicies": [],
         "inventoryLocations": [],
         "missing": [],
+        "actionsRequired": [],
         "error": readiness_error,
     }
     if readiness:
@@ -3264,6 +3455,7 @@ def _onboarding_status_payload(shop_id: int, database: str | Path) -> dict:
                 "returnPolicies": [value.__dict__ for value in readiness.return_policies],
                 "inventoryLocations": [value.__dict__ for value in readiness.inventory_locations],
                 "missing": list(readiness.missing),
+                "actionsRequired": list(readiness.actions_required),
             }
         )
     return {
@@ -3516,7 +3708,6 @@ def _serialize_discovered_listings(shop_id: int, listings, database: str | Path)
         (listing.sku for listing in listings if listing.link_status == "untracked"),
         database=database,
     )
-    reconcile_shop_sku_identities(shop_id, database=database)
     canonical_skus = get_canonical_skus(
         shop_id, (listing.ebay_id for listing in listings), database=database
     )
@@ -3543,7 +3734,7 @@ def _serialize_discovered_listings(shop_id: int, listings, database: str | Path)
     marketplace_profit_settings = list_marketplace_profit_settings(
         shop_id, database=database
     )
-    advertising_rates = get_listing_advertising_rates(
+    advertising_settings = get_listing_advertising_settings(
         shop_id, (listing.ebay_id for listing in listings), database=database
     )
     markups = get_listing_markups(shop_id, (listing.ebay_id for listing in listings), database=database)
@@ -3721,10 +3912,44 @@ def _serialize_discovered_listings(shop_id: int, listings, database: str | Path)
             marketplace_profit_settings.get(listing_marketplace_id)
             or shop_profit_settings
         )
+        advertising_setting = advertising_settings.get(listing.ebay_id) or {}
+        advertising_managed = advertising_setting.get("managed", True)
+        default_advertising_rate = (
+            profit_settings.default_advertising_rate if profit_settings else None
+        )
+        advertising_source = advertising_setting.get("source")
+        advertising_rate = (
+            advertising_setting.get("rate")
+            if advertising_source == "ads_automation"
+            else (
+                default_advertising_rate
+                if advertising_managed
+                else advertising_setting.get("rate")
+            )
+        )
+        if advertising_rate is None:
+            advertising_rate = advertising_setting.get("rate")
+        value["advertising"] = {
+            "mode": (
+                "automatic" if advertising_source == "ads_automation"
+                else ("managed" if advertising_managed else "custom")
+            ),
+            "managed": advertising_managed,
+            "rate": format(advertising_rate, "f") if advertising_rate is not None else None,
+            "defaultRate": (
+                format(default_advertising_rate, "f")
+                if default_advertising_rate is not None else None
+            ),
+            "maximumRate": (
+                format(profit_settings.maximum_advertising_rate, "f")
+                if profit_settings is not None else "4"
+            ),
+            "editable": listing.remote_state == "active",
+        }
         managed_price = calculate_minimum_price(
             source_price,
             profit_settings,
-            advertising_rate=advertising_rates.get(listing.ebay_id),
+            advertising_rate=advertising_rate,
         )
         if value["markup"] is not None:
             value["markup"]["managedPrice"] = (
@@ -3783,7 +4008,7 @@ def _serialize_discovered_listings(shop_id: int, listings, database: str | Path)
                 profit_price,
                 listing.currency or source_currency,
                 profit_settings,
-                advertising_rate=advertising_rates.get(listing.ebay_id),
+                advertising_rate=advertising_rate,
             )
         if value["profitEstimate"].get("available"):
             profit_eur_equivalent = eur_equivalent(
@@ -3964,6 +4189,9 @@ def _unavailability_history_by_product(
     placeholders = ",".join("?" for _ in ids)
     try:
         with connect_database(database) as conn:
+            object_row = conn.execute(
+                "SELECT type FROM sqlite_master WHERE name='products_average_durations'"
+            ).fetchone()
             columns = {
                 str(row[1])
                 for row in conn.execute(
@@ -3971,12 +4199,61 @@ def _unavailability_history_by_product(
                 ).fetchall()
             }
             available_average = "avg_avail" if "avg_avail" in columns else "NULL"
-            rows = conn.execute(
-                f"""SELECT id, {available_average}, avg_unavail, idx_avail, idx_unavail
-                    FROM products_average_durations
-                    WHERE id IN ({placeholders})""",
-                ids,
-            ).fetchall()
+            if object_row and str(object_row[0]) == "view":
+                # The legacy view applies LEAD() to the complete trackings
+                # table before its outer id filter.  SQLite therefore
+                # materializes every product's history even when the current
+                # page contains one listing.  Filter before the window while
+                # preserving the view's duration and confidence formulas.
+                rows = conn.execute(
+                    f"""
+                    WITH durations AS (
+                        SELECT productId,
+                               available,
+                               created,
+                               LEAD(created) OVER (
+                                   PARTITION BY productId ORDER BY created
+                               ) AS next_created
+                        FROM trackings
+                        WHERE productId IN ({placeholders})
+                    )
+                    SELECT productId,
+                           CAST(ROUND((AVG(CASE WHEN available = 1 THEN
+                               COALESCE(next_created, strftime('%s', 'now')) - created
+                           END) / 86400) + 0.5) AS INTEGER) AS avg_avail,
+                           CAST(ROUND((AVG(CASE WHEN available = 0 THEN
+                               COALESCE(next_created, strftime('%s', 'now')) - created
+                           END) / 86400) + 0.5) AS INTEGER) AS avg_unavail,
+                           CASE
+                               WHEN SUM(CASE WHEN available = 1 THEN 1 ELSE 0 END) = 0 THEN NULL
+                               WHEN SUM(CASE WHEN available = 1 THEN 1 ELSE 0 END) <= 2 THEN 1
+                               WHEN SUM(CASE WHEN available = 1 THEN 1 ELSE 0 END) <= 4 THEN 2
+                               WHEN SUM(CASE WHEN available = 1 THEN 1 ELSE 0 END) <= 6 THEN 3
+                               WHEN SUM(CASE WHEN available = 1 THEN 1 ELSE 0 END) <= 8 THEN 4
+                               ELSE 5
+                           END AS idx_avail,
+                           CASE
+                               WHEN SUM(CASE WHEN available = 0 THEN 1 ELSE 0 END) = 0 THEN NULL
+                               WHEN SUM(CASE WHEN available = 0 THEN 1 ELSE 0 END) <= 2 THEN 1
+                               WHEN SUM(CASE WHEN available = 0 THEN 1 ELSE 0 END) <= 4 THEN 2
+                               WHEN SUM(CASE WHEN available = 0 THEN 1 ELSE 0 END) <= 6 THEN 3
+                               WHEN SUM(CASE WHEN available = 0 THEN 1 ELSE 0 END) <= 8 THEN 4
+                               ELSE 5
+                           END AS idx_unavail
+                    FROM durations
+                    GROUP BY productId
+                    """,
+                    ids,
+                ).fetchall()
+            else:
+                # Tests and transitional databases may materialize the
+                # historical object as a table instead of the legacy view.
+                rows = conn.execute(
+                    f"""SELECT id, {available_average}, avg_unavail, idx_avail, idx_unavail
+                        FROM products_average_durations
+                        WHERE id IN ({placeholders})""",
+                    ids,
+                ).fetchall()
     except sqlite3.OperationalError:
         return {}
 
@@ -4208,6 +4485,7 @@ def _shop_settings_payload(shop_id: int, database: str | Path) -> dict:
             "ebayVariableFeeRate": None,
             "ebayFixedFee": None,
             "defaultAdvertisingRate": None,
+            "maximumAdvertisingRate": "4",
             "minimumNetMargin": "17",
             "marginCoefficient": "0.5",
             "marginBase": "7",
@@ -4215,6 +4493,9 @@ def _shop_settings_payload(shop_id: int, database: str | Path) -> dict:
         payload["marketplaceId"] = marketplace_id
         payload["configured"] = configured is not None
         payload["inheritedFromShop"] = configured is None and profit is not None
+        payload["adsAutomation"] = get_ads_automation_settings(
+            shop_id, marketplace_id, database=database
+        ).to_dict()
         return payload
 
     return {
@@ -4271,6 +4552,9 @@ def _shop_settings_payload(shop_id: int, database: str | Path) -> dict:
             "ebayFixedFee": format(profit.ebay_fixed_fee, "f") if profit else None,
             "defaultAdvertisingRate": (
                 format(profit.default_advertising_rate, "f") if profit else None
+            ),
+            "maximumAdvertisingRate": (
+                format(profit.maximum_advertising_rate, "f") if profit else "4"
             ),
             "minimumNetMargin": (
                 format(profit.minimum_net_margin, "f") if profit else None

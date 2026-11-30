@@ -1267,6 +1267,20 @@ def _prune_supplier_monitor_history(conn, current: int) -> int:
     return len(expired)
 
 
+def prune_supplier_monitor_history(
+    *,
+    now: int | None = None,
+    database: str | Path = DATABASE,
+) -> int:
+    """Run bounded Supplier Monitor retention independently from queue claims."""
+
+    current = int(time.time()) if now is None else int(now)
+    initialize_schema(database)
+    with connect_database(database) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        return _prune_supplier_monitor_history(conn, current)
+
+
 def enqueue_vevor_campaign(
     *,
     now: int | None = None,

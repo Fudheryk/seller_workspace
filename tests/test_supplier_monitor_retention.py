@@ -2,9 +2,11 @@ import sqlite3
 
 from projects.seller_workspace.services.supplier_monitor.repository import (
     FAILED_HISTORY_RETENTION_SECONDS,
+    HISTORY_PRUNE_INTERVAL_SECONDS,
     SUCCESS_HISTORY_RETENTION_SECONDS,
     _prune_supplier_monitor_history,
     initialize_schema,
+    prune_supplier_monitor_history,
 )
 
 
@@ -134,3 +136,37 @@ def test_catalog_retention_only_removes_expired_terminal_jobs_and_their_children
     assert remaining_observations == expected_jobs
     assert remaining_events == expected_jobs
     assert foreign_key_errors == []
+
+
+def test_scheduled_retention_entry_point_honors_the_six_hour_guard(tmp_path):
+    now = 2_000_000_000
+    database = _database(tmp_path / "scheduled-retention.sqlite3")
+    with sqlite3.connect(database) as conn:
+        expired_job = _insert_job(
+            conn,
+            product_id=1,
+            status="succeeded",
+            job_kind="catalog",
+            completed_at=now - 15 * DAY,
+            now=now,
+        )
+        _insert_children(conn, expired_job, 1, now)
+
+    assert prune_supplier_monitor_history(now=now, database=database) == 1
+
+    with sqlite3.connect(database) as conn:
+        second_job = _insert_job(
+            conn,
+            product_id=2,
+            status="succeeded",
+            job_kind="catalog",
+            completed_at=now - 15 * DAY,
+            now=now,
+        )
+        _insert_children(conn, second_job, 2, now)
+
+    assert prune_supplier_monitor_history(now=now + 60, database=database) == 0
+    assert prune_supplier_monitor_history(
+        now=now + HISTORY_PRUNE_INTERVAL_SECONDS + 1,
+        database=database,
+    ) == 1

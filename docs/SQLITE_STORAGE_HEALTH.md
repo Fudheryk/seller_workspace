@@ -2,6 +2,10 @@
 
 Date : 22 octobre 2026
 
+Le plan de montée en charge et les priorités opérationnelles associées sont
+documentés dans
+[SUPPLIER_MONITOR_CAPACITY_PLAN.md](SUPPLIER_MONITOR_CAPACITY_PLAN.md).
+
 ## Architecture
 
 `scripts/maintenance/check_sqlite_storage_health.py` ouvre `database.db` avec
@@ -72,11 +76,22 @@ résolu dans l'environnement minimal de cron. Il s'exécute après la collecte
 Performance de 06:20 et écrit dans
 `runtime/logs/sqlite-storage-health.log`.
 
-Le Health global horaire (`hourly_healthcheck.py`) relit le dernier snapshot
-sans relancer le checker. Un warning reste compatible avec un Health global OK.
-Un critical, un snapshot absent ou un snapshot vieux de plus de 30 heures rend
-le Health global KO. L'email est alors envoyé exclusivement par
+Le Health global horaire (`hourly_healthcheck.py`) vérifie que le dernier
+snapshot quotidien a moins de 30 heures, puis collecte une vue SQLite courante
+en lecture seule et l'évalue contre l'historique quotidien. Cette vue horaire
+n'est pas ajoutée aux 64 snapshots afin de préserver la référence de croissance
+sur sept jours. Elle remplace atomiquement
+`runtime/cache/sqlite-storage-health-current.json`, lu par la page Santé afin
+qu'un incident résolu ne reste pas affiché comme actif. Un warning reste
+compatible avec un Health global OK. Un
+critical, un snapshot absent ou un snapshot quotidien vieux de plus de 30
+heures rend le Health global KO. L'email est alors envoyé exclusivement par
 `hourly_healthcheck.send_alert_email`, comme pour les autres contrôles.
+
+La rétention Supplier Monitor est également déclenchée chaque heure par
+`prune_supplier_monitor_history.py`. Son garde-fou de six heures évite les
+purges inutiles et rend la maintenance indépendante des réclamations de jobs
+par l'extension.
 
 Le checker écrit ses événements structurés dans le journal d'activité existant
 via `core.logging.log_activity`. Chaque événement contient `severity`, `check`,

@@ -137,6 +137,18 @@ class UnauthorizedPolicyClient(FakeRestClient):
         return super().get_json(path, **kwargs)
 
 
+class BusinessPolicyIneligibleClient(FakeRestClient):
+    def get_json(self, path, **kwargs):
+        if path.endswith("payment_policy"):
+            self.calls.append((path, kwargs))
+            raise EbayRestApiError(
+                400,
+                path,
+                (EbayRestErrorDetail("20403", "User is not eligible for Business Policy."),),
+            )
+        return super().get_json(path, **kwargs)
+
+
 def test_uses_local_seller_config_when_ebay_fulfillment_policy_returns_500(monkeypatch):
     reference = SellerMarketplaceConfig(
         7, "EBAY_FR", "pay-fr", "ship-fr", "return-fr", "warehouse-fr", True
@@ -176,3 +188,23 @@ def test_auth_errors_still_fail_marketplace_discovery(monkeypatch):
         discovery.discover_shop_seller_marketplaces(1, client=UnauthorizedPolicyClient())
 
     assert caught.value.status_code == 401
+
+
+def test_business_policy_ineligibility_is_reported_as_missing_resources(monkeypatch):
+    _patch_connected_shop(monkeypatch, None)
+    client = BusinessPolicyIneligibleClient()
+
+    values = discovery.discover_shop_seller_marketplaces(1, client=client)
+
+    assert len(values) == 4
+    assert all(value.ready is False for value in values)
+    assert all(
+        value.missing == (
+            "payment_policy",
+            "fulfillment_policy",
+            "return_policy",
+            "enabled_inventory_location",
+        )
+        for value in values
+    )
+    assert sum(path.endswith("payment_policy") for path, _ in client.calls) == 4

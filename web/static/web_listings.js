@@ -51,6 +51,10 @@ const markupUndoMessage = document.querySelector("#markupUndoMessage");
 const markupUndoButton = document.querySelector("#markupUndoButton");
 const bulkRemovalDialog = document.querySelector("#bulkRemovalDialog");
 const bulkRemovalSummary = document.querySelector("#bulkRemovalSummary");
+const bulkRemovalItemIds = document.querySelector("#bulkRemovalItemIds");
+const bulkRemovalSelectionReviewed = document.querySelector("#bulkRemovalSelectionReviewed");
+const bulkRemovalPermanentAccepted = document.querySelector("#bulkRemovalPermanentAccepted");
+const bulkRemovalExpectedPhrase = document.querySelector("#bulkRemovalExpectedPhrase");
 const bulkRemovalConfirmation = document.querySelector("#bulkRemovalConfirmation");
 const bulkRemovalComment = document.querySelector("#bulkRemovalComment");
 const bulkRemovalFeedback = document.querySelector("#bulkRemovalFeedback");
@@ -98,6 +102,7 @@ let candidateDebounce;
 let selectedListing = null;
 let associationMode = "create";
 const selectedItems = new Set();
+let bulkRemovalSelection = [];
 const listingsById = new Map();
 let defaultMarkup = null;
 let matchingItemIds = [];
@@ -109,6 +114,12 @@ let identifierTags = [];
 let listingsLoadSequence = 0;
 let listingsLoading = false;
 let paginationState = { total: 0, offset: 0, hasMore: false, rowCount: 0 };
+let activeTitleEditor = null;
+
+const INLINE_TITLE_MIN_LENGTH = 60;
+const INLINE_TITLE_MAX_LENGTH = 80;
+const INLINE_TITLE_FORBIDDEN = /[!@*<>]/;
+const INLINE_TITLE_EMOJI = /[\u2600-\u27BF]|[\u{1F000}-\u{1FAFF}]/u;
 
 const listingHashFilters = {
   all: "all",
@@ -134,6 +145,122 @@ function text(value) {
 
 function listingTitle(listing) {
   return listing.title || listing.source?.title || "";
+}
+
+function normalizeInlineTitle(value) {
+  return String(value || "").normalize("NFC").replace(/\s+/g, " ").trim();
+}
+
+function inlineTitleError(value) {
+  const title = normalizeInlineTitle(value);
+  if (title.length < INLINE_TITLE_MIN_LENGTH) return `Minimum ${INLINE_TITLE_MIN_LENGTH} caractères.`;
+  if (title.length > INLINE_TITLE_MAX_LENGTH) return `Maximum ${INLINE_TITLE_MAX_LENGTH} caractères.`;
+  if (INLINE_TITLE_FORBIDDEN.test(title)) return "Caractères non autorisés : ! @ * < >";
+  if (INLINE_TITLE_EMOJI.test(title)) return "Les emojis ne sont pas autorisés dans un titre eBay.";
+  return "";
+}
+
+function renderInlineTitleControl(host, listing, row) {
+  host.querySelector(".listing-title-control, .listing-title-editor")?.remove();
+  const control = document.createElement("button");
+  control.type = "button";
+  control.className = "listing-title-control";
+  control.textContent = text(listingTitle(listing));
+  control.title = listing.updatesBlocked || listing.remoteState !== "active"
+    ? "Ce titre ne peut pas être modifié tant que l’annonce est bloquée ou inactive."
+    : "Cliquer pour modifier le titre eBay";
+  control.disabled = listing.updatesBlocked || listing.remoteState !== "active";
+  control.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (!control.disabled) startInlineTitleEdit(host, listing, row, control);
+  });
+  host.prepend(control);
+}
+
+function startInlineTitleEdit(host, listing, row, control) {
+  if (activeTitleEditor?.cancel) activeTitleEditor.cancel();
+  const editor = document.createElement("div");
+  editor.className = "listing-title-editor";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.maxLength = INLINE_TITLE_MAX_LENGTH;
+  input.value = listingTitle(listing);
+  input.setAttribute("aria-label", `Titre eBay de l’Item ${listing.ebayId}`);
+  const status = document.createElement("small");
+  status.className = "listing-title-status";
+  const updateStatus = () => {
+    const error = inlineTitleError(input.value);
+    input.classList.toggle("invalid", Boolean(error));
+    status.classList.toggle("error", Boolean(error));
+    status.textContent = error || `${normalizeInlineTitle(input.value).length}/${INLINE_TITLE_MAX_LENGTH} · Entrée pour valider · Échap pour annuler`;
+    return error;
+  };
+  editor.append(input, status);
+  control.replaceWith(editor);
+
+  let cancelled = false;
+  let saving = false;
+  const cancel = () => {
+    if (saving) return;
+    cancelled = true;
+    if (activeTitleEditor?.editor === editor) activeTitleEditor = null;
+    renderInlineTitleControl(host, listing, row);
+  };
+  const save = async () => {
+    if (cancelled || saving || !editor.isConnected) return;
+    const error = updateStatus();
+    if (error) {
+      requestAnimationFrame(() => input.focus());
+      return;
+    }
+    const title = normalizeInlineTitle(input.value);
+    if (title === listingTitle(listing)) {
+      cancel();
+      return;
+    }
+    saving = true;
+    input.disabled = true;
+    status.classList.remove("error");
+    status.textContent = "Synchronisation avec eBay…";
+    try {
+      const response = await fetch("/api/shops/listings/title", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shopId, ebayId: listing.ebayId, title }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Impossible de modifier le titre eBay.");
+      listing.title = result.title;
+      listingsById.set(listing.ebayId, listing);
+      activeTitleEditor = null;
+      renderInlineTitleControl(host, listing, row);
+      const saved = host.querySelector(".listing-title-control");
+      saved?.classList.add("saved");
+      setTimeout(() => saved?.classList.remove("saved"), 1400);
+    } catch (error) {
+      saving = false;
+      input.disabled = false;
+      input.classList.add("invalid");
+      status.classList.add("error");
+      status.textContent = error instanceof Error ? error.message : "Impossible de modifier le titre eBay.";
+      requestAnimationFrame(() => input.focus());
+    }
+  };
+  activeTitleEditor = { editor, row, cancel, save };
+  input.addEventListener("input", updateStatus);
+  input.addEventListener("blur", save);
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      input.blur();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      cancel();
+    }
+  });
+  updateStatus();
+  input.focus();
+  input.select();
 }
 
 function listingSku(listing) {
@@ -545,6 +672,129 @@ function fillMarkupCell(cell, listing) {
   cell.append(rest);
 }
 
+function fillAdsCell(cell, listing) {
+  cell.replaceChildren();
+  cell.className = "ads-cell";
+  const advertising = listing.advertising || {};
+  if (!advertising.rate) {
+    cell.textContent = "—";
+    return;
+  }
+  const rest = document.createElement(advertising.editable ? "button" : "span");
+  if (advertising.editable) rest.type = "button";
+  rest.className = `ads-rest${advertising.managed ? "" : " is-custom"}`;
+  const mode = document.createElement("strong");
+  mode.textContent = advertising.mode === "automatic" ? "Auto" : (advertising.managed ? "Managed" : "Custom");
+  const rate = document.createElement("span");
+  rate.textContent = `${advertising.rate} %`;
+  rest.append(mode, rate);
+  rest.title = advertising.mode === "automatic"
+    ? "Taux ajusté automatiquement dans les limites de la marketplace."
+    : advertising.managed
+    ? "Taux publicitaire hérité des paramètres du shop."
+    : "Taux publicitaire propre à cette annonce.";
+  if (advertising.editable) {
+    rest.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openInlineAdsEditor(cell, listing);
+    });
+  }
+  cell.append(rest);
+}
+
+function openInlineAdsEditor(cell, listing) {
+  closeActiveEditor();
+  const advertising = listing.advertising || {};
+  const editor = document.createElement("div");
+  editor.className = "ads-editor";
+  const mode = document.createElement("select");
+  mode.setAttribute("aria-label", "Advertising mode");
+  mode.append(new Option("Managed", "managed"), new Option("Custom", "custom"));
+  mode.value = advertising.managed ? "managed" : "custom";
+  const input = document.createElement("input");
+  input.type = "number";
+  input.min = "2";
+  input.max = String(advertising.maximumRate || "4");
+  input.step = "0.1";
+  input.inputMode = "decimal";
+  input.setAttribute("aria-label", "Advertising rate percentage");
+  input.value = advertising.managed
+    ? String(advertising.defaultRate || advertising.rate || "2")
+    : String(advertising.rate || advertising.defaultRate || "2");
+  const actions = document.createElement("div");
+  actions.className = "ads-editor-actions";
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "ads-save";
+  save.textContent = "✓";
+  save.setAttribute("aria-label", "Apply advertising rate");
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = "×";
+  cancel.setAttribute("aria-label", "Cancel advertising change");
+  actions.append(save, cancel);
+  editor.append(mode, input, actions);
+
+  function syncMode() {
+    input.disabled = mode.value === "managed";
+    if (input.disabled) input.value = String(advertising.defaultRate || advertising.rate || "2");
+  }
+  function restore() { fillAdsCell(cell, listing); }
+  activeEditor = { restore };
+  syncMode();
+  mode.addEventListener("click", (event) => event.stopPropagation());
+  mode.addEventListener("change", syncMode);
+  input.addEventListener("click", (event) => event.stopPropagation());
+  cancel.addEventListener("click", (event) => {
+    event.stopPropagation();
+    closeActiveEditor();
+  });
+  async function apply() {
+    const managed = mode.value === "managed";
+    const rate = parseDecimal(input.value);
+    const maximumRate = parseDecimal(advertising.maximumRate || "4");
+    if (!managed && (!Number.isFinite(rate) || rate < 2 || rate > maximumRate)) {
+      input.setCustomValidity(`Enter a rate between 2 and ${maximumRate}%.`);
+      input.reportValidity();
+      return;
+    }
+    input.setCustomValidity("");
+    save.disabled = true;
+    await submitAds(listing.ebayId, { managed, advertisingRate: managed ? null : rate });
+  }
+  save.addEventListener("click", (event) => {
+    event.stopPropagation();
+    apply();
+  });
+  input.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    if (event.key === "Enter") { event.preventDefault(); apply(); }
+    if (event.key === "Escape") { event.preventDefault(); closeActiveEditor(); }
+  });
+  cell.replaceChildren(editor);
+  (input.disabled ? mode : input).focus();
+  if (!input.disabled) input.select();
+}
+
+async function submitAds(ebayId, payload) {
+  const response = await fetch("/api/shops/listings/ads", {
+    method: "PUT",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ shopId, ebayId, ...payload }),
+  });
+  if (response.status === 401) { window.location.replace("/login"); return; }
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    count.textContent = result.error || "Unable to update advertising rate.";
+    closeActiveEditor();
+    return;
+  }
+  closeActiveEditor();
+  await loadListings();
+}
+
 function fillPriceCell(cell, listing) {
   cell.replaceChildren();
   cell.className = "price price-cell";
@@ -856,6 +1106,7 @@ function renderAvailabilityPeriod(target, { active, days, averageDays, confidenc
 
 function renderHistory(payload) {
   activeEditor = null;
+  activeTitleEditor = null;
   renderSupplierFilter(payload.supplierFilters || []);
   listingsById.clear();
   rows.replaceChildren();
@@ -964,6 +1215,7 @@ function render(payload) {
   activeListingsTable.hidden = false;
   historyListingsTable.hidden = true;
   activeEditor = null;
+  activeTitleEditor = null;
   defaultMarkup = payload.defaultMarkup || null;
   renderSupplierFilter(payload.supplierFilters || []);
   listingsById.clear();
@@ -976,8 +1228,8 @@ function render(payload) {
     row.tabIndex = 0;
     row.innerHTML = `
       <td class="selection"></td>
-      <td class="product-cell"><div class="listing-product"><img class="listing-thumbnail" alt="" loading="lazy" hidden><div><strong></strong><span></span></div></div></td>
-      <td class="marketplace"></td><td class="cost"></td><td class="markup"></td><td class="price"></td><td class="profit"><strong></strong><span></span></td><td class="quantity"></td>
+      <td class="product-cell"><div class="listing-product"><img class="listing-thumbnail" alt="" loading="lazy" hidden><div><span></span></div></div></td>
+      <td class="marketplace"></td><td class="cost"></td><td class="markup"></td><td class="price"></td><td class="profit"><strong></strong><span></span></td><td class="ads-cell"></td><td class="quantity"></td>
       <td class="dispo"></td><td class="indispo"></td><td><span class="status-pill ${kind}"></span></td><td class="destination"></td>`;
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
@@ -994,7 +1246,8 @@ function render(payload) {
       updateBulkSelection();
     });
     row.querySelector(".selection").append(checkbox);
-    row.querySelector("strong").textContent = text(listingTitle(listing));
+    const titleHost = row.querySelector(".listing-product > div");
+    renderInlineTitleControl(titleHost, listing, row);
     row.querySelector(".product-cell span").textContent = `SKU: ${text(listingSku(listing))} · Item: ${text(listing.ebayId)}`;
     const thumbnail = row.querySelector(".listing-thumbnail");
     const imageUrl = listingImage(listing);
@@ -1004,6 +1257,7 @@ function render(payload) {
       thumbnail.hidden = false;
       thumbnail.addEventListener("error", () => { thumbnail.hidden = true; }, { once: true });
     }
+    fillAdsCell(row.querySelector(".ads-cell"), listing);
     fillMarketplace(row.querySelector(".marketplace"), listing.marketplaceId);
     const costCell = row.querySelector(".cost");
     fillMoneyDisplay(
@@ -1058,7 +1312,7 @@ function render(payload) {
       row.querySelector(".destination").append(link);
     } else row.querySelector(".destination").textContent = "—";
     row.addEventListener("click", (event) => {
-      if (event.target.closest("a, button, input, .markup-editor, .price-editor")) return;
+      if (event.target.closest("a, button, input, .markup-editor, .price-editor, .listing-title-editor") || activeTitleEditor) return;
       if (isSelectionMode()) {
         toggleListingCheckbox(checkbox);
         return;
@@ -1162,7 +1416,13 @@ function updateBulkSelection() {
 }
 
 function showBulkRemovalConfirmation() {
-  bulkRemovalSummary.textContent = `${selectedItems.size} listing(s) will be ended on eBay.`;
+  bulkRemovalSelection = [...selectedItems];
+  const expectedPhrase = `DELETE ${bulkRemovalSelection.length}`;
+  bulkRemovalSummary.textContent = `${bulkRemovalSelection.length} listing(s) will be ended on eBay. This selection is now frozen for this confirmation.`;
+  bulkRemovalItemIds.textContent = bulkRemovalSelection.join("\n");
+  bulkRemovalExpectedPhrase.textContent = expectedPhrase;
+  bulkRemovalSelectionReviewed.checked = false;
+  bulkRemovalPermanentAccepted.checked = false;
   bulkRemovalConfirmation.value = "";
   bulkRemovalComment.value = "";
   bulkRemovalFeedback.textContent = "";
@@ -1171,8 +1431,24 @@ function showBulkRemovalConfirmation() {
 }
 
 async function removeSelectedListings() {
-  if (bulkRemovalConfirmation.value !== "DELETE") {
-    bulkRemovalFeedback.textContent = "Type DELETE exactly to confirm.";
+  const expectedPhrase = `DELETE ${bulkRemovalSelection.length}`;
+  if (!bulkRemovalSelection.length) {
+    bulkRemovalFeedback.textContent = "The frozen selection is empty. Close this dialog and select the listings again.";
+    return;
+  }
+  if (!bulkRemovalSelectionReviewed.checked) {
+    bulkRemovalFeedback.textContent = "Step 1/3: confirm that you reviewed the exact selection.";
+    bulkRemovalSelectionReviewed.focus();
+    return;
+  }
+  if (!bulkRemovalPermanentAccepted.checked) {
+    bulkRemovalFeedback.textContent = "Step 2/3: acknowledge the permanent removal.";
+    bulkRemovalPermanentAccepted.focus();
+    return;
+  }
+  if (bulkRemovalConfirmation.value !== expectedPhrase) {
+    bulkRemovalFeedback.textContent = `Step 3/3: type ${expectedPhrase} exactly.`;
+    bulkRemovalConfirmation.focus();
     return;
   }
   if (["RequireCompliance", "OtherListingError"].includes(bulkRemovalReason.value)
@@ -1190,10 +1466,14 @@ async function removeSelectedListings() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         shopId,
-        itemIds: [...selectedItems],
+        itemIds: bulkRemovalSelection,
         reason: bulkRemovalReason.value,
         operatorComment: bulkRemovalComment.value.trim(),
-        confirmation: "DELETE",
+        confirmations: {
+          selectionReviewed: bulkRemovalSelectionReviewed.checked,
+          permanentRemovalAccepted: bulkRemovalPermanentAccepted.checked,
+          phrase: bulkRemovalConfirmation.value,
+        },
       }),
     });
     if (response.status === 401) { window.location.replace("/login"); return; }

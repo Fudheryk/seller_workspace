@@ -79,7 +79,16 @@ Rules:
 - Never invent an image URL. images must contain every candidate_images URL.
   You may only reorder them. Do not drop a source photo.
 - images[0] must also be primary_image.
-- title must contain at most 80 characters.
+- Write a commercially strong eBay title in the marketplace language. Front-load
+  the precise product type and the buyer keywords most likely to be searched,
+  followed by the strongest source-supported differentiators such as size,
+  capacity, quantity, material, compatibility, or intended use.
+- Aim for 70 to 80 characters when the source contains enough useful facts, but
+  never pad the title merely to reach that range. The absolute maximum is 80
+  Unicode characters.
+- Avoid generic titles and filler words. Do not repeat keywords, use promotional
+  claims, invent benefits, write in ALL CAPS, or add decorative special
+  characters. Every term must help identify or differentiate the exact product.
 - The title and description may only contain source-supported facts, plus
   additional factual details visibly present on the MAIN PRODUCT IMAGE when
   that image is supplied (URL and/or attached file).

@@ -11,8 +11,6 @@ const publicationModeHelp = document.querySelector("#publicationModeHelp");
 const descriptionTemplate = document.querySelector("#descriptionTemplate");
 const descriptionTemplateHelp = document.querySelector("#descriptionTemplateHelp");
 const openAfterPublication = document.querySelector("#openAfterPublication");
-const enableGeneralCampaign = document.querySelector("#enableGeneralCampaign");
-const autoConfirmZeroFees = document.querySelector("#autoConfirmZeroFees");
 const taxonomyQuery = document.querySelector("#taxonomyQuery");
 const resetCaptureButton = document.querySelector("#resetCapture");
 const retryCaptureButton = document.querySelector("#retryCapture");
@@ -36,6 +34,12 @@ const confirmSupplierReadd = document.querySelector("#confirmSupplierReadd");
 const regenerateListingUrl = document.querySelector("#regenerateListingUrl");
 const regenerateListingButton = document.querySelector("#regenerateListing");
 const regenerateListingProgress = document.querySelector("#regenerateListingProgress");
+const regenerateTitle = document.querySelector("#regenerateTitle");
+const regenerateCategory = document.querySelector("#regenerateCategory");
+const regenerateDescription = document.querySelector("#regenerateDescription");
+const refreshRegenerationSupplier = document.querySelector("#refreshRegenerationSupplier");
+const reviewRegenerationBeforeApply = document.querySelector("#reviewRegenerationBeforeApply");
+const regenerationOptionsHelp = document.querySelector("#regenerationOptionsHelp");
 const bulkRegenerateCount = document.querySelector("#bulkRegenerateCount");
 const previewBulkRegenerateButton = document.querySelector("#previewBulkRegenerate");
 const startBulkRegenerateButton = document.querySelector("#startBulkRegenerate");
@@ -55,7 +59,11 @@ const resumePublicationButton = document.querySelector("#resumePublication");
 const assistantStepList = document.querySelector("#assistantStepList");
 const retryCaptureStepButton = document.querySelector("#retryCaptureStep");
 const retryCategoryStepButton = document.querySelector("#retryCategoryStep");
+const categoryStepTitle = document.querySelector("#categoryStepTitle");
+const categoryResponseLabel = document.querySelector("#categoryResponseLabel");
 const retryListingStepButton = document.querySelector("#retryListingStep");
+const listingStepTitle = document.querySelector("#listingStepTitle");
+const listingResponseLabel = document.querySelector("#listingResponseLabel");
 const retryDraftStepButton = document.querySelector("#retryDraftStep");
 const retryMissingAspectsButton = document.querySelector("#retryMissingAspects");
 const retryPublicationStepButton = document.querySelector("#retryPublicationStep");
@@ -108,6 +116,7 @@ let publicationStatusTimer = null;
 let preparePublicationRunning = false;
 let autoConfirmRunning = false;
 const manuallyEditedJsonFields = new WeakSet();
+const pendingManualJsonKinds = new Set();
 let captureQueue = {
   items: [],
   index: 0,
@@ -131,7 +140,9 @@ const PRODUCT_MEDIA_RETRY_COUNT = 3;
 const CAPTURE_AUTO_RETRY_COUNT = 3;
 const STEP_AUTO_RETRY_LIMIT = 3;
 const EBAY_PUBLICATION_RETRY_DELAYS_MS = [15000, 30000, 60000];
+const ASSISTANT_REQUEST_TIMEOUT_MS = 240000;
 const CHATGPT_BULK_BATCH_SIZE = 10;
+const MAX_BULK_CAPTURE = 500;
 const MAX_BULK_REGENERATE = 50;
 const USER_PAUSE_REASON = "File mise en pause.";
 let jsonResumeTimer = null;
@@ -172,6 +183,7 @@ const CHATGPT_JOB_LABELS = {
   retrying: "JSON invalide, nouvelle tentative…",
   step_retrying: "Relance automatique de l'étape…",
   correcting: "Auto-correction du JSON ChatGPT…",
+  manual_override: "JSON opérateur appliqué, reprise automatique…",
   extracting: "Extraction du JSON…",
   done: "JSON récupéré.",
   needs_login: "Connectez-vous à ChatGPT dans l'onglet ouvert, puis relancez.",
@@ -189,6 +201,43 @@ async function persistPublicationOption(values) {
 function estimatedFeesAreZero(feeEstimate) {
   const value = Number(feeEstimate?.total?.value);
   return Number.isFinite(value) && value === 0;
+}
+
+function regenerationOptionsFromUi() {
+  const reevaluateCategory = Boolean(regenerateCategory?.checked);
+  return {
+    optimizeTitle: regenerateTitle?.checked !== false,
+    reevaluateCategory,
+    regenerateDescription: Boolean(regenerateDescription?.checked),
+    refreshSupplier: Boolean(refreshRegenerationSupplier?.checked),
+    humanReview: reevaluateCategory || reviewRegenerationBeforeApply?.checked !== false,
+  };
+}
+
+function renderRegenerationOptions() {
+  if (reviewRegenerationBeforeApply) {
+    if (regenerateCategory?.checked) reviewRegenerationBeforeApply.checked = true;
+    reviewRegenerationBeforeApply.disabled = Boolean(regenerateCategory?.checked);
+  }
+  if (!regenerationOptionsHelp) return;
+  const options = regenerationOptionsFromUi();
+  const scope = options.optimizeTitle && options.reevaluateCategory
+    && options.regenerateDescription && options.refreshSupplier
+    ? "Régénération complète : titre, catégorie, champs, description et photos."
+    : [
+      options.optimizeTitle ? "titre" : "",
+      options.reevaluateCategory ? "catégorie et champs" : "",
+      options.regenerateDescription ? "description fournisseur uniquement" : "",
+      options.refreshSupplier ? "actualisation fournisseur" : "",
+    ].filter(Boolean).join(" · ");
+  regenerationOptionsHelp.textContent = scope
+    ? `${scope}${options.humanReview ? " Validation humaine avant application." : " Application automatique après validation serveur."}`
+    : "Cochez au moins un élément à traiter.";
+}
+
+async function persistRegenerationOptions() {
+  renderRegenerationOptions();
+  await chrome.storage.local.set({ regenerationOptions: regenerationOptionsFromUi() });
 }
 
 function isListingRegeneration() {
@@ -228,7 +277,33 @@ function emptyCaptureQueueState(extra = {}) {
     workerId: extra.workerId || "",
     nextRetryAt: Number(extra.nextRetryAt) || null,
     requestId: extra.requestId || "",
+    campaignType: extra.campaignType || "",
+    campaignSummary: extra.campaignSummary && typeof extra.campaignSummary === "object"
+      ? { ...extra.campaignSummary }
+      : null,
   };
+}
+
+function updateCampaignSummary(job) {
+  if (!job || typeof job !== "object") return;
+  if (job.campaignType) captureQueue.campaignType = job.campaignType;
+  if (captureQueue.campaignType) {
+    captureQueue.campaignSummary = {
+      id: Number(job.id) || captureQueue.jobId,
+      status: job.status || "",
+      totalCount: Number(job.totalCount) || 0,
+      succeededCount: Number(job.succeededCount) || 0,
+      failedCount: Number(job.failedCount) || 0,
+      skippedCount: Number(job.skippedCount) || 0,
+      needsActionCount: Number(job.needsActionCount) || 0,
+      queuedCount: Number(job.queuedCount) || 0,
+      leasedCount: Number(job.leasedCount) || 0,
+      retryWaitCount: Number(job.retryWaitCount) || 0,
+      remainingCount: Number(job.remainingCount) || 0,
+      blockerMessage: job.blockerMessage || "",
+      criteria: job.campaignCriteria || captureQueue.campaignSummary?.criteria || {},
+    };
+  }
 }
 
 function canConfirmPreparedFees(feeEstimate) {
@@ -298,8 +373,6 @@ function normalizedSettings(requireMarketplace = false) {
     publicationMode: publicationMode.value,
     descriptionTemplate: normalizedDescriptionTemplate(),
     openAfterPublication: openAfterPublication.checked,
-    enableGeneralCampaign: enableGeneralCampaign.checked,
-    autoConfirmZeroFees: autoConfirmZeroFees.checked,
     taxonomyQuery: taxonomyQuery.value.trim(),
   };
 }
@@ -314,9 +387,8 @@ async function loadSettings() {
     "publicationMode",
     "descriptionTemplate",
     "openAfterPublication",
-    "enableGeneralCampaign",
-    "autoConfirmZeroFees",
     "taxonomyQuery",
+    "regenerationOptions",
   ]);
   serverUrl.value = stored.serverUrl || DEFAULT_SERVER_URL;
   shopId.value = stored.shopId || "";
@@ -326,13 +398,39 @@ async function loadSettings() {
   publicationMode.value = stored.publicationMode === "review" ? "review" : "immediate";
   descriptionTemplate.value = normalizedDescriptionTemplate(stored.descriptionTemplate);
   openAfterPublication.checked = stored.openAfterPublication !== false;
-  enableGeneralCampaign.checked = stored.enableGeneralCampaign !== false;
-  autoConfirmZeroFees.checked = stored.autoConfirmZeroFees !== false;
+  const storedRegeneration = stored.regenerationOptions && typeof stored.regenerationOptions === "object"
+    ? stored.regenerationOptions
+    : {};
+  const legacyRegenerationOptions = !("regenerateDescription" in storedRegeneration);
+  if (regenerateTitle) {
+    regenerateTitle.checked = legacyRegenerationOptions
+      ? false
+      : storedRegeneration.optimizeTitle === true;
+  }
+  if (regenerateCategory) regenerateCategory.checked = storedRegeneration.reevaluateCategory === true;
+  if (regenerateDescription) {
+    regenerateDescription.checked = legacyRegenerationOptions
+      ? true
+      : storedRegeneration.regenerateDescription === true;
+  }
+  if (refreshRegenerationSupplier) {
+    refreshRegenerationSupplier.checked = legacyRegenerationOptions
+      ? true
+      : storedRegeneration.refreshSupplier === true;
+  }
+  if (reviewRegenerationBeforeApply) {
+    reviewRegenerationBeforeApply.checked = storedRegeneration.humanReview !== false;
+  }
+  renderRegenerationOptions();
   renderPublicationMode();
   renderDescriptionTemplate();
   taxonomyQuery.value = stored.taxonomyQuery || "";
   // Nettoie l'ancien réglage qui interrompait le flux au brouillon interne.
-  await chrome.storage.local.remove("developerMode");
+  await chrome.storage.local.remove([
+    "developerMode",
+    "autoConfirmZeroFees",
+    "enableGeneralCampaign",
+  ]);
   renderSession();
 }
 
@@ -722,16 +820,51 @@ async function createDurableBulkJob() {
   const payload = await bulkApiRequest("/api/ebay/bulk-jobs", {
     kind: captureQueue.kind === "regenerate" ? "regenerate" : "create",
     requestId,
+    // Regeneration queues are shared by all extension instances connected to
+    // the same shop. Supplier capture remains an explicit operator-owned list.
+    joinActive: captureQueue.kind === "regenerate",
     items: captureQueue.items.map((item) => ({
       itemKey: String(item.ebayId || item.url),
       url: item.url,
       ebayId: item.ebayId || undefined,
+      listingUrl: item.listingUrl || undefined,
       marketplaceId: item.marketplaceId || undefined,
       listingTitle: item.listingTitle || undefined,
     })),
   });
   captureQueue.jobId = payload.job.id;
   captureQueue.workerId = workerId;
+  if (captureQueue.kind === "regenerate" && Array.isArray(payload.job.items)) {
+    captureQueue.items = payload.job.items.map((serverItem) => {
+      const source = serverItem.payload || {};
+      const local = captureQueue.items.find(
+        (item) => String(item.ebayId || item.url) === String(serverItem.itemKey),
+      );
+      const status = serverItem.status === "succeeded"
+        ? "done"
+        : serverItem.status === "skipped"
+          ? "skipped"
+          : ["failed", "needs_action"].includes(serverItem.status)
+            ? serverItem.status
+            : serverItem.status === "leased"
+              ? "waiting"
+              : "pending";
+      return {
+        ...(local || {}),
+        url: source.url || local?.url || "",
+        ebayId: source.ebayId || local?.ebayId || serverItem.itemKey,
+        listingUrl: source.listingUrl || local?.listingUrl || "",
+        listingTitle: source.listingTitle || local?.listingTitle || "",
+        marketplaceId: source.marketplaceId || local?.marketplaceId || "",
+        purpose: "regenerate",
+        status,
+        detail: serverItem.status === "leased"
+          ? "Traitement attribué à une autre extension."
+          : (serverItem.lastErrorMessage || ""),
+      };
+    });
+    captureQueue.index = 0;
+  }
   captureQueue.nextRetryAt = null;
   await persistCaptureQueue();
 }
@@ -760,11 +893,27 @@ async function ensureDurableBulkClaim() {
   const response = await bulkApiRequest(`/api/ebay/bulk-jobs/${captureQueue.jobId}/claim`, {
     workerId: captureQueue.workerId,
   });
+  updateCampaignSummary(response.job);
   if (!response.item) {
     await handleNoDurableClaim(response.job);
     return null;
   }
-  const item = localQueueItemForClaim(response.item);
+  let item = localQueueItemForClaim(response.item);
+  if (!item && captureQueue.campaignType) {
+    const source = response.item.payload || {};
+    item = {
+      url: source.url || "",
+      ebayId: source.ebayId || response.item.itemKey,
+      listingUrl: source.listingUrl || "",
+      listingTitle: source.listingTitle || "",
+      marketplaceId: source.marketplaceId || "",
+      purpose: "regenerate",
+      regenerationOptions: source.regenerationOptions || null,
+      status: "pending",
+      detail: "",
+    };
+    captureQueue.items.push(item);
+  }
   if (!item) throw new Error(`Item serveur inconnu dans la file : ${response.item.itemKey}`);
   captureQueue.index = captureQueue.items.indexOf(item);
   item.bulkItemId = response.item.id;
@@ -799,12 +948,29 @@ function startBulkHeartbeat(item) {
 
 async function handleNoDurableClaim(job) {
   if (bulkRetryTimer) clearTimeout(bulkRetryTimer);
+  updateCampaignSummary(job);
+  const leasedCount = Number(job?.leasedCount)
+    || (job?.items || []).filter((item) => item.status === "leased").length;
+  if (job?.status === "running" && leasedCount) {
+    captureQueue.running = true;
+    captureQueue.nextRetryAt = Math.ceil((Date.now() + 5000) / 1000);
+    await persistCaptureQueue();
+    renderCaptureQueue();
+    showStatus(
+      `Aucun listing libre · ${leasedCount} en cours sur les autres extensions · nouvelle vérification dans 5 s…`,
+      "info",
+    );
+    bulkRetryTimer = setTimeout(() => runCurrentCaptureQueueItem().catch((error) => {
+      showStatus(error.message, "error");
+    }), 5000);
+    return;
+  }
   const retryTimes = (job?.items || [])
     .filter((item) => item.status === "retry_wait" && item.nextAttemptAt)
     .map((item) => Number(item.nextAttemptAt))
     .filter(Boolean);
-  if (retryTimes.length) {
-    captureQueue.nextRetryAt = Math.min(...retryTimes);
+  if (retryTimes.length || job?.nextRetryAt) {
+    captureQueue.nextRetryAt = Number(job?.nextRetryAt) || Math.min(...retryTimes);
     captureQueue.running = true;
     await persistCaptureQueue();
     renderCaptureQueue();
@@ -813,6 +979,23 @@ async function handleNoDurableClaim(job) {
     bulkRetryTimer = setTimeout(() => runCurrentCaptureQueueItem().catch((error) => {
       showStatus(error.message, "error");
     }), Math.min(delayMs, 2147483647));
+    return;
+  }
+  const selectedOptions = regenerationOptionsFromUi();
+  if (
+    !captureQueue.campaignType
+    && captureQueue.kind === "regenerate"
+    && ["completed", "completed_with_errors"].includes(job?.status)
+    && selectedOptions.optimizeTitle
+    && !selectedOptions.reevaluateCategory
+    && !selectedOptions.regenerateDescription
+    && !selectedOptions.refreshSupplier
+  ) {
+    captureQueue.running = false;
+    captureQueue.nextRetryAt = null;
+    await persistCaptureQueue();
+    showStatus("Lot précédent terminé · passage automatique à la campagne globale des titres…", "info");
+    await joinGlobalTitleCampaign();
     return;
   }
   captureQueue.running = false;
@@ -833,13 +1016,15 @@ async function handleNoDurableClaim(job) {
 async function reportDurableCompletion(item, outcome, detail) {
   if (!captureQueue.jobId || !item?.bulkItemId || item.bulkReported) return;
   stopBulkHeartbeat();
-  await bulkApiRequest(`/api/ebay/bulk-job-items/${item.bulkItemId}/complete`, {
+  const response = await bulkApiRequest(`/api/ebay/bulk-job-items/${item.bulkItemId}/complete`, {
     workerId: captureQueue.workerId,
     correlationId: item.correlationId,
     status: outcome === "skipped" ? "skipped" : "succeeded",
     stage: outcome === "skipped" ? "skipped" : "completed",
     durationMs: item.startedAt ? Date.now() - item.startedAt : undefined,
+    titleOptimized: item.regenerationOptions?.optimizeTitle === true,
   });
+  updateCampaignSummary(response.job);
   item.bulkReported = true;
 }
 
@@ -855,6 +1040,7 @@ async function reportDurableFailure(item, error, stage = "capture") {
     stage,
     durationMs: item.startedAt ? Date.now() - item.startedAt : undefined,
   });
+  updateCampaignSummary(payload.job);
   item.bulkReported = true;
   return payload;
 }
@@ -908,15 +1094,24 @@ function renderCaptureQueue() {
   const total = captureQueue.items.length;
   const counts = captureQueueCounts();
   const current = captureQueue.items[captureQueue.index];
-  if (!total) {
+  const campaign = captureQueue.campaignType ? captureQueue.campaignSummary : null;
+  if (campaign) {
+    const problems = Number(campaign.failedCount || 0) + Number(campaign.needsActionCount || 0);
+    bulkCaptureProgress.textContent =
+      `${captureQueue.campaignType === "title_powerup" ? "Powerup titres" : "Descriptions fournisseur"} · `
+      + `${campaign.succeededCount}/${campaign.totalCount} réussis · `
+      + `${campaign.remainingCount} restants (${campaign.queuedCount} en attente, `
+      + `${campaign.leasedCount} en cours, ${campaign.retryWaitCount} en relance)`
+      + (problems ? ` · ${problems} à revoir` : "");
+  } else if (!total) {
     bulkCaptureProgress.textContent = "";
   } else if (captureQueue.paused) {
     bulkCaptureProgress.textContent =
-      `File en pause ${visibleCaptureQueuePosition()}/${total} : ${captureQueue.pauseReason || "action opérateur requise."}`;
+      `File en pause · URL ${visibleCaptureQueuePosition()} sur ${total} chargées (maximum ${MAX_BULK_CAPTURE}) : ${captureQueue.pauseReason || "action opérateur requise."}`;
   } else if (captureQueue.running) {
     bulkCaptureProgress.textContent = captureQueue.nextRetryAt
       ? `File active · prochaine relance ${new Date(captureQueue.nextRetryAt * 1000).toLocaleTimeString()}`
-      : `File ${visibleCaptureQueuePosition()}/${total} · ${captureQueueItemLabel(current)}`;
+      : `File active · URL ${visibleCaptureQueuePosition()} sur ${total} chargées (maximum ${MAX_BULK_CAPTURE}) · ${captureQueueItemLabel(current)}`;
   } else {
     const issueCount = (counts.failed || 0) + (counts.needs_action || 0) + (counts.retry_wait || 0);
     const issueSummary = issueCount ? `, ${issueCount} en échec/action requise` : "";
@@ -999,7 +1194,7 @@ function renderCaptureQueue() {
   if (
     regenerateListingProgress
     && ["regenerate", "dom_diagnostic"].includes(captureQueue.kind)
-    && total
+    && (total || campaign)
   ) {
     regenerateListingProgress.textContent = bulkCaptureProgress.textContent;
   }
@@ -1029,6 +1224,10 @@ async function discardStaleWorkflow() {
 }
 
 function captureQueueHasUnfinishedItems() {
+  if (
+    captureQueue.campaignType
+    && Number(captureQueue.campaignSummary?.remainingCount || 0) > 0
+  ) return true;
   if (captureQueue.jobId && captureQueue.items.some((item) => (
     item.status === "failed" || item.status === "needs_action" || item.status === "retry_wait"
   ))) return true;
@@ -1090,6 +1289,15 @@ function operatorInterventionReason() {
     if (assistantNeedsManual || workflow?.assistantNeedsManual) {
       return workflow?.lastError || "Régénération interrompue après épuisement des relances.";
     }
+    if (
+      workflow?.publicationStatus === "AWAITING_CONFIRMATION"
+      && (
+        workflow?.regenerationOptions?.humanReview !== false
+        || workflow?.regenerationOptions?.reevaluateCategory === true
+      )
+    ) {
+      return "Validation humaine de la régénération requise.";
+    }
     return "";
   }
   const status = workflow?.publicationStatus;
@@ -1116,6 +1324,17 @@ function operatorInterventionReason() {
     return chatgptJob.error || "Erreur ChatGPT.";
   }
   return "";
+}
+
+function awaitingRegenerationHumanReview() {
+  return Boolean(
+    isCaptureQueueRegenerate()
+    && workflow?.publicationStatus === "AWAITING_CONFIRMATION"
+    && (
+      workflow?.regenerationOptions?.humanReview !== false
+      || workflow?.regenerationOptions?.reevaluateCategory === true
+    )
+  );
 }
 
 async function pauseCaptureQueueManually() {
@@ -1169,6 +1388,17 @@ async function syncCaptureQueueWithWorkflow() {
   if (item && isUsableListingWorkflow() && !workflowMatchesQueueItem(item)) return;
   const reason = operatorInterventionReason();
   if (reason) {
+    if (awaitingRegenerationHumanReview()) {
+      if (!captureQueue.paused || captureQueue.pauseReason !== reason) {
+        await pauseCaptureQueue(reason, { holdAfterCurrent: true });
+        showStatus(
+          "Titre proposé prêt à examiner. Aucune modification eBay ne sera appliquée "
+            + "avant votre clic sur « Confirmer la régénération de l'annonce ».",
+          "info",
+        );
+      }
+      return;
+    }
     const waitingForOperatorAfterLlm = Boolean(
       workflow?.assistantNeedsManual
       || assistantNeedsManual
@@ -1836,6 +2066,9 @@ async function startCaptureQueue() {
   if (!merged.length) {
     throw new Error("Aucune URL Amazon/VEVOR HTTPS valide dans la liste.");
   }
+  if (merged.length > MAX_BULK_CAPTURE) {
+    throw new Error(`La file bulk accepte au maximum ${MAX_BULK_CAPTURE} URLs.`);
+  }
   const guards = await preflightSupplierUrls(merged);
   const blocked = guards.filter((item) => item.decision === "BLOCK_POLICY");
   if (blocked.length) {
@@ -2062,6 +2295,32 @@ async function runCurrentCaptureQueueItemOnce() {
   } else {
     await discardStaleWorkflow();
   }
+  if (captureQueue.kind === "regenerate" && item.ebayId) {
+    const optionsAtItemStart = regenerationOptionsFromUi();
+    if (captureQueue.campaignType === "title_powerup") {
+      optionsAtItemStart.optimizeTitle = true;
+      optionsAtItemStart.regenerateDescription = false;
+      optionsAtItemStart.refreshSupplier = false;
+    } else if (captureQueue.campaignType === "supplier_description_restore_20261130") {
+      optionsAtItemStart.optimizeTitle = false;
+      optionsAtItemStart.reevaluateCategory = false;
+      optionsAtItemStart.regenerateDescription = true;
+      optionsAtItemStart.refreshSupplier = true;
+      optionsAtItemStart.humanReview = false;
+    }
+    if (
+      !optionsAtItemStart.optimizeTitle
+      && !optionsAtItemStart.reevaluateCategory
+      && !optionsAtItemStart.regenerateDescription
+      && !optionsAtItemStart.refreshSupplier
+    ) {
+      await pauseCaptureQueue("Cochez au moins un élément à traiter.");
+      return;
+    }
+    // Snapshot the live controls once per item. Changing a checkbox while an
+    // item is running applies to the next item, never halfway through this one.
+    item.regenerationOptions = { ...optionsAtItemStart };
+  }
   item.status = "running";
   item.detail = "";
   captureQueue.paused = false;
@@ -2073,6 +2332,11 @@ async function runCurrentCaptureQueueItemOnce() {
     if (!item.ebayId) {
       await assertQueueSupplierGuard(item);
       await rejectIfAlreadyInShop(item.url);
+    }
+    if (item.ebayId && item.regenerationOptions && !item.regenerationOptions.refreshSupplier) {
+      const resolved = await resolveListingForRegeneration(item.listingUrl || item.ebayId);
+      await startRegenerationFromStoredSource(resolved, item.regenerationOptions);
+      return;
     }
     let lastError = null;
     for (let attempt = 0; attempt <= STEP_AUTO_RETRY_LIMIT; attempt += 1) {
@@ -2108,7 +2372,11 @@ async function runCurrentCaptureQueueItemOnce() {
         const captureTelemetry = await captureFromTab(
           tabId,
           item.ebayId
-            ? { regenerateEbayId: String(item.ebayId), expectedSourceUrl: item.url }
+            ? {
+              regenerateEbayId: String(item.ebayId),
+              expectedSourceUrl: item.url,
+              regenerationOptions: item.regenerationOptions || null,
+            }
             : {},
         );
         await reportBulkCaptureEvent(
@@ -2216,6 +2484,16 @@ async function runCurrentCaptureQueueItemOnce() {
         await pauseCaptureQueue(`Erreur globale : ${message}`);
         return;
       }
+      if (error?.code === "needs_login" || decision.code === "chatgpt_login_required") {
+        item.status = reported?.job?.itemDisposition || "retry_wait";
+        item.detail = `${message} — cette extension est en pause ; les autres peuvent continuer.`;
+        await persistCaptureQueue();
+        renderCaptureQueue();
+        await pauseCaptureQueue(
+          "Connexion ChatGPT requise sur cette extension. La file serveur reste disponible pour les autres extensions.",
+        );
+        return;
+      }
       const disposition = reported?.job?.itemDisposition || "failed";
       item.status = disposition;
       item.detail = disposition === "retry_wait"
@@ -2248,6 +2526,8 @@ async function loadCaptureQueue() {
       workerId: stored.captureQueue.workerId || "",
       nextRetryAt: Number(stored.captureQueue.nextRetryAt) || null,
       requestId: stored.captureQueue.requestId || "",
+      campaignType: stored.captureQueue.campaignType || "",
+      campaignSummary: stored.captureQueue.campaignSummary || null,
     });
     const currentItem = captureQueue.items[captureQueue.index];
     if (
@@ -2281,6 +2561,8 @@ function applyStoredCaptureQueue(next) {
     workerId: next.workerId || "",
     nextRetryAt: Number(next.nextRetryAt) || null,
     requestId: next.requestId || "",
+    campaignType: next.campaignType || "",
+    campaignSummary: next.campaignSummary || null,
   });
   if (bulkCaptureUrls && document.activeElement !== bulkCaptureUrls && captureQueue.kind === "capture") {
     bulkCaptureUrls.value = captureQueue.items.map((item) => item.url).join("\n");
@@ -2587,10 +2869,9 @@ function jsonResponseFieldFocused() {
 function syncStoredJsonResponse(input, storedText, validator) {
   const stored = String(storedText || "");
   const storedJson = tryParseAssistantObject(stored);
-  const localJson = tryParseAssistantObject(input.value || "");
   const activelyEditing = document.activeElement === input && manuallyEditedJsonFields.has(input);
-  if (activelyEditing && validator(localJson)) return;
-  if (validator(storedJson) || !activelyEditing) input.value = stored;
+  if (activelyEditing) return;
+  if (validator(storedJson) || !input.value.trim()) input.value = stored;
 }
 
 function publicationNeedsResume() {
@@ -2657,6 +2938,30 @@ function renderWorkflow(options = {}) {
     publicationWorkflow.hidden = true;
     return;
   }
+  const titleOnly = isTitleOnlyRegeneration(workflow);
+  if (categoryStepTitle) {
+    categoryStepTitle.textContent = titleOnly
+      ? "2. Catégorie existante conservée (sans appel IA)"
+      : "2. JSON catégorie";
+  }
+  if (categoryResponseLabel) {
+    categoryResponseLabel.textContent = titleOnly
+      ? "Catégorie actuelle réutilisée"
+      : "Réponse JSON catégorie";
+  }
+  if (retryCategoryStepButton) retryCategoryStepButton.hidden = titleOnly;
+  if (listingStepTitle) listingStepTitle.textContent = titleOnly ? "3. JSON titre" : "3. JSON champs";
+  if (retryListingStepButton) {
+    retryListingStepButton.textContent = titleOnly ? "Relancer le titre" : "Relancer les champs";
+  }
+  if (listingResponseLabel) {
+    listingResponseLabel.textContent = titleOnly ? "Réponse JSON du titre" : "Réponse JSON des champs";
+  }
+  if (listingResponseInput) {
+    listingResponseInput.placeholder = titleOnly
+      ? '{"title":"..."}'
+      : '{"title":"...","description":"...",...}';
+  }
   workflowIdentity.textContent =
     `Produit #${workflow.productDraftId} · ${workflow.providerLabel} · ${workflow.marketplaceId}`;
   if (categoryPromptInput) categoryPromptInput.value = workflow.categoryPrompt || "";
@@ -2666,17 +2971,25 @@ function renderWorkflow(options = {}) {
       categoryResponseInput, workflow.categoryResponseText, isCategoryShapedJson,
     );
     syncStoredJsonResponse(
-      listingResponseInput, workflow.listingResponseText, isListingShapedJson,
+      listingResponseInput,
+      workflow.listingResponseText,
+      (value) => isExpectedListingJson(value, workflow),
     );
   }
   const hasDraft = Boolean(workflow.draftId);
   const failed = ["error", "needs_login"].includes(chatgptJob?.status);
-  const needsManual = failed || assistantNeedsManual || workflow.assistantNeedsManual === true;
   const busy = chatgptJobRunning() || assistantChainRunning || workflow.assistedChain === "running";
+  // startChatgptJob publishes a short-lived error between an unsuccessful
+  // attempt and runStepWithRetries. It is not an operator stop while the
+  // assisted chain is still running.
+  const terminalFailed = failed && !busy;
+  const needsManual = terminalFailed
+    || assistantNeedsManual
+    || workflow.assistantNeedsManual === true;
   const autoBusy = busy || (
     Boolean(workflow.status) &&
     !hasDraft &&
-    !failed &&
+    !terminalFailed &&
     !needsManual &&
     !workflow.publicationStatus
   );
@@ -2699,7 +3012,7 @@ function renderWorkflow(options = {}) {
     retryPublicationStepButton.disabled = !hasDraft
       || ["COMPLETED", "NEEDS_REVIEW"].includes(workflow.publicationStatus);
   }
-  renderAssistantStepStates({ hasDraft, failed, needsManual, busy });
+  renderAssistantStepStates({ hasDraft, failed: terminalFailed, needsManual, busy });
   if (assistantAutoProgress) {
     if (hasDraft && workflow.publicationStatus) {
       assistantAutoProgress.textContent = "";
@@ -2746,10 +3059,13 @@ function currentListingJson() {
 function renderAssistantStepStates({ hasDraft, failed, needsManual, busy }) {
   if (!assistantStepList) return;
   const categoryOk = isCategoryShapedJson(currentCategoryJson());
-  const listingOk = isListingShapedJson(currentListingJson());
+  const listingOk = isExpectedListingJson(currentListingJson());
   const jobKind = chatgptJob?.kind;
-  const jobFailed = failed && (!categoryOk || jobKind === "category");
-  const listingFailed = failed && categoryOk && (!listingOk || jobKind === "listing");
+  // A ChatGPT attempt briefly exposes status=error before the retry loop
+  // starts the next attempt. Keep the step active during that interval and
+  // reserve red for the terminal failure after all three retries.
+  const jobFailed = failed && !busy && (!categoryOk || jobKind === "category");
+  const listingFailed = failed && !busy && categoryOk && (!listingOk || jobKind === "listing");
   const steps = {
     capture: workflow?.productDraftId ? "done" : (busy ? "active" : "error"),
     category: categoryOk
@@ -2892,6 +3208,16 @@ function renderPublicationWorkflow() {
         (components ? `\n${components}` : "") +
         `\n${modeLine}` +
         "\nLes frais de transaction après vente ne sont pas inclus ; eBay fait foi.";
+      if (regenerating && workflow.feeEstimate?.regenerationChanges) {
+        const changes = workflow.feeEstimate.regenerationChanges;
+        const titleLine = changes.currentTitle === changes.proposedTitle
+          ? `\nTitre conservé : ${changes.currentTitle || "—"}`
+          : `\nTitre actuel : ${changes.currentTitle || "—"}\nTitre proposé : ${changes.proposedTitle || "—"}`;
+        const categoryLine = changes.currentCategoryId === changes.proposedCategoryId
+          ? `\nCatégorie conservée : ${changes.currentCategoryId || "—"}`
+          : `\nCatégorie : ${changes.currentCategoryId || "—"} → ${changes.proposedCategoryId || "—"}`;
+        feeEstimateOutput.textContent += titleLine + categoryLine;
+      }
     }
     const awaiting = publicationStatus === "AWAITING_CONFIRMATION";
     const preparing = publicationStatus === "VALIDATING" || publicationStatus === "ESTIMATING_FEES";
@@ -3076,6 +3402,44 @@ function isListingShapedJson(value) {
   return Boolean(value && typeof value.title === "string" && value.title.trim() && Array.isArray(value.aspects));
 }
 
+function isTitleOnlyRegeneration(state = workflow) {
+  return Boolean(
+    state?.regenerateEbayId
+    && state?.regenerationOptions?.optimizeTitle === true
+    && state?.regenerationOptions?.reevaluateCategory !== true
+    && state?.regenerationOptions?.regenerateDescription !== true
+  );
+}
+
+function isExpectedListingJson(value, state = workflow) {
+  if (isTitleOnlyRegeneration(state)) {
+    return Boolean(
+      value
+      && typeof value.title === "string"
+      && value.title.trim()
+      && Object.keys(value).length === 1
+    );
+  }
+  return isListingShapedJson(value);
+}
+
+function mergeCategoryCandidateHistory(current, incoming) {
+  const merged = [];
+  const seen = new Set();
+  for (const candidate of [...(Array.isArray(current) ? current : []), ...(Array.isArray(incoming) ? incoming : [])]) {
+    const categoryId = String(candidate?.category_id || "").trim();
+    const name = String(candidate?.name || "").trim();
+    if (!categoryId || !name || seen.has(categoryId)) continue;
+    merged.push({
+      category_id: categoryId,
+      name,
+      path: Array.isArray(candidate.path) ? candidate.path.map((value) => String(value)) : [],
+    });
+    seen.add(categoryId);
+  }
+  return merged.slice(0, 120);
+}
+
 async function assistantRequest(step, extraPayload = {}) {
   if (!workflow) {
     throw new Error("Capturez d'abord une fiche fournisseur.");
@@ -3084,27 +3448,47 @@ async function assistantRequest(step, extraPayload = {}) {
   if (settings.shopId !== workflow.shopId) {
     throw new Error("Le Shop ID a change depuis la capture; recommencez la capture.");
   }
-  const response = await fetch(
-    `${settings.serverUrl}/api/ebay/listing-assistant/${step}`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${settings.shopToken}`,
-        "Content-Type": "application/json",
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), ASSISTANT_REQUEST_TIMEOUT_MS);
+  let response;
+  try {
+    response = await fetch(
+      `${settings.serverUrl}/api/ebay/listing-assistant/${step}`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${settings.shopToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          shopId: workflow.shopId,
+          productDraftId: workflow.productDraftId,
+          marketplaceId: workflow.marketplaceId,
+          ...(workflow.taxonomyQuery ? { taxonomyQuery: workflow.taxonomyQuery } : {}),
+          ...(Array.isArray(workflow.taxonomyQueryHistory) && workflow.taxonomyQueryHistory.length
+            ? { taxonomyQueryHistory: workflow.taxonomyQueryHistory }
+            : {}),
+          ...(Array.isArray(workflow.categoryCandidateHistory) && workflow.categoryCandidateHistory.length
+            ? { categoryCandidateHistory: workflow.categoryCandidateHistory }
+            : {}),
+          categoryResponseCount: Number(workflow.categoryResponseCount) || 0,
+          ...(workflow.categoryDecisionMode
+            ? { categoryDecisionMode: workflow.categoryDecisionMode }
+            : {}),
+          ...(workflow.regenerateEbayId ? { regenerateEbayId: workflow.regenerateEbayId } : {}),
+          ...extraPayload,
+        }),
+        signal: controller.signal,
       },
-      body: JSON.stringify({
-        shopId: workflow.shopId,
-        productDraftId: workflow.productDraftId,
-        marketplaceId: workflow.marketplaceId,
-        ...(workflow.taxonomyQuery ? { taxonomyQuery: workflow.taxonomyQuery } : {}),
-        ...(Array.isArray(workflow.taxonomyQueryHistory) && workflow.taxonomyQueryHistory.length
-          ? { taxonomyQueryHistory: workflow.taxonomyQueryHistory }
-          : {}),
-        ...(workflow.regenerateEbayId ? { regenerateEbayId: workflow.regenerateEbayId } : {}),
-        ...extraPayload,
-      }),
-    },
-  );
+    );
+  } catch (error) {
+    if (error?.name !== "AbortError") throw error;
+    throw Object.assign(new Error(`Timeout serveur après ${ASSISTANT_REQUEST_TIMEOUT_MS / 1000} s.`), {
+      code: "request_timeout",
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     const error = new Error(payload.error || `Erreur serveur HTTP ${response.status}`);
@@ -3180,6 +3564,10 @@ async function copyStoredPrompt(kind) {
       status: "CATEGORY_PROMPT",
       categoryPrompt: prompt,
       chatUrl: payload.chatUrl || workflow.chatUrl,
+      categoryCandidateHistory: mergeCategoryCandidateHistory(
+        workflow.categoryCandidateHistory,
+        payload.categoryCandidates,
+      ),
     });
     if (categoryPromptInput) categoryPromptInput.value = prompt;
   }
@@ -3233,7 +3621,7 @@ async function startAssistedChatgptChain({ force = false, fromStep = "" } = {}) 
     const ebayError = /eBay REST|HTTP 5\d\d|: 20500:|System error/i.test(message);
     const hasBothJson = Boolean(
       isCategoryShapedJson(currentCategoryJson())
-      && isListingShapedJson(currentListingJson())
+      && isExpectedListingJson(currentListingJson())
     );
     if (workflow?.draftId || ebayError) {
       assistantNeedsManual = false;
@@ -3310,8 +3698,14 @@ function scheduleResumeFromManualJson() {
 
 async function resumeFromManualJsonFields() {
   if (!workflow || workflow.draftId || jsonResumeInFlight) return;
-  const categoryRaw = String(categoryResponseInput.value || "").trim();
-  const listingRaw = String(listingResponseInput.value || "").trim();
+  const categoryOverride = pendingManualJsonKinds.has("category");
+  const listingOverride = pendingManualJsonKinds.has("listing");
+  let categoryRaw = String(categoryResponseInput.value || "").trim();
+  let listingRaw = String(listingResponseInput.value || "").trim();
+  if (categoryOverride && !listingOverride) {
+    listingRaw = "";
+    listingResponseInput.value = "";
+  }
   jsonResumeInFlight = true;
   try {
     await saveWorkflow({
@@ -3320,9 +3714,35 @@ async function resumeFromManualJsonFields() {
       listingResponseText: listingResponseInput.value,
     }, { syncResponses: false });
     const categoryOk = isCategoryShapedJson(tryParseAssistantObject(categoryRaw));
-    const listingOk = isListingShapedJson(tryParseAssistantObject(listingRaw));
+    const listingOk = isExpectedListingJson(tryParseAssistantObject(listingRaw));
     if (!categoryOk && !listingOk) return;
-    if (categoryRaw === lastAutoResumedCategory && listingRaw === lastAutoResumedListing) return;
+    if (
+      !categoryOverride
+      && !listingOverride
+      && categoryRaw === lastAutoResumedCategory
+      && listingRaw === lastAutoResumedListing
+    ) return;
+    const operatorTakesControl = (categoryOverride && categoryOk)
+      || (listingOverride && listingOk && categoryOk);
+    if (operatorTakesControl) {
+      const response = await chrome.runtime.sendMessage({
+        type: "APPLY_MANUAL_ASSISTANT_JSON",
+        ...(categoryOverride && categoryOk
+          ? { categoryJson: tryParseAssistantObject(categoryRaw) }
+          : {}),
+        ...(listingOverride && listingOk
+          ? { listingJson: tryParseAssistantObject(listingRaw) }
+          : {}),
+        clearListing: categoryOverride && !listingOverride,
+      });
+      if (!response?.ok) {
+        throw new Error(response?.error || "Impossible d’appliquer le JSON opérateur.");
+      }
+      if (response.workflow) workflow = response.workflow;
+      pendingManualJsonKinds.clear();
+      assistantChainRunning = false;
+      showStatus("JSON opérateur prioritaire appliqué. Génération automatique interrompue…", "info");
+    }
     assistantNeedsManual = false;
     await saveWorkflow({
       ...workflow,
@@ -3381,6 +3801,10 @@ async function retryCategoryStep() {
     listingPrompt: "",
     taxonomyQuery: taxonomyQuery.value.trim() || workflow.taxonomyQuery || "",
     taxonomyQueryHistory: [],
+    categoryCandidateHistory: [],
+    categoryResponseCount: 0,
+    categoryLastResponseRaw: "",
+    categoryDecisionMode: "",
     assistantNeedsManual: false,
     assistedChain: null,
     lastError: null,
@@ -3460,7 +3884,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
       && !next.lastErrorCode
       && (next.assistantNeedsManual === true || assistantNeedsManual)
       && (isCategoryShapedJson(tryParseAssistantObject(next.categoryResponseText || ""))
-        || isListingShapedJson(tryParseAssistantObject(next.listingResponseText || "")))
+        || isExpectedListingJson(tryParseAssistantObject(next.listingResponseText || ""), next))
     ) {
       scheduleResumeFromManualJson();
     }
@@ -3689,7 +4113,10 @@ async function readCurrentPage() {
   return readPageFromTab(tab.id);
 }
 
-async function captureFromTab(tabId, { regenerateEbayId = "", expectedSourceUrl = "" } = {}) {
+async function captureFromTab(
+  tabId,
+  { regenerateEbayId = "", expectedSourceUrl = "", regenerationOptions = null } = {},
+) {
   captureButton.disabled = true;
   if (startBulkCaptureButton) startBulkCaptureButton.disabled = true;
   try {
@@ -3803,7 +4230,6 @@ async function captureFromTab(tabId, { regenerateEbayId = "", expectedSourceUrl 
       marketplaceId: payload.marketplaceId || settings.marketplaceId,
       publicationMode: settings.publicationMode,
       openAfterPublication: settings.openAfterPublication,
-      enableGeneralCampaign: settings.enableGeneralCampaign,
       taxonomyQuery: settings.taxonomyQuery,
       productDraftId: payload.productDraftId,
       providerLabel: payload.source.providerLabel,
@@ -3813,6 +4239,15 @@ async function captureFromTab(tabId, { regenerateEbayId = "", expectedSourceUrl 
       blobVideoDetected: page.blobVideoDetected,
       purpose: regenerateEbayId ? "regenerate" : "create",
       regenerateEbayId: regenerateEbayId || "",
+      ...(regenerateEbayId && regenerationOptions
+        ? { regenerationOptions: { ...regenerationOptions } }
+        : {}),
+      ...(regenerateEbayId && regenerationOptions?.reevaluateCategory === false
+        ? {
+          categoryResponseText: JSON.stringify(regenerationOptions.currentCategoryResponse),
+          categoryResponseCount: 1,
+        }
+        : {}),
     });
     showStatus(
       `${provider.label} : produit #${payload.productDraftId} `
@@ -3821,6 +4256,19 @@ async function captureFromTab(tabId, { regenerateEbayId = "", expectedSourceUrl 
         + (regenerateEbayId ? ". Régénération : comparaison de l'annonce actuelle…" : ". Préparation automatique…"),
       "success",
     );
+    if (
+      regenerateEbayId
+      && regenerationOptions
+      && !regenerationOptions.optimizeTitle
+      && !regenerationOptions.reevaluateCategory
+      && !regenerationOptions.regenerateDescription
+    ) {
+      const summary = "Données fournisseur actualisées sans modification de l'annonce eBay.";
+      await resetCaptureInputs();
+      if (captureQueue.running) await advanceCaptureQueue("done", summary);
+      else showStatus(summary, "success");
+      return captureTelemetry;
+    }
     await advanceAssistedWorkflow();
     return captureTelemetry;
   } finally {
@@ -3856,12 +4304,79 @@ async function fillRegenerateListingUrlFromTab() {
   }
 }
 
+async function resolveListingForRegeneration(listingUrl) {
+  const credentials = marketplaceCredentials();
+  if (!credentials) throw new Error("Connectez d'abord le shop.");
+  const response = await fetch(`${credentials.serverUrl}/api/ebay/listing-regeneration/resolve`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${credentials.shopToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ shopId: credentials.shopId, listingUrl }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || `Erreur serveur HTTP ${response.status}`);
+  return payload;
+}
+
+function currentCategoryResponseForRegeneration(payload) {
+  return {
+    selected_category_id: String(payload.categoryId || ""),
+    reason: "Conserver la catégorie eBay actuelle pour cette régénération ciblée.",
+    evidence: String(payload.sourceTitle || payload.listingTitle || "Produit fournisseur"),
+    refined_query: null,
+  };
+}
+
+async function startRegenerationFromStoredSource(payload, selectedOptions) {
+  const settings = normalizedSettings(false);
+  const productDraftId = Number(payload.productDraftId);
+  if (!Number.isInteger(productDraftId) || productDraftId <= 0) {
+    throw new Error(
+      "La source enregistrée ne possède pas encore de brouillon assistant. " +
+      "Cochez « Actualiser les données depuis la fiche fournisseur » pour l'initialiser.",
+    );
+  }
+  const currentCategoryResponse = currentCategoryResponseForRegeneration(payload);
+  const options = { ...selectedOptions, currentCategoryResponse };
+  await replaceWorkflowForCapturedProduct({
+    status: "CAPTURED",
+    shopId: settings.shopId,
+    marketplaceId: payload.marketplaceId,
+    publicationMode: settings.publicationMode,
+    openAfterPublication: settings.openAfterPublication,
+    taxonomyQuery: settings.taxonomyQuery,
+    productDraftId,
+    providerLabel: "Source fournisseur enregistrée",
+    sourceId: payload.sourceReference || String(payload.productId),
+    sourceUrl: payload.sourceUrl,
+    purpose: "regenerate",
+    regenerateEbayId: payload.ebayId,
+    regenerationOptions: options,
+    ...(selectedOptions.reevaluateCategory
+      ? {}
+      : {
+        categoryResponseText: JSON.stringify(currentCategoryResponse),
+        categoryResponseCount: 1,
+      }),
+  });
+  showStatus("Préparation ciblée depuis les données fournisseur enregistrées…");
+  await advanceAssistedWorkflow();
+}
+
 async function regenerateCurrentListing() {
   const credentials = marketplaceCredentials();
   if (!credentials) {
     throw new Error("Connectez d'abord le shop.");
   }
   const listingRef = (regenerateListingUrl?.value || "").trim();
+  const selectedOptions = regenerationOptionsFromUi();
+  if (!selectedOptions.optimizeTitle && !selectedOptions.reevaluateCategory
+      && !selectedOptions.regenerateDescription && !selectedOptions.refreshSupplier) {
+    throw new Error("Cochez au moins un élément à traiter.");
+  }
+  await persistRegenerationOptions();
   const fromInput = parseEbayListingUrl(listingRef);
   let listingUrl = fromInput?.url || listingRef;
   if (!listingUrl) {
@@ -3878,20 +4393,19 @@ async function regenerateCurrentListing() {
     regenerateListingProgress.textContent = "Recherche de la fiche fournisseur attachée…";
   }
   try {
-    const resolved = await fetch(`${credentials.serverUrl}/api/ebay/listing-regeneration/resolve`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${credentials.shopToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ shopId: credentials.shopId, listingUrl }),
-    });
-    const payload = await resolved.json().catch(() => ({}));
-    if (!resolved.ok) {
-      throw new Error(payload.error || `Erreur serveur HTTP ${resolved.status}`);
-    }
+    const payload = await resolveListingForRegeneration(listingUrl);
     if (regenerateListingProgress) {
       regenerateListingProgress.textContent = `Source : ${payload.sourceTitle || payload.sourceUrl}`;
+    }
+    const currentCategoryResponse = currentCategoryResponseForRegeneration(payload);
+    const options = { ...selectedOptions, currentCategoryResponse };
+    if (!selectedOptions.refreshSupplier) {
+      await discardStaleWorkflow();
+      await startRegenerationFromStoredSource(payload, selectedOptions);
+      if (regenerateListingProgress) {
+        regenerateListingProgress.textContent = `Traitement ciblé de ${payload.ebayId} en cours.`;
+      }
+      return;
     }
     showStatus("Ouverture de la fiche fournisseur pour régénération…");
     let lastError = null;
@@ -3910,6 +4424,7 @@ async function regenerateCurrentListing() {
         await captureFromTab(tabId, {
           regenerateEbayId: payload.ebayId,
           expectedSourceUrl: payload.sourceUrl,
+          regenerationOptions: options,
         });
         lastError = null;
         break;
@@ -3971,6 +4486,55 @@ async function fetchOldestRegenerableListings(limit) {
 }
 
 async function previewBulkRegeneration() {
+  const selectedOptions = regenerationOptionsFromUi();
+  if (
+    !selectedOptions.optimizeTitle
+    && !selectedOptions.reevaluateCategory
+    && selectedOptions.regenerateDescription
+    && selectedOptions.refreshSupplier
+  ) {
+    const credentials = marketplaceCredentials();
+    if (!credentials) throw new Error("Connectez d'abord le shop.");
+    const payload = await bulkApiRequest(
+      `/api/ebay/description-restoration-campaign?shopId=${encodeURIComponent(credentials.shopId)}`,
+      null,
+      { method: "GET" },
+    );
+    const campaign = payload.campaign;
+    renderBulkRegeneratePreview([]);
+    if (regenerateListingProgress) {
+      regenerateListingProgress.textContent = campaign
+        ? `Campagne descriptions #${campaign.id} · ${campaign.succeededCount}/${campaign.totalCount} réussies · `
+          + `${campaign.remainingCount} restantes.`
+        : `${payload.eligibleCount || 0} description(s) fournisseur à reprendre.`;
+    }
+    return;
+  }
+  if (
+    selectedOptions.optimizeTitle
+    && !selectedOptions.reevaluateCategory
+    && !selectedOptions.regenerateDescription
+    && !selectedOptions.refreshSupplier
+  ) {
+    const credentials = marketplaceCredentials();
+    if (!credentials) throw new Error("Connectez d'abord le shop.");
+    const payload = await bulkApiRequest(
+      `/api/ebay/title-optimization-campaign?shopId=${encodeURIComponent(credentials.shopId)}`,
+      null,
+      { method: "GET" },
+    );
+    const campaign = payload.campaign;
+    renderBulkRegeneratePreview([]);
+    if (regenerateListingProgress) {
+      regenerateListingProgress.textContent = campaign
+        ? `Campagne #${campaign.id} · ${campaign.succeededCount}/${campaign.totalCount} réussis · `
+          + `${campaign.remainingCount} restants (${campaign.queuedCount} en attente, `
+          + `${campaign.leasedCount} en cours, ${campaign.retryWaitCount} en relance) · `
+          + `${campaign.failedCount + campaign.needsActionCount} à revoir.`
+        : `${payload.eligibleCount || 0} annonce(s) éligible(s) à mettre en file.`;
+    }
+    return;
+  }
   const listings = await fetchOldestRegenerableListings(bulkRegenerateLimit());
   renderBulkRegeneratePreview(listings);
   if (regenerateListingProgress) {
@@ -3983,7 +4547,74 @@ async function previewBulkRegeneration() {
   }
 }
 
+async function joinGlobalTitleCampaign() {
+  const payload = await bulkApiRequest("/api/ebay/title-optimization-campaign", {
+    humanReview: regenerationOptionsFromUi().humanReview,
+  });
+  const campaign = payload.campaign;
+  captureQueue = emptyCaptureQueueState({
+    kind: "regenerate",
+    running: ["queued", "running"].includes(campaign.status),
+    paused: campaign.status === "blocked",
+    pauseReason: campaign.blockerMessage || "",
+    tabId: captureQueue.tabId || null,
+    items: [],
+    jobId: campaign.id,
+    campaignType: "title_powerup",
+    campaignSummary: campaign,
+  });
+  await ensureBulkWorkerId();
+  await persistCaptureQueue();
+  renderBulkRegeneratePreview([]);
+  renderCaptureQueue();
+  if (regenerateListingProgress) {
+    regenerateListingProgress.textContent =
+      `Campagne #${campaign.id} · ${campaign.succeededCount}/${campaign.totalCount} réussis · `
+      + `${campaign.remainingCount} restants.`;
+  }
+  showStatus(
+    campaign.joinedExisting
+      ? "Campagne de titres rejointe ; récupération du prochain listing libre…"
+      : `Campagne de ${campaign.totalCount} titres créée ; récupération du premier listing…`,
+    "success",
+  );
+  if (captureQueue.running) await runCurrentCaptureQueueItem();
+}
+
+async function joinGlobalDescriptionCampaign() {
+  const payload = await bulkApiRequest("/api/ebay/description-restoration-campaign", {});
+  const campaign = payload.campaign;
+  captureQueue = emptyCaptureQueueState({
+    kind: "regenerate",
+    running: ["queued", "running"].includes(campaign.status),
+    paused: campaign.status === "blocked",
+    pauseReason: campaign.blockerMessage || "",
+    tabId: captureQueue.tabId || null,
+    items: [],
+    jobId: campaign.id,
+    campaignType: "supplier_description_restore_20261130",
+    campaignSummary: campaign,
+  });
+  await ensureBulkWorkerId();
+  await persistCaptureQueue();
+  renderBulkRegeneratePreview([]);
+  renderCaptureQueue();
+  showStatus(
+    campaign.joinedExisting
+      ? "Campagne de descriptions rejointe ; récupération du prochain listing libre…"
+      : `Campagne de ${campaign.totalCount} descriptions créée ; récupération du premier listing…`,
+    "success",
+  );
+  if (captureQueue.running) await runCurrentCaptureQueueItem();
+}
+
 async function startBulkRegeneration() {
+  const selectedOptions = regenerationOptionsFromUi();
+  if (!selectedOptions.optimizeTitle && !selectedOptions.reevaluateCategory
+      && !selectedOptions.regenerateDescription && !selectedOptions.refreshSupplier) {
+    throw new Error("Cochez au moins un élément à traiter.");
+  }
+  await persistRegenerationOptions();
   await discardStaleWorkflow();
   if (captureQueue.running && captureQueue.paused) {
     stopBulkHeartbeat();
@@ -4005,6 +4636,24 @@ async function startBulkRegeneration() {
   if (isUsableListingWorkflow()) {
     throw new Error("Terminez ou réinitialisez la fiche en cours avant de démarrer une file.");
   }
+  if (
+    !selectedOptions.optimizeTitle
+    && !selectedOptions.reevaluateCategory
+    && selectedOptions.regenerateDescription
+    && selectedOptions.refreshSupplier
+  ) {
+    await joinGlobalDescriptionCampaign();
+    return;
+  }
+  if (
+    selectedOptions.optimizeTitle
+    && !selectedOptions.reevaluateCategory
+    && !selectedOptions.regenerateDescription
+    && !selectedOptions.refreshSupplier
+  ) {
+    await joinGlobalTitleCampaign();
+    return;
+  }
   const listings = await fetchOldestRegenerableListings(bulkRegenerateLimit());
   renderBulkRegeneratePreview(listings);
   if (!listings.length) {
@@ -4021,6 +4670,7 @@ async function startBulkRegeneration() {
       listingTitle: listing.listingTitle || "",
       marketplaceId: listing.marketplaceId || "",
       purpose: "regenerate",
+      regenerationOptions: { ...selectedOptions },
       status: "pending",
       detail: "",
     })),
@@ -4157,7 +4807,7 @@ async function advanceAssistedWorkflow() {
     return;
   }
   const categoryOk = isCategoryShapedJson(currentCategoryJson());
-  const listingOk = isListingShapedJson(currentListingJson());
+  const listingOk = isExpectedListingJson(currentListingJson());
   if (listingOk && categoryOk) {
     if (assistantBusy()) return;
     await createInternalDraft();
@@ -4182,12 +4832,14 @@ async function resumePublicationIfNeeded() {
   }
   if (status === "COMPLETED") {
     const listingId = workflow.listingId || "";
-    await openPublishedEbayListing(
-      workflow.marketplaceId,
-      listingId,
-      workflow.publicListingUrl,
-      { active: false, bulkOnly: true },
-    );
+    if (openAfterPublication.checked) {
+      await openPublishedEbayListing(
+        workflow.marketplaceId,
+        listingId,
+        workflow.publicListingUrl,
+        { active: false, bulkOnly: true },
+      );
+    }
     const summary = listingId
       ? `Annonce ${listingId} déjà publiée ou publication reprise avec succès.`
       : "Publication eBay déjà terminée.";
@@ -4356,10 +5008,6 @@ function isOperatorOnlyError(error) {
     error?.code === "needs_login"
     || error?.code === "cancelled"
     || error?.code === "prompt_retry_exhausted"
-    || error?.code === "image_upload_timeout"
-    || error?.code === "generation_in_progress"
-    || error?.code === "composer_submit_unavailable"
-    || error?.code === "prompt_not_accepted"
     || error?.code === "source_redirect_requires_confirmation"
     || error?.code === "supplier_product_policy_blocked"
     || error?.code === "supplier_product_readd_confirmation_required"
@@ -4427,18 +5075,26 @@ async function autoCorrectChatJson(error) {
     kind,
   });
   if (!prompt) return false;
-  if (kind === "category" && String(error?.payload?.refinedQuery || "").trim()) {
+  if (kind === "category") {
+    const refinedQuery = String(error?.payload?.refinedQuery || "").trim();
     const history = Array.isArray(workflow?.taxonomyQueryHistory)
       ? workflow.taxonomyQueryHistory.map((value) => String(value || "").trim()).filter(Boolean)
       : [];
     const currentQuery = String(workflow?.taxonomyQuery || "").trim();
-    if (currentQuery && !history.some((value) => value.toLocaleLowerCase() === currentQuery.toLocaleLowerCase())) {
+    if (refinedQuery && currentQuery && !history.some((value) => value.toLocaleLowerCase() === currentQuery.toLocaleLowerCase())) {
       history.push(currentQuery);
     }
     await saveWorkflow({
       ...workflow,
-      taxonomyQuery: String(error.payload.refinedQuery).trim(),
-      taxonomyQueryHistory: history.slice(-3),
+      taxonomyQuery: refinedQuery || workflow.taxonomyQuery || "",
+      taxonomyQueryHistory: history.slice(-6),
+      categoryCandidateHistory: mergeCategoryCandidateHistory(
+        workflow.categoryCandidateHistory,
+        error?.payload?.categoryCandidates,
+      ),
+      categoryDecisionMode: String(error?.payload?.categoryDecisionMode || "").trim()
+        || workflow.categoryDecisionMode
+        || "",
       categoryPrompt: prompt,
     });
   }
@@ -4591,26 +5247,26 @@ async function pollPublicationProgress(draftId, activeRequest) {
 }
 
 async function continueAfterInternalDraft(draftId) {
-  if (workflowPublicationMode() !== "immediate" && !isListingRegeneration()) {
-    // Review is an eBay Item Draft, not an internal stop.  Required aspects
-    // have already been completed by GPT and must be submitted to eBay so the
-    // operator only reviews and publishes the prepared listing.
-    await createSellerItemDraft(draftId);
-    return;
-  }
+  const prepareReviewDraft = workflowPublicationMode() !== "immediate" && !isListingRegeneration();
   let lastError = null;
   for (let attempt = 0; attempt <= EBAY_PUBLICATION_RETRY_DELAYS_MS.length; attempt += 1) {
     try {
       if (attempt > 0) {
         const retryDelayMs = EBAY_PUBLICATION_RETRY_DELAYS_MS[attempt - 1];
         showStatus(
-          `Listing eBay : relance automatique ${attempt}/${EBAY_PUBLICATION_RETRY_DELAYS_MS.length} dans ${retryDelayMs / 1000} s…`,
+          `Préparation eBay : relance automatique ${attempt}/${EBAY_PUBLICATION_RETRY_DELAYS_MS.length} dans ${retryDelayMs / 1000} s…`,
         );
         await sleep(retryDelayMs);
       }
-      await preparePublication(draftId, {
-        absorbMissingAspects: attempt === EBAY_PUBLICATION_RETRY_DELAYS_MS.length,
-      });
+      if (prepareReviewDraft) {
+        // Review is an eBay Item Draft, not an internal stop. Required aspects
+        // are submitted so the operator reviews an already prepared listing.
+        await createSellerItemDraft(draftId);
+      } else {
+        await preparePublication(draftId, {
+          absorbMissingAspects: attempt === EBAY_PUBLICATION_RETRY_DELAYS_MS.length,
+        });
+      }
       return;
     } catch (error) {
       if (isStuckPublishingError(error)) {
@@ -4739,6 +5395,9 @@ async function preparePublication(draftId, { absorbMissingAspects = true } = {})
         draftId,
         confirmImageRights: true,
         publicationMode: workflowPublicationMode(),
+        ...(isListingRegeneration() && workflow?.regenerationOptions
+          ? { regenerationOptions: workflow.regenerationOptions }
+          : {}),
       }),
     );
   } catch (error) {
@@ -4773,12 +5432,14 @@ async function preparePublication(draftId, { absorbMissingAspects = true } = {})
   });
   if (prepared.status === "COMPLETED" || prepared.stage === "COMPLETED" || prepared.published === true) {
     const listingId = prepared.listingId || workflow.listingId || "";
-    await openPublishedEbayListing(
-      workflow.marketplaceId,
-      listingId,
-      prepared.publicListingUrl,
-      { active: false, bulkOnly: true },
-    );
+    if (openAfterPublication.checked) {
+      await openPublishedEbayListing(
+        workflow.marketplaceId,
+        listingId,
+        prepared.publicListingUrl,
+        { active: false, bulkOnly: true },
+      );
+    }
     const summary = listingId
       ? `Annonce ${listingId} déjà publiée ou publication reprise avec succès.`
       : "Annonce déjà publiée ou publication reprise avec succès.";
@@ -4809,6 +5470,13 @@ async function maybeAutoConfirmZeroFees() {
   if (autoConfirmRunning) return;
   if (workflow?.publicationStatus !== "AWAITING_CONFIRMATION") return;
   if (!canAutoConfirmZeroFees(workflow.feeEstimate)) return;
+  if (
+    isListingRegeneration()
+    && (
+      workflow?.regenerationOptions?.humanReview !== false
+      || workflow?.regenerationOptions?.reevaluateCategory === true
+    )
+  ) return;
   autoConfirmRunning = true;
   try {
     showStatus("Frais à 0 : confirmation automatique…");
@@ -4818,12 +5486,13 @@ async function maybeAutoConfirmZeroFees() {
   }
 }
 
-async function confirmPublication() {
+async function confirmPublication({ humanInitiated = false } = {}) {
   if (!workflow?.draftId) return;
   const confirmedDraftId = workflow.draftId;
   const confirmedMarketplaceId = workflow.marketplaceId;
   const requestedPublicationMode = workflowPublicationMode();
-  const regenerationCategoryId = isListingRegeneration()
+  const regenerating = isListingRegeneration();
+  const regenerationCategoryId = regenerating
     ? String(currentCategoryJson()?.selected_category_id || "").trim()
     : "";
   const status = workflow.publicationStatus;
@@ -4852,13 +5521,14 @@ async function confirmPublication() {
           ? `PUBLISH-LIVE-${confirmedDraftId}`
           : `PUBLISH-OUT-OF-STOCK-${confirmedDraftId}`,
         confirmEstimatedFees: true,
-        enableGeneralCampaign: enableGeneralCampaign.checked,
+        ...(regenerating && humanInitiated
+          ? { humanReviewConfirmation: `CONFIRM-HUMAN-REGENERATION-${confirmedDraftId}` }
+          : {}),
       }),
     );
     const listingId = published.listingId;
     const effectivePublicationMode = published.publicationMode || requestedPublicationMode;
     const immediate = effectivePublicationMode === "immediate";
-    const regenerating = isListingRegeneration();
     if (regenerating) {
       const appliedCategoryId = String(published.categoryId || "").trim();
       if (!regenerationCategoryId || appliedCategoryId !== regenerationCategoryId) {
@@ -4876,9 +5546,7 @@ async function confirmPublication() {
       )
       : published.reviseItemUrl;
     const bulkPublishing = captureQueue.running;
-    const openAfter = bulkPublishing || (
-      openAfterPublication.checked && !captureQueue.running
-    );
+    const openAfter = openAfterPublication.checked;
     const campaignFailed = Boolean(
       published.campaignWarning && /Campagne générale non activée/.test(published.campaignWarning)
     );
@@ -4942,7 +5610,7 @@ async function submitMissingAspects() {
   }
 }
 
-async function retryPublication() {
+async function retryPublication({ humanInitiated = false } = {}) {
   if (!workflow?.draftId) return;
   if (["COMPLETED", "NEEDS_REVIEW"].includes(workflow.publicationStatus)) return;
   retryPublicationButton.disabled = true;
@@ -4957,7 +5625,7 @@ async function retryPublication() {
       || isStuckPublishingError({ message: workflow.lastError })
     ) {
       showStatus("Reprise de la publication eBay…");
-      await confirmPublication();
+      await confirmPublication({ humanInitiated });
       return;
     }
     if (workflow.publicationStatus === "AWAITING_CONFIRMATION") {
@@ -5142,7 +5810,7 @@ if (retryDraftStepButton) {
 }
 if (retryPublicationStepButton) {
   retryPublicationStepButton.addEventListener("click", () => {
-    retryPublication().catch((error) => showStatus(error.message, "error"));
+    retryPublication({ humanInitiated: true }).catch((error) => showStatus(error.message, "error"));
   });
 }
 if (retryMissingAspectsButton) {
@@ -5169,7 +5837,12 @@ function persistJsonFieldsAndResume() {
     .catch((error) => showStatus(error.message, "error"));
 }
 function markJsonFieldEdited(event) {
-  if (event.isTrusted) manuallyEditedJsonFields.add(event.currentTarget);
+  if (event.isTrusted) {
+    manuallyEditedJsonFields.add(event.currentTarget);
+    pendingManualJsonKinds.add(
+      event.currentTarget === categoryResponseInput ? "category" : "listing",
+    );
+  }
   persistJsonFieldsAndResume();
 }
 function finishJsonFieldEdit(event) {
@@ -5184,8 +5857,12 @@ categoryResponseInput.addEventListener("change", persistJsonFieldsAndResume);
 listingResponseInput.addEventListener("change", persistJsonFieldsAndResume);
 categoryResponseInput.addEventListener("blur", finishJsonFieldEdit);
 listingResponseInput.addEventListener("blur", finishJsonFieldEdit);
-confirmPublicationButton.addEventListener("click", confirmPublication);
-retryPublicationButton.addEventListener("click", retryPublication);
+confirmPublicationButton.addEventListener("click", () => {
+  confirmPublication({ humanInitiated: true }).catch((error) => showStatus(error.message, "error"));
+});
+retryPublicationButton.addEventListener("click", () => {
+  retryPublication({ humanInitiated: true }).catch((error) => showStatus(error.message, "error"));
+});
 submitMissingAspectsButton.addEventListener("click", submitMissingAspects);
 for (const input of [shopId, shopToken]) {
   input.addEventListener("change", () => {
@@ -5223,14 +5900,18 @@ openAfterPublication.addEventListener("change", () => {
   persistPublicationOption({ openAfterPublication: openAfterPublication.checked })
     .catch((error) => showStatus(error.message, "error"));
 });
-enableGeneralCampaign.addEventListener("change", () => {
-  persistPublicationOption({ enableGeneralCampaign: enableGeneralCampaign.checked })
-    .catch((error) => showStatus(error.message, "error"));
-});
-autoConfirmZeroFees.addEventListener("change", () => {
-  persistPublicationOption({ autoConfirmZeroFees: autoConfirmZeroFees.checked })
-    .catch((error) => showStatus(error.message, "error"));
-});
+for (const input of [
+  regenerateTitle,
+  regenerateCategory,
+  regenerateDescription,
+  refreshRegenerationSupplier,
+  reviewRegenerationBeforeApply,
+]) {
+  if (!input) continue;
+  input.addEventListener("change", () => {
+    persistRegenerationOptions().catch((error) => showStatus(error.message, "error"));
+  });
+}
 Promise.all([loadSettings(), loadSourceProviders(), loadWorkflow(), loadCaptureQueue()])
   .then(async () => {
     renderSession();

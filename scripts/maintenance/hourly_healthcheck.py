@@ -34,6 +34,8 @@ OPERATIONAL_EVENT_WINDOW_SECONDS = 24 * 60 * 60
 OPERATIONAL_TASK_OVERDUE_GRACE_SECONDS = 6 * 60 * 60
 DAILY_TRAFFIC_GRACE_HOUR = 8
 EXPECTED_TERMINAL_SUPPLIER_ERRORS = frozenset({"SOURCE_NO_LONGER_MONITORED"})
+EBAY_SELLING_LIMIT_MAX_AGE_SECONDS = 90 * 60
+EBAY_SELLING_LIMIT_QUOTA_GRACE_SECONDS = 24 * 60 * 60
 
 
 @dataclass
@@ -112,6 +114,8 @@ def run_sqlite_storage_health_check(
     *,
     now: int | None = None,
     maximum_age_seconds: int = 30 * 60 * 60,
+    database: str | Path = sqlite_health.DATABASE_PATH,
+    current_path: Path | None = None,
 ) -> CheckResult:
     observed_at = int(time.time() if now is None else now)
     try:
@@ -120,8 +124,8 @@ def run_sqlite_storage_health_check(
             return CheckResult(
                 "sqlite_storage_health", False, "TECHNICAL_ERROR: no storage snapshot", "TECHNICAL_ERROR"
             )
-        snapshot = max(history, key=lambda item: int(item.get("timestamp", 0)))
-        age = observed_at - int(snapshot.get("timestamp", 0))
+        latest_snapshot = max(history, key=lambda item: int(item.get("timestamp", 0)))
+        age = observed_at - int(latest_snapshot.get("timestamp", 0))
         if age < 0 or age > maximum_age_seconds:
             return CheckResult(
                 "sqlite_storage_health",
@@ -129,7 +133,20 @@ def run_sqlite_storage_health_check(
                 f"TECHNICAL_ERROR: latest snapshot age is {age} seconds",
                 "TECHNICAL_ERROR",
             )
-        alerts = snapshot.get("alerts", [])
+        # The daily snapshots remain the bounded baseline for seven-day growth,
+        # while every hourly Health run evaluates a fresh, read-only view. This
+        # prevents a resolved retention incident from being emailed all day.
+        snapshot = sqlite_health.collect_snapshot(database, now=observed_at)
+        alerts = sqlite_health.evaluate_snapshot(
+            snapshot,
+            history,
+            sqlite_health.thresholds_from_environment(),
+        )
+        snapshot["alerts"] = alerts
+        current_snapshot_path = current_path or history_path.with_name(
+            "sqlite-storage-health-current.json"
+        )
+        sqlite_health.save_history(current_snapshot_path, [snapshot])
         code = sqlite_health.result_exit_code(alerts)
         if code == sqlite_health.CRITICAL:
             return CheckResult(
@@ -141,7 +158,7 @@ def run_sqlite_storage_health_check(
                 "sqlite_storage_health", True,
                 sqlite_health.render_human(snapshot, alerts, top=0), "WARNING",
             )
-        return CheckResult("sqlite_storage_health", True, "latest snapshot OK", "OK")
+        return CheckResult("sqlite_storage_health", True, "current snapshot OK", "OK")
     except Exception as exc:
         return CheckResult(
             "sqlite_storage_health", False, f"TECHNICAL_ERROR: {exc}", "TECHNICAL_ERROR"
@@ -153,6 +170,88 @@ def _readonly_database(database: str | Path) -> sqlite3.Connection:
     connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     connection.row_factory = sqlite3.Row
     return connection
+
+
+def run_ebay_selling_limits_freshness_check(
+    database: str | Path = DATABASE,
+    *,
+    now: int | None = None,
+    maximum_age_seconds: int = EBAY_SELLING_LIMIT_MAX_AGE_SECONDS,
+) -> CheckResult:
+    """Ensure the independent hourly eBay-limit collector is actually running."""
+
+    observed_at = int(time.time() if now is None else now)
+    try:
+        with _readonly_database(database) as conn:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT shopAccount.shopId, limits.fetchedAt,
+                       limits.usageFetchedAt, limits.lastError,
+                       limits.usageLastError
+                FROM shopEbayAccounts shopAccount
+                JOIN ebayAccounts account ON account.id=shopAccount.ebayAccountId
+                JOIN shopFeatures shopFeature ON shopFeature.shopId=shopAccount.shopId
+                JOIN features feature ON feature.id=shopFeature.featureId
+                LEFT JOIN ebayShopSellingLimits limits ON limits.shopId=shopAccount.shopId
+                WHERE shopAccount.enabled=1
+                  AND shopAccount.updateMode IN ('api', 'both')
+                  AND account.status='connected'
+                  AND feature.functionName='access'
+                  AND shopFeature.start<=? AND shopFeature.end>=?
+                ORDER BY shopAccount.shopId
+                """,
+                (observed_at, observed_at),
+            ).fetchall()
+    except Exception as exc:
+        return CheckResult(
+            "ebay_selling_limits", False,
+            f"TECHNICAL_ERROR: {exc}", "TECHNICAL_ERROR",
+        )
+
+    failures: list[str] = []
+    warnings: list[str] = []
+    for row in rows:
+        shop_id = int(row[0])
+        timestamps = (row[1], row[2])
+        if any(value is None for value in timestamps):
+            failures.append(f"shop {shop_id}: missing refresh")
+            continue
+        limit_age = observed_at - int(timestamps[0])
+        usage_age = observed_at - int(timestamps[1])
+        oldest_age = max(limit_age, usage_age)
+        errors = [str(value).strip() for value in (row[3], row[4]) if str(value or "").strip()]
+        usage_error = str(row[4] or "").strip()
+        quota_exhausted = (
+            usage_error.startswith("518:")
+            or "exceeded usage limit" in usage_error.lower()
+        )
+        if (
+            quota_exhausted
+            and 0 <= limit_age <= int(maximum_age_seconds)
+            and 0 <= usage_age <= EBAY_SELLING_LIMIT_QUOTA_GRACE_SECONDS
+        ):
+            warnings.append(
+                f"shop {shop_id}: eBay Trading quota exhausted; "
+                f"usage snapshot age={usage_age}s"
+            )
+            continue
+        if oldest_age < 0 or oldest_age > int(maximum_age_seconds):
+            failures.append(f"shop {shop_id}: stale ({oldest_age}s)")
+        elif errors:
+            failures.append(f"shop {shop_id}: {'; '.join(errors)}")
+
+    if failures:
+        return CheckResult(
+            "ebay_selling_limits", False, ", ".join(failures), "CRITICAL"
+        )
+    if warnings:
+        return CheckResult(
+            "ebay_selling_limits", True, ", ".join(warnings), "WARNING"
+        )
+    return CheckResult(
+        "ebay_selling_limits", True,
+        f"fresh for {len(rows)} active API shop(s)", "OK",
+    )
 
 
 def _daily_traffic_retry_still_ahead(conn, shop_id: int, marketplace_id: str, day: str, now: int) -> bool:
@@ -193,6 +292,16 @@ def run_operational_events_check(
                 SELECT category, action, subjectId, created
                 FROM ebayActivityEvents
                 WHERE created>=? AND lower(outcome) IN ('error','failed','warning')
+                  AND NOT (
+                      action='supplier_scrape_failed'
+                      AND EXISTS (
+                          SELECT 1
+                          FROM supplierMonitorJobs recovered
+                          WHERE CAST(recovered.productId AS TEXT)=ebayActivityEvents.subjectId
+                            AND recovered.status='succeeded'
+                            AND recovered.completedAt>=ebayActivityEvents.created
+                      )
+                  )
                 ORDER BY created DESC, id DESC
                 """,
                 (cutoff,),
@@ -419,6 +528,7 @@ def main(argv=None):
             args.timeout,
         ),
         run_sqlite_storage_health_check(),
+        run_ebay_selling_limits_freshness_check(),
         run_operational_events_check(),
     ]
 

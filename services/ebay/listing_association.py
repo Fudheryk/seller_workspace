@@ -27,6 +27,10 @@ from projects.seller_workspace.services.ebay.listing.vevor_source import (
 from projects.seller_workspace.services.ebay.listing.shop_pricing import get_shop_listing_pricing
 from projects.seller_workspace.services.ebay.listing_pricing import stamp_listing_with_shop_default
 from projects.seller_workspace.services.ebay.listing_protection import get_listing_protection
+from projects.seller_workspace.services.ebay.listing_routes import (
+    EbayListingRoute,
+    save_trading_listing_route,
+)
 from projects.seller_workspace.services.ebay.initial_scrape import (
     initialize_initial_scrape_schema,
     schedule_initial_scrape,
@@ -403,6 +407,17 @@ def confirm_existing_product_association(
         raise ListingContractError("this eBay listing is isolated from updates")
     if listing.link_status in {"conflict", "ignored"}:
         raise ListingContractError("conflicting or ignored eBay listings cannot be associated")
+    if listing.api_model in {"unknown", "trading"}:
+        save_trading_listing_route(
+            EbayListingRoute(
+                shop_id,
+                normalized_ebay_id,
+                listing.ebay_account_id,
+                listing.marketplace_id,
+                "trading",
+            ),
+            database=database,
+        )
     if listing.product_id is not None:
         if listing.product_id != product_id:
             raise ListingContractError("this eBay listing is already associated with another product")

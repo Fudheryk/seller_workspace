@@ -190,18 +190,64 @@ def _allocate_unique_canonical_sku(
 def get_canonical_skus(
     shop_id: int, ebay_ids, *, database: str | Path = DATABASE
 ) -> dict[str, str]:
+    """Read canonical SKUs without reconciling or writing the whole shop.
+
+    A legacy row that predates the identity table receives the same stable
+    display candidate the write-side reconciler will use. Persistence remains
+    the responsibility of publication, association and maintenance paths.
+    """
+
     values = tuple(dict.fromkeys(str(value).strip() for value in ebay_ids if str(value).strip()))
     if not values:
         return {}
-    initialize_sku_identity_schema(database=database)
     placeholders = ",".join("?" for _ in values)
     with connect_database(database) as conn:
-        rows = conn.execute(
-            f"""SELECT ebayId, canonicalSku FROM ebaySkuIdentities
-                WHERE shopId=? AND ebayId IN ({placeholders})""",
-            (shop_id, *values),
+        has_identities = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ebaySkuIdentities'"
+        ).fetchone() is not None
+        rows = (
+            conn.execute(
+                f"""SELECT ebayId, canonicalSku FROM ebaySkuIdentities
+                    WHERE shopId=? AND ebayId IN ({placeholders})""",
+                (shop_id, *values),
+            ).fetchall()
+            if has_identities
+            else []
+        )
+        result = {str(row[0]): str(row[1]) for row in rows}
+        missing = [value for value in values if value not in result]
+        if not missing:
+            return result
+        missing_placeholders = ",".join("?" for _ in missing)
+        has_routes = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ebayListingRoutes'"
+        ).fetchone() is not None
+        route_join = (
+            "LEFT JOIN ebayListingRoutes route "
+            "ON route.shopId=listing.shopId "
+            "AND route.ebayId=CAST(listing.ebayId AS TEXT)"
+            if has_routes
+            else ""
+        )
+        remote_sku = "route.sku" if has_routes else "NULL"
+        legacy_rows = conn.execute(
+            f"""
+            SELECT listing.rowid, CAST(listing.ebayId AS TEXT), {remote_sku}
+            FROM listings listing
+            {route_join}
+            WHERE listing.shopId=?
+              AND CAST(listing.ebayId AS TEXT) IN ({missing_placeholders})
+            """,
+            (shop_id, *missing),
         ).fetchall()
-    return {str(row[0]): str(row[1]) for row in rows}
+    for listing_id, ebay_id, remote_sku in legacy_rows:
+        remote = str(remote_sku or "").strip() or None
+        result[str(ebay_id)] = (
+            remote
+            if is_canonical_inventory_sku(remote)
+            else generate_inventory_sku(f"listing:{int(listing_id)}")
+        )
+    return result
 
 
 def get_remote_sku(

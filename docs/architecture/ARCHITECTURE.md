@@ -184,6 +184,7 @@ Le fichier de référence est `ops/root_crontab.txt`. Il déclare actuellement :
 | Toutes les 5 minutes | Dispatcher de synchronisation sous `flock`, limité à quatre minutes. | `ops/root_crontab.txt`, `scripts/maintenance/ebay_sync_dispatcher.py` |
 | Toutes les 30 minutes | Alertes restock. | `ops/root_crontab.txt`, `scripts/app_actions/alertRestock.py` |
 | Toutes les heures | Healthcheck. | `ops/root_crontab.txt`, `scripts/maintenance/hourly_healthcheck.py` |
+| Toutes les heures | Déclenchement de la rétention Supplier Monitor, bornée en interne à une purge toutes les six heures. | `ops/root_crontab.txt`, `scripts/maintenance/prune_supplier_monitor_history.py` |
 | À H+05 | Rafraîchissement des limites de vente eBay. | `ops/root_crontab.txt`, `scripts/maintenance/refresh_ebay_selling_limits.py` |
 | Tous les jours à 06:20 | Collecte de performance Listing. | `ops/root_crontab.txt`, `scripts/maintenance/collect_listing_performance.py` |
 | Toutes les 12 heures | Sauvegarde et rafraîchissement du jeton AliExpress. | `ops/root_crontab.txt`, `scripts/maintenance/backup_project.py`, `refresh_aliexpress_token.py` |
@@ -215,6 +216,10 @@ TBTrade UK et leur feed S3 ; aucun content script dédié AOSOM/TBTrade n'est
 déclaré dans le manifeste
 (`browser_extensions/supplier_monitor/manifest.json`,
 `browser_extensions/supplier_monitor/feed_parser.js`).
+
+Le dimensionnement, les mesures de référence et l'ordre de montée en charge
+sont documentés dans
+[SUPPLIER_MONITOR_CAPACITY_PLAN.md](../SUPPLIER_MONITOR_CAPACITY_PLAN.md).
 
 ## Intégrations observées
 

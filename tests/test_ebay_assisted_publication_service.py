@@ -83,6 +83,171 @@ def test_regeneration_fee_estimate_uses_value_and_currency_object():
     assert result["excludesSaleFees"] is True
 
 
+def test_selective_title_regeneration_preserves_other_live_content():
+    dry_run = PublicationDryRun(
+        sku="sku",
+        inventory_item_payload={
+            "product": {
+                "title": "Proposed specific title",
+                "imageUrls": ["https://new.example/image.jpg"],
+                "aspects": {"Material": ["Steel"]},
+            }
+        },
+        offer_payload={"categoryId": "999", "listingDescription": "New description"},
+    )
+    regenerable = SimpleNamespace(
+        current={
+            "title": "Current title",
+            "description": "Current description",
+            "images": ["https://live.example/image.jpg"],
+            "aspects": [{"name": "Colour", "value": "Blue"}],
+            "category_id": "123",
+        }
+    )
+
+    result = assisted_service._apply_regeneration_scope(
+        dry_run,
+        regenerable,
+        assisted_service.normalize_regeneration_options({
+            "optimizeTitle": True,
+            "reevaluateCategory": False,
+            "refreshSupplier": False,
+            "humanReview": True,
+        }),
+    )
+
+    assert result.inventory_item_payload["product"] == {
+        "title": "Proposed specific title",
+        "imageUrls": ["https://live.example/image.jpg"],
+        "aspects": {"Colour": ["Blue"]},
+    }
+    assert result.offer_payload == {
+        "categoryId": "123",
+        "listingDescription": "Current description",
+    }
+
+
+def test_selective_category_regeneration_preserves_title_description_and_images():
+    dry_run = PublicationDryRun(
+        sku="sku",
+        inventory_item_payload={
+            "product": {
+                "title": "Generated title",
+                "imageUrls": ["https://new.example/image.jpg"],
+                "aspects": {"Capacity": ["380 L"]},
+            }
+        },
+        offer_payload={"categoryId": "999", "listingDescription": "Generated description"},
+    )
+    regenerable = SimpleNamespace(
+        current={
+            "title": "Live title",
+            "description": "Live description",
+            "images": ["https://live.example/image.jpg"],
+            "aspects": [{"name": "Colour", "value": "Blue"}],
+            "category_id": "123",
+        }
+    )
+
+    result = assisted_service._apply_regeneration_scope(
+        dry_run,
+        regenerable,
+        assisted_service.normalize_regeneration_options({
+            "optimizeTitle": False,
+            "reevaluateCategory": True,
+            "refreshSupplier": False,
+            "humanReview": False,
+        }),
+    )
+
+    assert result.inventory_item_payload["product"] == {
+        "title": "Live title",
+        "imageUrls": ["https://live.example/image.jpg"],
+        "aspects": {"Capacity": ["380 L"]},
+    }
+    assert result.offer_payload == {
+        "categoryId": "999",
+        "listingDescription": "Live description",
+    }
+    assert assisted_service.normalize_regeneration_options({
+        "optimizeTitle": False,
+        "reevaluateCategory": True,
+        "refreshSupplier": False,
+        "humanReview": False,
+    })["humanReview"] is True
+
+
+def test_description_only_scope_preserves_title_category_aspects_and_images():
+    dry_run = PublicationDryRun(
+        sku="sku",
+        inventory_item_payload={
+            "product": {
+                "title": "Generated title",
+                "imageUrls": ["https://new.example/image.jpg"],
+                "aspects": {"Capacity": ["380 L"]},
+            }
+        },
+        offer_payload={"categoryId": "999", "listingDescription": "Supplier description"},
+    )
+    regenerable = SimpleNamespace(
+        current={
+            "title": "Live title",
+            "description": "Bad current description",
+            "images": ["https://live.example/image.jpg"],
+            "aspects": [{"name": "Colour", "value": "Blue"}],
+            "category_id": "123",
+        }
+    )
+
+    options = assisted_service.normalize_regeneration_options({
+        "optimizeTitle": False,
+        "reevaluateCategory": False,
+        "refreshSupplier": True,
+        "regenerateDescription": True,
+        "humanReview": False,
+    })
+    result = assisted_service._apply_regeneration_scope(dry_run, regenerable, options)
+
+    assert assisted_service._description_only_regeneration_options(options) is True
+    assert result.inventory_item_payload["product"] == {
+        "title": "Live title",
+        "imageUrls": ["https://live.example/image.jpg"],
+        "aspects": {"Colour": ["Blue"]},
+    }
+    assert result.offer_payload == {
+        "categoryId": "123",
+        "listingDescription": "Supplier description",
+    }
+
+
+def test_legacy_explicit_options_do_not_rewrite_description():
+    options = assisted_service.normalize_regeneration_options({
+        "optimizeTitle": True,
+        "reevaluateCategory": True,
+        "refreshSupplier": True,
+    })
+
+    assert options["regenerateDescription"] is False
+    assert options["fullContent"] is False
+
+
+def test_selective_regeneration_requires_live_images():
+    with pytest.raises(ListingContractError, match="live listing images"):
+        assisted_service._apply_regeneration_scope(
+            PublicationDryRun(
+                sku="sku",
+                inventory_item_payload={"product": {"title": "New"}},
+                offer_payload={"categoryId": "123"},
+            ),
+            SimpleNamespace(current={"title": "Live", "category_id": "123", "images": []}),
+            assisted_service.normalize_regeneration_options({
+                "optimizeTitle": True,
+                "reevaluateCategory": False,
+                "refreshSupplier": False,
+            }),
+        )
+
+
 def test_inventory_fee_summary_uses_current_schema_and_promotional_discount():
     result = summarize_inventory_listing_fees(
         {
@@ -540,7 +705,7 @@ def test_identifier_upgrade_accepts_adding_video_ids():
 def test_confirm_publication_wires_general_campaign_enrollment():
     source = inspect.getsource(assisted_service.confirm_assisted_publication)
     assert callable(assisted_service.campaign_warning_after_publish)
-    assert "enable_general_campaign" in assisted_service.confirm_assisted_publication.__code__.co_varnames
+    assert "enable_general_campaign" not in assisted_service.confirm_assisted_publication.__code__.co_varnames
     assert "sku=pending.sku" in source
     assert "available_quantity=publication_quantity" in source
 

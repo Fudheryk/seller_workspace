@@ -4,6 +4,7 @@ import time
 from decimal import Decimal
 from types import SimpleNamespace
 
+import pytest
 from flask import Flask
 
 import projects.seller_workspace.services.ebay.shop_overview_api as shop_overview_api_module
@@ -111,6 +112,88 @@ def test_shop_overview_requires_matching_shop_token(tmp_path):
         headers={"Authorization": "Bearer wrong"},
     )
     assert response.status_code == 401
+
+
+def test_listing_title_endpoint_updates_only_authorized_shop(tmp_path, monkeypatch):
+    app = _app(tmp_path)
+    received = {}
+
+    def update_title(shop_id, ebay_id, title, *, database):
+        received.update(
+            shop_id=shop_id, ebay_id=ebay_id, title=title, database=str(database)
+        )
+        return {
+            "ebayId": str(ebay_id),
+            "marketplaceId": "EBAY_FR",
+            "previousTitle": "Ancien titre",
+            "title": title,
+            "changed": True,
+            "length": len(title),
+        }
+
+    monkeypatch.setattr(shop_overview_api_module, "update_inline_listing_title", update_title)
+    title = "VEVOR Compresseur hydraulique robuste 4,5 T course 320 mm pour auto"
+    response = app.test_client().put(
+        "/api/shops/listings/title",
+        json={"shopId": 1, "ebayId": "123456789012", "title": title},
+        headers={"Authorization": "Bearer secret"},
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["title"] == title
+    assert received["shop_id"] == 1
+    assert received["ebay_id"] == "123456789012"
+
+
+def test_listing_title_endpoint_rejects_wrong_shop_token(tmp_path, monkeypatch):
+    app = _app(tmp_path)
+    monkeypatch.setattr(
+        shop_overview_api_module,
+        "update_inline_listing_title",
+        lambda *args, **kwargs: pytest.fail("title update must not be called"),
+    )
+
+    response = app.test_client().put(
+        "/api/shops/listings/title",
+        json={"shopId": 1, "ebayId": "123456789012", "title": "x" * 60},
+        headers={"Authorization": "Bearer wrong"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_listings_read_does_not_run_catalog_wide_reconciliation(tmp_path, monkeypatch):
+    app = _app(tmp_path)
+    database = app.config["EBAY_LISTING_DATABASE"]
+    upsert_discovered_listing(
+        DiscoveredListingObservation(
+            1,
+            "EBAY_FR",
+            "123456789012",
+            "api",
+            title="Visible product",
+            product_id=42,
+        ),
+        database=database,
+    )
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("a Listings read must not reconcile the full catalog")
+
+    monkeypatch.setattr(shop_overview_api_module, "reconcile_discovered_listing_links", unexpected)
+    monkeypatch.setattr(shop_overview_api_module, "isolate_missing_listings_after_discovery", unexpected)
+    monkeypatch.setattr(shop_overview_api_module, "ensure_protected_listings_are_discoverable", unexpected)
+
+    response = app.test_client().post(
+        "/api/shops/listings",
+        json={"shopId": 1, "search": "Visible product"},
+        headers={"Authorization": "Bearer secret"},
+    )
+
+    assert response.status_code == 200
+    assert [item["ebayId"] for item in response.get_json()["listings"]] == [
+        "123456789012"
+    ]
 
 
 def test_supplier_availability_groups_storefronts_and_internal_aliexpress_urls(tmp_path):
@@ -724,7 +807,7 @@ def test_bulk_listing_removal_requires_explicit_confirmation_and_returns_item_re
     monkeypatch.setattr(
         shop_overview_api_module,
         "remove_shop_listings",
-        lambda shop_id, item_ids, reason, operator_comment, database: calls.append(
+        lambda shop_id, item_ids, reason, operator_comment, confirmations, database: calls.append(
             (shop_id, item_ids, reason, operator_comment)
         ) or result,
     )
@@ -743,7 +826,11 @@ def test_bulk_listing_removal_requires_explicit_confirmation_and_returns_item_re
             "itemIds": ["111", "222"],
             "reason": "OtherListingError",
             "operatorComment": "Duplicate listing created by mistake",
-            "confirmation": "DELETE",
+            "confirmations": {
+                "selectionReviewed": True,
+                "permanentRemovalAccepted": True,
+                "phrase": "DELETE 2",
+            },
         },
         headers=headers,
     )
@@ -753,6 +840,52 @@ def test_bulk_listing_removal_requires_explicit_confirmation_and_returns_item_re
     assert response.get_json()["ok"] is False
     assert response.get_json()["endedItemIds"] == ["111"]
     assert calls == [(1, ["111", "222"], "OtherListingError", "Duplicate listing created by mistake")]
+
+
+def test_bulk_listing_removal_rejects_each_missing_confirmation_step(tmp_path, monkeypatch):
+    app = _app(tmp_path)
+    monkeypatch.setattr(
+        shop_overview_api_module,
+        "remove_shop_listings",
+        lambda *args, **kwargs: pytest.fail("eBay removal must not run"),
+    )
+    client = app.test_client()
+    headers = {"Authorization": "Bearer secret"}
+    base = {
+        "shopId": 1,
+        "itemIds": ["111", "222"],
+        "reason": "NotAvailable",
+    }
+
+    first = client.post(
+        "/api/shops/listings/remove",
+        json={**base, "confirmations": {}},
+        headers=headers,
+    )
+    second = client.post(
+        "/api/shops/listings/remove",
+        json={**base, "confirmations": {"selectionReviewed": True}},
+        headers=headers,
+    )
+    third = client.post(
+        "/api/shops/listings/remove",
+        json={
+            **base,
+            "confirmations": {
+                "selectionReviewed": True,
+                "permanentRemovalAccepted": True,
+                "phrase": "DELETE 1",
+            },
+        },
+        headers=headers,
+    )
+
+    assert first.status_code == 400
+    assert "1/3" in first.get_json()["error"]
+    assert second.status_code == 400
+    assert "2/3" in second.get_json()["error"]
+    assert third.status_code == 400
+    assert "DELETE 2" in third.get_json()["error"]
 
 
 def test_listing_identifier_resolution_is_scoped_to_the_authorized_shop(tmp_path, monkeypatch):
@@ -1374,6 +1507,7 @@ def test_shop_settings_endpoint_reads_and_updates_safe_defaults(tmp_path):
     assert response.get_json()["defaults"]["ebayVariableFeeRate"] == "12.5"
     assert response.get_json()["defaults"]["ebayFixedFee"] == "0.35"
     assert response.get_json()["defaults"]["defaultAdvertisingRate"] == "2.0"
+    assert response.get_json()["defaults"]["maximumAdvertisingRate"] == "4.0"
     assert response.get_json()["defaults"]["minimumNetMargin"] == "17.00"
     assert response.get_json()["defaults"]["marginCoefficient"] == "0.50"
     assert response.get_json()["defaults"]["marginBase"] == "7.00"
@@ -1397,6 +1531,14 @@ def test_shop_settings_endpoint_reads_and_updates_safe_defaults(tmp_path):
     assert listing_payload["sourceCost"] == {"value": "10.0", "currency": "EUR"}
     assert listing_payload["profitEstimate"]["value"] == "15.30"
     assert listing_payload["profitEstimate"]["fees"]["advertisingRate"] == "2.0"
+    assert listing_payload["advertising"] == {
+        "mode": "managed",
+        "managed": True,
+        "rate": "2.0",
+            "defaultRate": "2.0",
+            "maximumRate": "4.0",
+            "editable": True,
+    }
     activity = client.post(
         "/api/shops/activity",
         json={"shopId": 1, "category": "settings"},
@@ -1436,6 +1578,42 @@ def test_shop_settings_endpoint_reads_and_updates_safe_defaults(tmp_path):
     assert invalid.status_code == 400
 
 
+def test_listing_ads_endpoint_applies_selected_mode(tmp_path, monkeypatch):
+    app = _app(tmp_path)
+    calls = []
+
+    def apply(shop_id, ebay_id, *, advertising_rate, managed, database):
+        calls.append((shop_id, ebay_id, advertising_rate, managed, database))
+        return {
+            "ebayId": ebay_id,
+            "marketplaceId": "EBAY_FR",
+            "mode": "managed" if managed else "custom",
+            "advertisingRate": "2.0" if managed else str(advertising_rate),
+            "calls": 2,
+        }
+
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.ebay.service.apply_listing_advertising_rate",
+        apply,
+    )
+    response = app.test_client().put(
+        "/api/shops/listings/ads",
+        json={
+            "shopId": 1,
+            "ebayId": "123456789012",
+            "managed": False,
+            "advertisingRate": 3,
+        },
+        headers={"Authorization": "Bearer secret"},
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["mode"] == "custom"
+    assert calls == [
+        (1, "123456789012", 3, False, app.config["EBAY_LISTING_DATABASE"])
+    ]
+
+
 def test_shop_settings_store_profit_calculation_per_marketplace(tmp_path):
     app = _app(tmp_path)
     database = app.config["EBAY_LISTING_DATABASE"]
@@ -1466,6 +1644,12 @@ def test_shop_settings_store_profit_calculation_per_marketplace(tmp_path):
                 "defaultAdvertisingRate": "3",
                 "marginCoefficient": "0.7",
                 "marginBase": "9",
+                "adsAutomation": {
+                    "enabled": True,
+                    "reviewWindowDays": 21,
+                    "cooldownDays": 14,
+                    "stepRate": "0.5",
+                },
             }],
             "marketplaceStockSettings": [{
                 "marketplaceId": "EBAY_DE",
@@ -1485,11 +1669,18 @@ def test_shop_settings_store_profit_calculation_per_marketplace(tmp_path):
         "ebayVariableFeeRate": "11.0",
         "ebayFixedFee": "0.45",
         "defaultAdvertisingRate": "3.0",
+        "maximumAdvertisingRate": "4.0",
         "minimumNetMargin": "17.00",
         "marginCoefficient": "0.70",
         "marginBase": "9.00",
         "configured": True,
         "inheritedFromShop": False,
+        "adsAutomation": {
+            "enabled": True,
+            "reviewWindowDays": 21,
+            "cooldownDays": 14,
+            "stepRate": "0.5",
+        },
     }
     assert location["stockStrategy"] == {
         "marketplaceId": "EBAY_DE",

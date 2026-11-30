@@ -2,6 +2,7 @@ from __future__ import annotations
 from projects.seller_workspace.core.database import connect_database
 
 import os
+import time
 from pathlib import Path
 
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, url_for
@@ -83,6 +84,7 @@ def dashboard_page():
 
 
 @web_auth_api.post("/api/shops")
+@web_auth_api.post("/api/shops/create")
 def create_api_shop():
     user = current_request_web_user()
     if user is None:
@@ -90,16 +92,33 @@ def create_api_shop():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return jsonify({"ok": False, "error": "a JSON object is required"}), 400
-    try:
-        created = provision_api_shop(
-            user.user_id,
-            user.email,
-            payload.get("name"),
-            payload.get("marketplaceId"),
-            database=current_app.config.get("EBAY_LISTING_DATABASE", _database()),
-        )
-    except (ListingContractError, sqlite3.IntegrityError, ValueError) as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 400
+    created = None
+    for attempt in range(3):
+        try:
+            created = provision_api_shop(
+                user.user_id,
+                user.email,
+                payload.get("name"),
+                payload.get("marketplaceId"),
+                database=current_app.config.get("EBAY_LISTING_DATABASE", _database()),
+            )
+            break
+        except (ListingContractError, sqlite3.IntegrityError, ValueError) as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+                current_app.logger.exception("Unable to provision API shop")
+                return jsonify({"ok": False, "error": f"database error: {exc}"}), 500
+            if attempt < 2:
+                time.sleep(0.25 * (attempt + 1))
+                continue
+            current_app.logger.warning("Shop creation remained blocked by SQLite after 3 attempts")
+            return jsonify({
+                "ok": False,
+                "error": "La base est temporairement occupée. Réessayez dans quelques secondes.",
+            }), 503
+    if created is None:  # defensive: every failed branch above already returns
+        return jsonify({"ok": False, "error": "Unable to create the shop"}), 500
     return (
         jsonify(
             {
@@ -201,6 +220,25 @@ def sales_page(shop_id: int):
         return render_template("web_forbidden.html", user=user), 403
     return render_template(
         "web_sales.html",
+        user=user,
+        shop_id=shop_id,
+        shop_name=_display_shop_name(shop_id),
+        shops=[
+            {"shop_id": allowed_shop_id, "name": _display_shop_name(allowed_shop_id)}
+            for allowed_shop_id in user.shop_ids
+        ],
+    )
+
+
+@web_auth_api.get("/shops/<int:shop_id>/sales-categories")
+def sales_categories_page(shop_id: int):
+    user = current_request_web_user()
+    if user is None:
+        return redirect(url_for("web_auth_api.login_page"), code=302)
+    if shop_id not in user.shop_ids:
+        return render_template("web_forbidden.html", user=user), 403
+    return render_template(
+        "web_sales_categories.html",
         user=user,
         shop_id=shop_id,
         shop_name=_display_shop_name(shop_id),

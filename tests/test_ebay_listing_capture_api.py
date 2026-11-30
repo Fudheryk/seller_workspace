@@ -4,10 +4,15 @@ import sqlite3
 from flask import Flask
 
 from projects.seller_workspace.services.ebay.listing.amazon_source import sanitize_source_html
-from projects.seller_workspace.services.ebay.listing.capture_api import MAX_CAPTURE_HTML_BYTES, init_app
+from projects.seller_workspace.services.ebay.listing.capture_api import (
+    MAX_CAPTURE_HTML_BYTES,
+    MAX_SOURCE_PREFLIGHT_URLS,
+    init_app,
+)
 from projects.seller_workspace.services.ebay.listing.schema import SOURCE_CAPTURE_OWNERSHIP_SCHEMA, SOURCE_CAPTURE_SCHEMA
 from projects.seller_workspace.services.ebay.listing_economics import get_product_draft_advertising_rate
 from projects.seller_workspace.services.ebay.listing_history import initialize_listing_history
+from projects.seller_workspace.services.ebay.listing_series import register_listing_series_member
 from projects.seller_workspace.services.ebay.supplier_product_guard import activate_policy_block
 from projects.seller_workspace.tests.sqlite_test_support import ensure_core_parent_tables
 
@@ -260,6 +265,29 @@ def test_supplier_product_preflight_and_capture_enforce_global_policy_block(tmp_
     assert response.get_json()["code"] == "supplier_product_policy_blocked"
 
 
+def test_supplier_product_preflight_accepts_500_urls_and_rejects_501(tmp_path):
+    app, _ = _app(tmp_path)
+    client = app.test_client()
+    headers = {"Authorization": "Bearer shop-one-secret"}
+    urls = [f"https://www.amazon.de/dp/B{number:09d}" for number in range(MAX_SOURCE_PREFLIGHT_URLS)]
+
+    accepted = client.post(
+        "/api/ebay/listing-sources/preflight",
+        json={"shopId": 1, "marketplaceId": "EBAY_DE", "urls": urls},
+        headers=headers,
+    )
+    assert accepted.status_code == 200
+    assert len(accepted.get_json()["items"]) == 500
+
+    rejected = client.post(
+        "/api/ebay/listing-sources/preflight",
+        json={"shopId": 1, "marketplaceId": "EBAY_DE", "urls": urls + ["https://www.amazon.de/dp/B999999999"]},
+        headers=headers,
+    )
+    assert rejected.status_code == 400
+    assert "500" in rejected.get_json()["error"]
+
+
 def test_capture_requires_confirmation_for_a_normal_previous_removal(tmp_path):
     app, database = _app(tmp_path)
     initialize_listing_history(database)
@@ -302,6 +330,56 @@ def test_capture_requires_confirmation_for_a_normal_previous_removal(tmp_path):
         headers={"Authorization": "Bearer shop-one-secret"},
     )
     assert allowed.status_code == 201
+
+
+def test_republished_listing_replaces_manual_removal_badge_with_current_item_id(tmp_path):
+    app, database = _app(tmp_path)
+    initialize_listing_history(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            """INSERT INTO ebayListingHistory (
+                   shopId, ebayId, state, reasonCode, reasonText, marketplaceId,
+                   productId, sourceType, sourceId, occurredAt
+               ) VALUES (1, '111', 'manual_ended', 'NotAvailable',
+                         'Items are no longer available', 'EBAY_FR', 42,
+                         'vevor', '10422782136', 100)"""
+        )
+    register_listing_series_member(
+        1,
+        "111",
+        product_id=42,
+        marketplace_id="EBAY_FR",
+        ended_at=100,
+        now=100,
+        database=database,
+    )
+    register_listing_series_member(
+        1,
+        "222",
+        product_id=42,
+        marketplace_id="EBAY_FR",
+        predecessor_ebay_id="111",
+        now=200,
+        database=database,
+    )
+
+    response = app.test_client().post(
+        "/api/ebay/listing-sources/preflight",
+        json={
+            "shopId": 1,
+            "marketplaceId": "EBAY_FR",
+            "urls": [
+                "https://www.vevor.fr/yourte-c_45129/"
+                "vevor-tente-yourte-p_010422782136"
+            ],
+        },
+        headers={"Authorization": "Bearer shop-one-secret"},
+    )
+
+    destination = response.get_json()["items"][0]["destinationStatus"]
+    assert destination["active"] is True
+    assert destination["label"] == "Dans le shop"
+    assert destination["ebayId"] == "222"
 
 
 def test_capture_reuses_duplicate_url_ignoring_query_for_the_same_shop(tmp_path):
@@ -498,4 +576,44 @@ def test_known_sources_are_scoped_to_selected_marketplace(tmp_path):
     assert french.get_json()["otherMarketplaces"] == {
         "vevor:010149505779": ["EBAY_DE"],
         "vevor:10149505779": ["EBAY_DE"],
+    }
+
+
+def test_known_sources_include_sibling_shops_owned_by_same_web_user(tmp_path):
+    app, database = _app(tmp_path)
+    client = app.test_client()
+    with sqlite3.connect(database) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE webUserShops (
+                userId INTEGER NOT NULL,
+                shopId INTEGER NOT NULL,
+                PRIMARY KEY (userId, shopId)
+            );
+            CREATE TABLE products (id INTEGER PRIMARY KEY, url TEXT);
+            CREATE TABLE listings (shopId INTEGER, productId INTEGER, ebayId TEXT);
+            CREATE TABLE ebayListingRoutes (
+                shopId INTEGER NOT NULL,
+                ebayId TEXT NOT NULL,
+                marketplaceId TEXT NOT NULL,
+                apiModel TEXT NOT NULL,
+                PRIMARY KEY (shopId, ebayId)
+            );
+            INSERT INTO webUserShops VALUES (7, 1), (7, 11);
+            INSERT INTO products VALUES (1, 'https://www.vevor.de/cart-p_010149505779.html');
+            INSERT INTO listings VALUES (1, 1, '395000000001');
+            INSERT INTO ebayListingRoutes VALUES (1, '395000000001', 'EBAY_DE', 'inventory');
+            """
+        )
+
+    response = client.post(
+        "/api/ebay/listing-sources/known",
+        json={"shopId": 11, "marketplaceId": "EBAY_DE"},
+        headers={"Authorization": "Bearer shop-eleven-secret"},
+    )
+
+    assert response.status_code == 200
+    assert set(response.get_json()["keys"]) == {
+        "vevor:010149505779",
+        "vevor:10149505779",
     }

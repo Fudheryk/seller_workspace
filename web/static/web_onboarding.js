@@ -18,6 +18,12 @@ const marketplaceLabels = {
   EBAY_GB: "eBay United Kingdom",
   EBAY_US: "eBay United States",
 };
+const businessPolicyUrls = {
+  EBAY_FR: "https://www.ebay.fr/sh/str/business-policies",
+  EBAY_DE: "https://www.ebay.de/sh/str/business-policies",
+  EBAY_GB: "https://www.ebay.co.uk/sh/str/business-policies",
+  EBAY_US: "https://www.ebay.com/sh/str/business-policies",
+};
 let onboarding = null;
 let pollTimer = null;
 let busy = false;
@@ -143,11 +149,24 @@ function renderMarketplace() {
 function renderResources() {
   const resources = onboarding.resources || {};
   const missing = resources.missing || [];
+  const policyMissing = missing.some((value) => value.endsWith("_policy"));
+  const locationMissing = missing.includes("enabled_inventory_location");
+  const requiredActions = resources.actionsRequired || [];
+  const guidance = [];
+  if (policyMissing) {
+    guidance.push(requiredActions[0]
+      || `Activate Business Policies on eBay and create payment, shipping and return policies for ${onboarding.marketplaceId}.`);
+  }
+  if (locationMissing) {
+    guidance.push("Configure the dispatch address in Workspace settings; the application will create and enable the API inventory location on eBay.");
+  }
   document.querySelector("#resourcesMessage").textContent = resources.error
     ? `Unable to read eBay resources: ${resources.error}`
     : missing.length
-      ? `Missing on eBay: ${missing.join(", ")}. Create them in Seller Hub, then recheck.`
+      ? `Missing: ${missing.join(", ")}. ${guidance.join(" ")}`
       : "All required seller resources are available on eBay.";
+  document.querySelector("#businessPoliciesLink").href = businessPolicyUrls[onboarding.marketplaceId]
+    || businessPolicyUrls.EBAY_FR;
   const configured = onboarding.marketplaceConfig || {};
   fillResourceSelect("#paymentPolicy", resources.paymentPolicies || [], configured.payment_policy_id);
   fillResourceSelect("#fulfillmentPolicy", resources.fulfillmentPolicies || [], configured.fulfillment_policy_id);
@@ -247,10 +266,24 @@ async function runConnectionAction() {
   }
 }
 
+async function recheckResources() {
+  setBusy(true);
+  try {
+    onboarding = await jsonRequest("/api/shops/onboarding/recheck-resources", { shopId });
+    const warnings = onboarding.reconciliation?.warnings || [];
+    showError(warnings.length ? `Some marketplaces need attention: ${warnings.join(" · ")}` : "");
+    render();
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
 connectButton.addEventListener("click", runConnectionAction);
 discoveryButton.addEventListener("click", runConnectionAction);
 document.querySelector("#refreshOnboarding").addEventListener("click", loadStatus);
-document.querySelector("#recheckResources").addEventListener("click", loadStatus);
+document.querySelector("#recheckResources").addEventListener("click", recheckResources);
 
 marketplaceForm.addEventListener("submit", async (event) => {
   event.preventDefault();

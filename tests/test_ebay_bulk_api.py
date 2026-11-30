@@ -10,14 +10,183 @@ def _app(tmp_path):
     with sqlite3.connect(database) as conn:
         conn.execute("CREATE TABLE shopParameters (shopId INTEGER PRIMARY KEY, token TEXT NOT NULL)")
         conn.execute("INSERT INTO shopParameters VALUES (1, 'secret')")
+        conn.executescript(
+            """
+            CREATE TABLE products (id INTEGER PRIMARY KEY, title TEXT, url TEXT);
+            CREATE TABLE listings (shopId INTEGER, productId INTEGER, ebayId TEXT);
+            CREATE TABLE ebayDiscoveredListings (
+                shopId INTEGER, ebayId TEXT, marketplaceId TEXT, title TEXT,
+                remoteState TEXT, linkStatus TEXT, created INTEGER
+            );
+            CREATE TABLE ebayListingRegenerations (
+                shopId INTEGER NOT NULL, ebayId TEXT NOT NULL, regeneratedAt INTEGER NOT NULL,
+                PRIMARY KEY (shopId, ebayId)
+            );
+            """
+        )
     app = Flask(__name__)
     app.config.update(TESTING=True, EBAY_LISTING_DATABASE=str(database))
     init_app(app)
     return app
 
 
+def _add_regenerable_listings(app, count, *, start=1):
+    database = app.config["EBAY_LISTING_DATABASE"]
+    with sqlite3.connect(database) as conn:
+        for number in range(start, start + count):
+            ebay_id = str(370000000000 + number)
+            conn.execute(
+                "INSERT INTO products(id, title, url) VALUES (?, ?, ?)",
+                (number, f"Product {number}", f"https://supplier.test/{number}"),
+            )
+            conn.execute(
+                "INSERT INTO listings(shopId, productId, ebayId) VALUES (1, ?, ?)",
+                (number, ebay_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO ebayDiscoveredListings
+                    (shopId, ebayId, marketplaceId, title, remoteState, linkStatus, created)
+                VALUES (1, ?, 'EBAY_FR', ?, 'active', 'linked', ?)
+                """,
+                (ebay_id, f"Listing {number}", number),
+            )
+
+
 def _headers(token="secret"):
     return {"Authorization": f"Bearer {token}"}
+
+
+def test_title_campaign_enqueues_every_eligible_listing_without_limit(tmp_path):
+    app = _app(tmp_path)
+    _add_regenerable_listings(app, 75)
+    client = app.test_client()
+
+    response = client.post(
+        "/api/ebay/title-optimization-campaign",
+        headers=_headers(),
+        json={"shopId": 1},
+    )
+
+    assert response.status_code == 201
+    campaign = response.get_json()["campaign"]
+    assert campaign["campaignType"] == "title_powerup"
+    assert campaign["totalCount"] == 75
+    assert campaign["remainingCount"] == 75
+    assert campaign["campaignCriteria"]["continuousRescan"] is True
+    assert "items" not in campaign
+    first = client.post(
+        f"/api/ebay/bulk-jobs/{campaign['id']}/claim",
+        headers=_headers(),
+        json={"shopId": 1, "workerId": "browser-a"},
+    ).get_json()
+    second = client.post(
+        f"/api/ebay/bulk-jobs/{campaign['id']}/claim",
+        headers=_headers(),
+        json={"shopId": 1, "workerId": "browser-b"},
+    ).get_json()
+    assert first["item"]["itemKey"] != second["item"]["itemKey"]
+    assert "items" not in first["job"]
+
+
+def test_description_campaign_enqueues_all_with_strict_description_scope(tmp_path):
+    app = _app(tmp_path)
+    _add_regenerable_listings(app, 75)
+    client = app.test_client()
+
+    response = client.post(
+        "/api/ebay/description-restoration-campaign",
+        headers=_headers(),
+        json={"shopId": 1},
+    )
+
+    assert response.status_code == 201
+    campaign = response.get_json()["campaign"]
+    assert campaign["campaignType"] == "supplier_description_restore_20261130"
+    assert campaign["totalCount"] == 75
+    claimed = client.post(
+        f"/api/ebay/bulk-jobs/{campaign['id']}/claim",
+        headers=_headers(),
+        json={"shopId": 1, "workerId": "browser-a"},
+    ).get_json()["item"]
+    assert claimed["payload"]["regenerationOptions"] == {
+        "optimizeTitle": False,
+        "reevaluateCategory": False,
+        "regenerateDescription": True,
+        "refreshSupplier": True,
+        "humanReview": False,
+    }
+
+
+def test_title_campaign_promotes_active_legacy_batch_without_losing_lease(tmp_path):
+    app = _app(tmp_path)
+    _add_regenerable_listings(app, 3)
+    client = app.test_client()
+    first_ebay_id = str(370000000001)
+    legacy = client.post("/api/ebay/bulk-jobs", headers=_headers(), json={
+        "shopId": 1,
+        "kind": "regenerate",
+        "items": [{"ebayId": first_ebay_id, "url": "https://supplier.test/1"}],
+    }).get_json()["job"]
+    leased = client.post(
+        f"/api/ebay/bulk-jobs/{legacy['id']}/claim",
+        headers=_headers(),
+        json={"shopId": 1, "workerId": "legacy-browser"},
+    ).get_json()["item"]
+    with sqlite3.connect(app.config["EBAY_LISTING_DATABASE"]) as conn:
+        conn.execute(
+            """
+            INSERT INTO ebayListingTitleOptimizations
+                (shopId, ebayId, optimizedAt, source)
+            VALUES (1, ?, 1795906801, 'earlier_title_batch')
+            """,
+            (str(370000000002),),
+        )
+
+    response = client.post(
+        "/api/ebay/title-optimization-campaign",
+        headers=_headers(),
+        json={"shopId": 1},
+    )
+
+    assert response.status_code == 200
+    campaign = response.get_json()["campaign"]
+    assert campaign["id"] == legacy["id"]
+    assert campaign["campaignType"] == "title_powerup"
+    assert campaign["promotedLegacyJob"] is True
+    assert campaign["totalCount"] == 3
+    assert campaign["leasedCount"] == 1
+    assert campaign["succeededCount"] == 1
+    assert campaign["remainingCount"] == 2
+    completed = client.post(
+        f"/api/ebay/bulk-job-items/{leased['id']}/complete",
+        headers=_headers(),
+        json={
+            "shopId": 1,
+            "workerId": "legacy-browser",
+            "correlationId": leased["correlationId"],
+            "stage": "completed",
+        },
+    )
+    assert completed.status_code == 200
+
+
+def test_bulk_api_accepts_500_items_and_rejects_501(tmp_path):
+    client = _app(tmp_path).test_client()
+    accepted = client.post("/api/ebay/bulk-jobs", headers=_headers(), json={
+        "shopId": 1,
+        "kind": "create",
+        "items": [{"url": f"https://supplier/{number}"} for number in range(500)],
+    })
+    assert accepted.status_code == 201
+
+    rejected = client.post("/api/ebay/bulk-jobs", headers=_headers(), json={
+        "shopId": 1,
+        "kind": "create",
+        "items": [{"url": f"https://supplier/{number}"} for number in range(501)],
+    })
+    assert rejected.status_code == 400
+    assert "500" in rejected.get_json()["error"]
 
 
 def test_bulk_api_full_item_lifecycle_and_kpi(tmp_path):
@@ -46,6 +215,28 @@ def test_bulk_api_full_item_lifecycle_and_kpi(tmp_path):
     job = client.get(f"/api/ebay/bulk-jobs/{job_id}?shopId=1", headers=_headers()).get_json()["job"]
     assert job["status"] == "completed_with_errors"
     assert job["successRate"] == 50.0
+
+
+def test_bulk_api_joins_an_active_shared_regeneration_queue(tmp_path):
+    client = _app(tmp_path).test_client()
+    first = client.post("/api/ebay/bulk-jobs", headers=_headers(), json={
+        "shopId": 1,
+        "kind": "regenerate",
+        "joinActive": True,
+        "requestId": "browser-a",
+        "items": [{"ebayId": "1"}, {"ebayId": "2"}],
+    }).get_json()["job"]
+    joined = client.post("/api/ebay/bulk-jobs", headers=_headers(), json={
+        "shopId": 1,
+        "kind": "regenerate",
+        "joinActive": True,
+        "requestId": "browser-b",
+        "items": [{"ebayId": "3"}],
+    }).get_json()["job"]
+
+    assert joined["id"] == first["id"]
+    assert joined["joinedExisting"] is True
+    assert [item["itemKey"] for item in joined["items"]] == ["1", "2"]
 
 
 def test_bulk_api_auth_and_lease_conflict(tmp_path):

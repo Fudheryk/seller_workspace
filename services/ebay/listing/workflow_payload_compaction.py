@@ -226,6 +226,145 @@ def dry_run_workflow_payload_compaction(
         conn.close()
 
 
+def compact_completed_title_only_payloads(
+    *,
+    database: str | Path = DATABASE,
+) -> tuple[TableCompactionStats, ...]:
+    """Reduce completed title-only snapshots to their actual operational scope.
+
+    Title-only regeneration changes no description, aspect or image on eBay.
+    Keeping those live fields in both the draft and review event therefore only
+    duplicates remote state.  The compact snapshot remains human-readable and
+    retains its title, category, marketplace, source and primary image.
+    """
+
+    with connect_database(database) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("BEGIN IMMEDIATE")
+        draft_rows = conn.execute(
+            """
+            SELECT draft.id, draft.proposedSnapshotJson, draft.currentSnapshotJson
+            FROM ebayListingDrafts AS draft
+            JOIN ebayAssistedPublicationWorkflows AS workflow
+              ON workflow.listingDraftId=draft.id
+            WHERE workflow.status='COMPLETED'
+              AND json_valid(workflow.feeEstimateJson)
+              AND json_extract(
+                    workflow.feeEstimateJson,
+                    '$.regenerationOptions.optimizeTitle'
+                  )=1
+              AND COALESCE(json_extract(
+                    workflow.feeEstimateJson,
+                    '$.regenerationOptions.reevaluateCategory'
+                  ), 0)=0
+              AND COALESCE(json_extract(
+                    workflow.feeEstimateJson,
+                    '$.regenerationOptions.refreshSupplier'
+                  ), 0)=0
+            ORDER BY draft.id
+            """
+        ).fetchall()
+        draft_ids = tuple(int(row[0]) for row in draft_rows)
+        draft_stats = _compact_title_snapshot_rows(
+            conn,
+            "ebayListingDrafts",
+            draft_rows,
+            ("proposedSnapshotJson", "currentSnapshotJson"),
+        )
+        placeholders = ",".join("?" for _ in draft_ids)
+        review_rows = _rows_for_ids(
+            conn,
+            "SELECT id, proposedSnapshotJson, finalSnapshotJson "
+            f"FROM ebayDraftReviewEvents WHERE listingDraftId IN ({placeholders})",
+            draft_ids,
+        )
+        review_stats = _compact_title_snapshot_rows(
+            conn,
+            "ebayDraftReviewEvents",
+            review_rows,
+            ("proposedSnapshotJson", "finalSnapshotJson"),
+        )
+        if conn.execute("PRAGMA foreign_key_check").fetchall():
+            raise sqlite3.IntegrityError(
+                "title-only workflow compaction produced foreign-key violations"
+            )
+    return draft_stats, review_stats
+
+
+def _compact_title_snapshot_rows(
+    conn: sqlite3.Connection,
+    table: str,
+    rows: Iterable[sqlite3.Row | tuple],
+    columns: tuple[str, ...],
+) -> TableCompactionStats:
+    changed = 0
+    bytes_before = 0
+    bytes_after = 0
+    for row in rows:
+        row_id = int(row[0])
+        originals = list(row[1:])
+        replacements: list[str | None] = []
+        row_changed = False
+        for original in originals:
+            if original is None:
+                replacements.append(None)
+                continue
+            original_text = str(original)
+            replacement = _title_only_snapshot_json(original_text)
+            replacements.append(replacement)
+            bytes_before += len(original_text.encode("utf-8"))
+            bytes_after += len(replacement.encode("utf-8"))
+            row_changed = row_changed or replacement != original_text
+        if not row_changed:
+            continue
+        assignments = ", ".join(f"{column}=?" for column in columns)
+        conn.execute(
+            f"UPDATE {table} SET {assignments} WHERE id=?",
+            (*replacements, row_id),
+        )
+        changed += 1
+    return TableCompactionStats(table, changed, bytes_before, bytes_after)
+
+
+def _title_only_snapshot_json(original_json: str) -> str:
+    try:
+        decoded = json.loads(original_json)
+    except (TypeError, json.JSONDecodeError):
+        return original_json
+    if not isinstance(decoded, dict):
+        return original_json
+    proposal = decoded.get("proposal")
+    category = decoded.get("category")
+    if not isinstance(proposal, dict) or not isinstance(category, dict):
+        return original_json
+    title = str(proposal.get("title") or "").strip()
+    if not title:
+        return original_json
+    images = [
+        str(value).strip()
+        for value in proposal.get("images") or ()
+        if str(value).strip().startswith("https://")
+    ][:1]
+    primary_image = str(proposal.get("primary_image") or "").strip()
+    if not images and primary_image.startswith("https://"):
+        images = [primary_image]
+    compact = {
+        "marketplace_id": decoded.get("marketplace_id"),
+        "source_id": decoded.get("source_id"),
+        "status": decoded.get("status", "NEEDS_REVIEW"),
+        "description_template": decoded.get("description_template", "none"),
+        "category": category,
+        "proposal": {
+            "title": title,
+            "description": "",
+            "aspects": [],
+            "images": images,
+            "primary_image": images[0] if images else "",
+        },
+    }
+    return _encode(compact)
+
+
 def _compact_in_connection(
     conn: sqlite3.Connection,
     safe_ids: tuple[int, ...],

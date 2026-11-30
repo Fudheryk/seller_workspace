@@ -28,12 +28,17 @@ from projects.seller_workspace.services.ebay.listing.schema import (  # noqa: E4
     initialize_video_cache_schema,
     initialize_listing_regeneration_schema,
     initialize_listing_regeneration_log_schema,
+    initialize_listing_pipeline_audit_schema,
     initialize_listing_compliance_schema,
 )
 from projects.seller_workspace.services.ebay.listing_routes import initialize_ebay_listing_routes_schema  # noqa: E402
 from projects.seller_workspace.services.ebay.sku_identity import initialize_sku_identity_schema  # noqa: E402
 from projects.seller_workspace.services.ebay.listing.aspect_resolution import initialize_aspect_resolution_schema  # noqa: E402
 from projects.seller_workspace.services.ebay.listing_economics import ensure_economics_schema  # noqa: E402
+from projects.seller_workspace.services.ebay.listing_series import (  # noqa: E402
+    backfill_listing_series,
+    initialize_listing_series_schema,
+)
 
 
 def main() -> int:
@@ -63,8 +68,11 @@ def main() -> int:
     regeneration_result = initialize_listing_regeneration_schema()
     regeneration_log_result = initialize_listing_regeneration_log_schema()
     initialize_listing_compliance_schema()
+    lineage_result = initialize_listing_pipeline_audit_schema()
     initialize_aspect_resolution_schema()
     ensure_economics_schema()
+    initialize_listing_series_schema()
+    series_backfill = backfill_listing_series()
     backup = str(result.backup_path) if result.backup_path else "none (new database)"
     print("eBay listing MVP schema is ready.")
     print(f"SQLite backup: {backup}")
@@ -78,10 +86,16 @@ def main() -> int:
         print(f"Listing regeneration migration backup: {regeneration_result.backup_path}")
     if regeneration_log_result.backup_path:
         print(f"Listing regeneration log migration backup: {regeneration_log_result.backup_path}")
+    if lineage_result.backup_path:
+        print(f"Listing lineage generations backup: {lineage_result.backup_path}")
     print("Listing compliance schema: ready")
     print("Dynamic aspect resolution schema: ready")
     print("Canonical eBay SKU identity schema: ready")
     print("Marketplace profit settings schema: ready")
+    print(
+        "Listing series identity: ready "
+        f"({series_backfill['created']} created, {series_backfill['existing']} existing)"
+    )
     return 0
 
 

@@ -12,6 +12,10 @@ GBP_MONTHLY_SUBSCRIPTION_HT = {
     600: Decimal("33"),
     800: Decimal("44"),
     1000: Decimal("55"),
+    1200: Decimal("66"),
+    1400: Decimal("77"),
+    1600: Decimal("88"),
+    1800: Decimal("99"),
 }
 GBP_CONVERSION_FEE_HT = Decimal("1")
 VAT_RATE = Decimal("0.20")
@@ -72,11 +76,11 @@ def fetch_shop_plan_limit(cursor, shop_id):
             AND sf.shopId = ?
             AND sf.start <= strftime('%s', 'now')
             AND sf.end >= strftime('%s', 'now')
-        WHERE (
+        WHERE p.max >= (
             SELECT COUNT(*)
             FROM listings l
             WHERE l.shopId = ?
-        ) BETWEEN p.min AND p.max
+        )
         ORDER BY p.max
         LIMIT 1
         """,

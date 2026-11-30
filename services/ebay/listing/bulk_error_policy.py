@@ -48,7 +48,14 @@ def classify_bulk_error(*, code: str | None = None, message: str | None = None) 
     if any(token in combined for token in ("database_unavailable", "database is locked", "disk i/o")):
         return ErrorDecision("database_unavailable", ErrorScope.GLOBAL, ErrorAction.BLOCK_JOB)
     if "needs_login" in combined or "connexion chatgpt" in combined:
-        return ErrorDecision("chatgpt_login_required", ErrorScope.GLOBAL, ErrorAction.BLOCK_JOB)
+        # ChatGPT authentication belongs to one browser profile, not to the
+        # shared server campaign. Let another connected extension claim work.
+        return ErrorDecision(
+            "chatgpt_login_required",
+            ErrorScope.ITEM,
+            ErrorAction.RETRY,
+            (30, 120, 600),
+        )
 
     if "captcha" in combined or "robot check" in combined:
         return ErrorDecision(

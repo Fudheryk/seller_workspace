@@ -689,6 +689,54 @@ class EbayClient:
                 or f"eBay returned Ack={ack or 'missing'}"
             )
 
+    def revise_fixed_price_title(self, item_id: str, title: str) -> None:
+        """Update only the title of one Trading listing."""
+
+        normalized_item_id = str(item_id or "").strip()
+        normalized_title = str(title or "").strip()
+        if not normalized_item_id.isdigit():
+            raise EbayConfigurationError("ReviseFixedPriceItem requires a numeric Item ID")
+        if not normalized_title or len(normalized_title) > 80:
+            raise EbayConfigurationError("listing title must contain between 1 and 80 characters")
+        root = ElementTree.Element("ReviseFixedPriceItemRequest", xmlns=XML_NAMESPACE)
+        item = ElementTree.SubElement(root, "Item")
+        ElementTree.SubElement(item, "ItemID").text = normalized_item_id
+        ElementTree.SubElement(item, "Title").text = normalized_title
+        response_root = self._call_trading(
+            "ReviseFixedPriceItem",
+            ElementTree.tostring(root, encoding="utf-8", xml_declaration=True),
+        )
+        ack = _node_text(response_root, "Ack")
+        if ack not in {"Success", "Warning"}:
+            raise EbayApiError(
+                "; ".join(_error_messages(response_root))
+                or f"eBay returned Ack={ack or 'missing'} while revising title"
+            )
+
+    def revise_fixed_price_description(self, item_id: str, description: str) -> None:
+        """Update only the description of one Trading listing."""
+
+        normalized_item_id = str(item_id or "").strip()
+        normalized_description = str(description or "").strip()
+        if not normalized_item_id.isdigit():
+            raise EbayConfigurationError("ReviseFixedPriceItem requires a numeric Item ID")
+        if not normalized_description:
+            raise EbayConfigurationError("listing description must not be empty")
+        root = ElementTree.Element("ReviseFixedPriceItemRequest", xmlns=XML_NAMESPACE)
+        item = ElementTree.SubElement(root, "Item")
+        ElementTree.SubElement(item, "ItemID").text = normalized_item_id
+        ElementTree.SubElement(item, "Description").text = normalized_description
+        response_root = self._call_trading(
+            "ReviseFixedPriceItem",
+            ElementTree.tostring(root, encoding="utf-8", xml_declaration=True),
+        )
+        ack = _node_text(response_root, "Ack")
+        if ack not in {"Success", "Warning"}:
+            raise EbayApiError(
+                "; ".join(_error_messages(response_root))
+                or f"eBay returned Ack={ack or 'missing'} while revising description"
+            )
+
     def revise_fixed_price_location(
         self, item_id: str, *, country: str, city: str, postal_code: str
     ) -> None:

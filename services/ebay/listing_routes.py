@@ -139,6 +139,34 @@ def save_inventory_listing_route(
         )
 
 
+def save_trading_listing_route(
+    route: EbayListingRoute, *, database: str | Path = DATABASE
+) -> None:
+    """Persist a discovered legacy route without downgrading Inventory state."""
+
+    if route.api_model != "trading" or not str(route.marketplace_id).startswith("EBAY_"):
+        raise ListingContractError("a Trading listing route requires a known marketplace")
+    with connect_database(database) as conn:
+        conn.executescript(ROUTE_SCHEMA)
+        conn.execute(
+            """
+            INSERT INTO ebayListingRoutes
+                (shopId, ebayId, ebayAccountId, marketplaceId, apiModel, sku)
+            VALUES (?, ?, ?, ?, 'trading', ?)
+            ON CONFLICT(shopId, ebayId) DO UPDATE SET
+                ebayAccountId=excluded.ebayAccountId,
+                marketplaceId=excluded.marketplaceId,
+                sku=COALESCE(excluded.sku, ebayListingRoutes.sku),
+                updated=strftime('%s', 'now')
+            WHERE ebayListingRoutes.apiModel='trading'
+            """,
+            (
+                route.shop_id, route.ebay_id, route.ebay_account_id,
+                route.marketplace_id, route.sku,
+            ),
+        )
+
+
 def get_listing_routes(
     shop_id: int, ebay_ids, *, database: str | Path = DATABASE
 ) -> dict[str, EbayListingRoute]:

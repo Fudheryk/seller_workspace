@@ -1,3 +1,8 @@
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import projects.seller_workspace.core.logging as logging_mod
 from projects.seller_workspace.core.logging import log_activity
 
@@ -48,3 +53,34 @@ def test_web_user_does_not_try_to_take_ownership(tmp_path, monkeypatch):
     monkeypatch.setattr(logging_mod.os, "fchmod", refuse)
     log_activity("from flask")
     assert (tmp_path / "activity_20261012.txt").is_file()
+
+
+def test_pytest_activity_is_isolated_from_production_logs():
+    runtime = Path(os.environ["SELLER_WORKSPACE_RUNTIME_DIR"])
+    production_logs = Path(logging_mod.__file__).resolve().parents[1] / "runtime" / "logs"
+    marker = f"pytest-isolation-{os.getpid()}"
+
+    log_activity(marker)
+
+    assert runtime.name.startswith("seller-workspace-pytest-")
+    assert marker in logging_mod.activity_log_path().read_text(encoding="utf-8")
+    production_activity = production_logs / logging_mod.activity_log_path().name
+    if production_activity.exists():
+        assert marker not in production_activity.read_text(encoding="utf-8")
+
+
+def test_pytest_subprocess_inherits_runtime_isolation():
+    marker = f"pytest-subprocess-isolation-{os.getpid()}"
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from projects.seller_workspace.core.logging import log_activity; "
+                f"log_activity({marker!r})"
+            ),
+        ],
+        check=True,
+    )
+
+    assert marker in logging_mod.activity_log_path().read_text(encoding="utf-8")

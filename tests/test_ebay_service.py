@@ -12,7 +12,10 @@ from projects.seller_workspace.services.ebay.inventory_client import (
 )
 from projects.seller_workspace.services.ebay.listing.aspect_resolution import AspectResolution
 from projects.seller_workspace.services.ebay.listing.models import AspectDefinition
-from projects.seller_workspace.services.ebay.listing_economics import save_shop_profit_settings
+from projects.seller_workspace.services.ebay.listing_economics import (
+    get_listing_advertising_settings,
+    save_shop_profit_settings,
+)
 from projects.seller_workspace.services.ebay.listing_routes import EbayListingRoute
 from projects.seller_workspace.services.ebay.listing.schema import initialize_seller_marketplace_config_schema
 from projects.seller_workspace.services.ebay.accounts import initialize_ebay_account_tables
@@ -68,6 +71,76 @@ def test_get_shop_ebay_site_id_uses_platform_domain(tmp_path, monkeypatch):
 def test_get_marketplace_site_id_uses_operator_marketplace_not_shop_platform():
     assert ES.get_ebay_marketplace_site_id("EBAY_DE") == 77
     assert ES.get_ebay_marketplace_site_id("EBAY_FR") == 71
+
+
+def test_apply_listing_advertising_rate_supports_override_and_managed(
+    tmp_path, monkeypatch
+):
+    database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(1,))
+    save_shop_profit_settings(1, "12", "0.35", "2", database=database)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            """CREATE TABLE ebayDiscoveredListings (
+                shopId INTEGER, ebayId TEXT, marketplaceId TEXT,
+                sku TEXT, remoteState TEXT
+            )"""
+        )
+        conn.execute(
+            "INSERT INTO ebayDiscoveredListings VALUES (1, '111', 'EBAY_FR', 'SKU-1', 'active')"
+        )
+    monkeypatch.setattr(
+        ES,
+        "get_shop_connection",
+        lambda *args, **kwargs: SimpleNamespace(enabled=True, update_mode="api"),
+    )
+    aligned = []
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.ebay.listing.marketing_client.EbayMarketingClient",
+        lambda provider: object(),
+    )
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.ebay.listing.marketing_client.align_promoted_listing_rate",
+        lambda client, ebay_id, marketplace_id, rate, sku="": aligned.append(
+            (ebay_id, marketplace_id, rate, sku)
+        ) or 2,
+    )
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.ebay.performance_collection.record_listing_observation",
+        lambda *args, **kwargs: None,
+    )
+
+    custom = ES.apply_listing_advertising_rate(
+        1, "111", advertising_rate="3.5", database=database
+    )
+    assert custom["mode"] == "custom"
+    assert get_listing_advertising_settings(1, ["111"], database=database)["111"]["managed"] is False
+
+    with pytest.raises(ES.ListingContractError, match="4.0% marketplace guardrail"):
+        ES.apply_listing_advertising_rate(
+            1, "111", advertising_rate="4.5", database=database
+        )
+
+    automatic = ES.apply_listing_advertising_rate(
+        1, "111", advertising_rate="3", automation=True, database=database
+    )
+    automatic_setting = get_listing_advertising_settings(
+        1, ["111"], database=database
+    )["111"]
+    assert automatic["mode"] == "automatic"
+    assert automatic_setting["source"] == "ads_automation"
+    assert automatic_setting["managed"] is True
+
+    managed = ES.apply_listing_advertising_rate(
+        1, "111", managed=True, database=database
+    )
+    assert managed["advertisingRate"] == "2.0"
+    assert get_listing_advertising_settings(1, ["111"], database=database)["111"]["managed"] is True
+    assert aligned == [
+        ("111", "EBAY_FR", "3.5", "SKU-1"),
+        ("111", "EBAY_FR", "3.0", "SKU-1"),
+        ("111", "EBAY_FR", "2.0", "SKU-1"),
+    ]
 
 
 def test_vevor_policy_compliance_uses_configured_de_policies_only(tmp_path):

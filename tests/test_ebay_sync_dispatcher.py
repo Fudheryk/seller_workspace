@@ -33,6 +33,21 @@ def no_initial_scrapes(monkeypatch):
     monkeypatch.setattr(dispatcher, "finish_initial_scrapes", lambda *args, **kwargs: None)
     monkeypatch.setattr(dispatcher, "complete_retrying_initial_scrapes", lambda *args, **kwargs: None)
     monkeypatch.setattr(dispatcher, "refresh_retrying_initial_scrapes", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        dispatcher,
+        "configure_marketplace_item_location_from_shared_template",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        dispatcher,
+        "auto_bind_existing_shop_marketplace_resources",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        dispatcher,
+        "provision_shop_marketplace_from_shared_template",
+        lambda *args, **kwargs: None,
+    )
 
 
 def test_dispatcher_does_nothing_when_no_work_is_due(monkeypatch):

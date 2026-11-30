@@ -213,18 +213,6 @@ def test_enroll_returns_warning_without_raising_on_marketing_error():
     assert "Campagne générale non activée" in enrollment.warning
 
 
-def test_campaign_warning_after_publish_can_be_disabled():
-    warning = campaign_warning_after_publish(
-        lambda force: "token",
-        listing_id="1",
-        marketplace_id="EBAY_FR",
-        advertising_rate="2.0",
-        scopes="",
-        enabled=False,
-    )
-    assert warning is None
-
-
 def test_campaign_warning_after_publish_reports_missing_scope():
     warning = campaign_warning_after_publish(
         lambda force: "token",
@@ -232,7 +220,6 @@ def test_campaign_warning_after_publish_reports_missing_scope():
         marketplace_id="EBAY_FR",
         advertising_rate="2.0",
         scopes="",
-        enabled=True,
     )
     assert warning is not None
     assert "sell.marketing" in warning
@@ -622,7 +609,6 @@ def test_zero_stock_publication_warns_that_basis_toggle_can_stay_off():
         marketplace_id="EBAY_DE",
         advertising_rate="2.0",
         scopes=MARKETING_SCOPE,
-        enabled=True,
         available_quantity=0,
         client=client,
     )
@@ -657,7 +643,6 @@ def test_positive_stock_publication_does_not_warn_when_enrollment_succeeds():
         marketplace_id="EBAY_DE",
         advertising_rate="2.0",
         scopes=MARKETING_SCOPE,
-        enabled=True,
         available_quantity=1,
         client=EbayMarketingClient(lambda force: "token", base_url="https://api.example", session=session),
     )

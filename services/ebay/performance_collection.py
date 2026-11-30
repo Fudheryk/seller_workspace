@@ -5076,6 +5076,16 @@ def listing_month_performance(
         ],
         "rows": rows,
     }
+    from projects.seller_workspace.services.ebay.listing_series import (
+        listing_series_metric_summary,
+    )
+    result["listingSeries"] = listing_series_metric_summary(
+        shop,
+        listing_id,
+        start_day=days[0].isoformat(),
+        end_day=days[-1].isoformat(),
+        database=database,
+    )
     score_end = min(days[-1], current - timedelta(days=1))
     if score_end >= days[0]:
         scored = list_shop_period_performance(

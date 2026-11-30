@@ -173,6 +173,12 @@ def _is_transient_ebay_outage(exc: BaseException) -> bool:
     return False
 
 
+def _contains_error_id(exc: BaseException, error_id: str) -> bool:
+    return isinstance(exc, EbayRestApiError) and any(
+        detail.error_id == error_id for detail in exc.details
+    )
+
+
 def _marketplace_policies(rest, marketplace_id: str) -> tuple[dict[str, tuple[dict, ...]], bool]:
     values = {}
     live_ok = True
@@ -184,6 +190,13 @@ def _marketplace_policies(rest, marketplace_id: str) -> tuple[dict[str, tuple[di
         try:
             payload = rest.get_json(path, params={"marketplace_id": marketplace_id})
         except EbayApiError as exc:
+            # Error 20403 is an authoritative answer, not a failed discovery:
+            # this seller has not been made eligible for Business Policies yet.
+            # Keep the marketplace in the discovery result with its policies
+            # marked missing so onboarding can show the required eBay action.
+            if kind == "payment" and _contains_error_id(exc, "20403"):
+                values[kind] = ()
+                continue
             if not _is_transient_ebay_outage(exc):
                 raise
             live_ok = False

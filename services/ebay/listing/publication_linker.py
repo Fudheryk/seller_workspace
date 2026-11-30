@@ -18,6 +18,7 @@ from projects.seller_workspace.services.ebay.listing_association import (
 )
 from projects.seller_workspace.services.ebay.listing_pricing import stamp_listing_with_shop_default
 from projects.seller_workspace.services.ebay.listing_routes import EbayListingRoute, save_inventory_listing_route
+from projects.seller_workspace.services.ebay.listing_series import register_listing_series_member
 from projects.seller_workspace.services.ebay.sku_identity import reconcile_shop_sku_identities
 
 VALIDATION_REQUIRED_LABEL = "Validation req."
@@ -44,6 +45,7 @@ def link_published_listing(
     ebay_account_id: int | None = None,
     offer_id: str | None = None,
     sku: str | None = None,
+    predecessor_ebay_id: str | None = None,
     database: str | Path = DATABASE,
     product_inserter=product_records.insert_products,
 ) -> LinkedPublishedListing:
@@ -147,6 +149,16 @@ def link_published_listing(
             database=database_path,
         )
         reconcile_shop_sku_identities(shop_id, database=database_path)
+    register_listing_series_member(
+        shop_id,
+        str(listing_id),
+        product_id=product_id,
+        marketplace_id=str(marketplace_id or "EBAY_UNKNOWN"),
+        predecessor_ebay_id=predecessor_ebay_id,
+        relation_reason="replacement" if predecessor_ebay_id else "publication",
+        infer_replacement=predecessor_ebay_id is None,
+        database=database_path,
+    )
     record_activity_event(
         shop_id,
         "association",
@@ -162,7 +174,11 @@ def link_published_listing(
             "reference": reference,
             "stockMode": quantity_label,
         },
-        details={"sourceType": source.source_type, "sourceId": source.source_id},
+        details={
+            "sourceType": source.source_type,
+            "sourceId": source.source_id,
+            "predecessorEbayId": predecessor_ebay_id,
+        },
         source_key=f"publication_link:{shop_id}:{listing_id}:{product_id}",
         database=database_path,
     )

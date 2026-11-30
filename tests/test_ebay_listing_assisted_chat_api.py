@@ -3,10 +3,18 @@ import sqlite3
 from types import SimpleNamespace
 
 from flask import Flask
+import pytest
 
 from projects.seller_workspace.services.ebay.listing.assisted_chat_api import init_app as init_assisted_chat
 from projects.seller_workspace.services.ebay.listing.capture_api import init_app as init_capture
-from projects.seller_workspace.services.ebay.listing.models import AspectDefinition, CategoryCandidate
+from projects.seller_workspace.services.ebay.listing.models import (
+    AspectDefinition,
+    CategoryCandidate,
+    ListingContractError,
+)
+from projects.seller_workspace.services.ebay.listing.assisted_publication_repository import (
+    AssistedPublicationRepository,
+)
 from projects.seller_workspace.services.ebay.listing.schema import (
     ASSISTED_PUBLICATION_SCHEMA,
     DRAFT_REVIEW_SCHEMA,
@@ -362,7 +370,7 @@ def test_repeated_category_refinement_reuses_candidates_without_another_query(tm
     assert taxonomy.queries == [("EBAY_FR", "Test floor mat")]
 
 
-def test_category_refinement_is_bounded_after_three_distinct_queries(tmp_path):
+def test_category_refinement_is_bounded_after_six_distinct_queries(tmp_path):
     taxonomy = Taxonomy()
     app, _ = _app(tmp_path, taxonomy=taxonomy)
     client = app.test_client()
@@ -372,13 +380,16 @@ def test_category_refinement_is_bounded_after_three_distinct_queries(tmp_path):
         client,
         "listing-prompt",
         product_draft_id,
-        taxonomyQuery="fourth query",
-        taxonomyQueryHistory=["first query", "second query", "third query"],
+        taxonomyQuery="seventh query",
+        taxonomyQueryHistory=[
+            "first query", "second query", "third query",
+            "fourth query", "fifth query", "sixth query",
+        ],
         categoryResponse={
             "selected_category_id": "2",
             "reason": "No candidate is suitable.",
             "evidence": "Test floor mat",
-            "refined_query": "fifth query",
+            "refined_query": "eighth query",
         },
     )
 
@@ -387,8 +398,67 @@ def test_category_refinement_is_bounded_after_three_distinct_queries(tmp_path):
     assert body["code"] == "category_refinement_exhausted"
     assert body["retryable"] is False
     assert body["attemptedQueries"] == [
-        "first query", "second query", "third query", "fourth query"
+        "first query", "second query", "third query", "fourth query",
+        "fifth query", "sixth query", "seventh query",
     ]
+
+
+def test_fifth_non_conclusive_category_response_requests_final_closest_choice(tmp_path):
+    app, _ = _app(tmp_path)
+    client = app.test_client()
+    product_draft_id = _capture(client)
+
+    response = _post(
+        client,
+        "listing-prompt",
+        product_draft_id,
+        categoryResponseCount=5,
+        categoryCandidateHistory=[
+            {"category_id": "2", "name": "Floor mats", "path": ["Home", "Floor mats"]},
+        ],
+        categoryResponse={
+            "selected_category_id": "2",
+            "reason": "No candidate is suitable.",
+            "evidence": "Test floor mat",
+            "refined_query": "another mat query",
+        },
+    )
+
+    assert response.status_code == 422
+    body = response.get_json()
+    assert body["code"] == "category_final_selection_required"
+    assert body["categoryDecisionMode"] == "closest_fallback"
+    assert "FINAL CATEGORY DECISION" in body["correctionPrompt"]
+    assert "Set refined_query to null" in body["correctionPrompt"]
+    assert body["categoryCandidates"][0]["category_id"] == "2"
+
+
+def test_sixth_category_response_accepts_closest_candidate_without_more_refinement(tmp_path):
+    app, _ = _app(tmp_path)
+    client = app.test_client()
+    product_draft_id = _capture(client)
+
+    response = _post(
+        client,
+        "listing-prompt",
+        product_draft_id,
+        categoryResponseCount=6,
+        categoryDecisionMode="closest_fallback",
+        categoryCandidateHistory=[
+            {"category_id": "2", "name": "Floor mats", "path": ["Home", "Floor mats"]},
+        ],
+        categoryResponse={
+            "selected_category_id": "2",
+            "reason": "Least-wrong candidate after the full search.",
+            "evidence": "Test floor mat",
+            "refined_query": "ignored seventh query",
+        },
+    )
+
+    assert response.status_code == 200, response.get_json()
+    body = response.get_json()
+    assert body["stage"] == "FIELDS"
+    assert body["selectedCategoryId"] == "2"
 
 
 def test_category_prompt_exposes_up_to_twenty_ranked_ebay_candidates(tmp_path):
@@ -967,6 +1037,158 @@ def test_regeneration_listing_prompt_requires_a_fresh_category_response(tmp_path
     assert response.get_json()["error"] == "categoryResponse must be a JSON object"
 
 
+def test_title_only_regeneration_skips_taxonomy_and_persists_only_new_title(
+    tmp_path, monkeypatch
+):
+    from projects.seller_workspace.services.ebay.listing.listing_regeneration import RegenerableListing
+
+    app, database = _app(tmp_path)
+    client = app.test_client()
+    product_draft_id = _capture(client)
+    regenerable = RegenerableListing(
+        shop_id=1,
+        ebay_id="398371707119",
+        marketplace_id="EBAY_FR",
+        listing_title="Ancien titre eBay",
+        listing_url="https://www.ebay.fr/itm/398371707119",
+        category_id="71273",
+        category_name="Perceuses magnétiques",
+        product_id=9,
+        source_url="https://www.amazon.co.uk/dp/B0FXG8GV2B",
+        source_title="Test floor mat",
+        source_reference="B0FXG8GV2B",
+        api_model="trading",
+        sku=None,
+        offer_id=None,
+        current={
+            "title": "Ancien titre eBay",
+            "description": "Description eBay existante",
+            "images": ["https://i.ebayimg.com/images/g/live/s-l1600.jpg"],
+            "aspects": [{"name": "Marque", "value": "ACME"}],
+            "category_id": "71273",
+            "category_name": "Perceuses magnétiques",
+        },
+        product_draft_id=product_draft_id,
+    )
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.ebay.listing.assisted_chat_api.resolve_listing_for_regeneration",
+        lambda *args, **kwargs: regenerable,
+    )
+    options = {
+        "optimizeTitle": True,
+        "reevaluateCategory": False,
+        "refreshSupplier": False,
+        "humanReview": True,
+    }
+
+    prompt = _post(
+        client,
+        "title-prompt",
+        product_draft_id,
+        regenerateEbayId=regenerable.ebay_id,
+        regenerationOptions=options,
+    )
+    completed = _post(
+        client,
+        "complete",
+        product_draft_id,
+        regenerateEbayId=regenerable.ebay_id,
+        regenerationOptions=options,
+        categoryResponse={
+            "selected_category_id": "71273",
+            "reason": "Keep current category",
+            "evidence": "Existing listing",
+            "refined_query": None,
+        },
+        listingResponse={"title": "ACME Tapis de sol robuste antidérapant 80 x 120 cm noir"},
+    )
+
+    assert prompt.status_code == 200, prompt.get_json()
+    assert prompt.get_json()["stage"] == "TITLE"
+    assert "Return no category, aspects, description, images" in prompt.get_json()["prompt"]
+    assert completed.status_code == 201, completed.get_json()
+    with sqlite3.connect(database) as conn:
+        snapshot = json.loads(
+            conn.execute(
+                "SELECT currentSnapshotJson FROM ebayListingDrafts WHERE id=?",
+                (completed.get_json()["draftId"],),
+            ).fetchone()[0]
+        )
+    assert snapshot["proposal"] == {
+        "title": "ACME Tapis de sol robuste antidérapant 80 x 120 cm noir",
+        "description": "",
+        "aspects": [],
+        "images": ["https://i.ebayimg.com/images/g/live/s-l1600.jpg"],
+        "primary_image": "https://i.ebayimg.com/images/g/live/s-l1600.jpg",
+    }
+    assert snapshot["category"]["selected_category_id"] == "71273"
+    # Title-only acceptance must not require or recover media. It validates
+    # only the minimal title contract and leaves live media untouched.
+    snapshot["proposal"]["images"] = []
+    snapshot["proposal"]["primary_image"] = ""
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "UPDATE ebayListingDrafts SET currentSnapshotJson=? WHERE id=?",
+            (json.dumps(snapshot), completed.get_json()["draftId"]),
+        )
+    repeated = _post(
+        client,
+        "complete",
+        product_draft_id,
+        regenerateEbayId=regenerable.ebay_id,
+        regenerationOptions=options,
+        categoryResponse={
+            "selected_category_id": "71273",
+            "reason": "Keep current category",
+            "evidence": "Existing listing",
+            "refined_query": None,
+        },
+        listingResponse={"title": "ACME Tapis de sol robuste antidérapant 80 x 120 cm noir"},
+    )
+    assert repeated.status_code == 201, repeated.get_json()
+    from projects.seller_workspace.services.ebay.listing import assisted_chat_api as chat_api
+
+    with app.app_context():
+        accepted = chat_api._accept_title_only_extension_draft(
+            completed.get_json()["draftId"],
+            1,
+        )
+    assert accepted.status == "VALIDATED_DRAFT"
+    assert accepted.current_snapshot["proposal"]["images"] == []
+
+
+def test_regeneration_human_review_requires_a_server_verified_confirmation(tmp_path):
+    app, database = _app(tmp_path)
+    draft_id = 991
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            """
+            INSERT INTO ebayListingDrafts (
+                id, shopId, marketplaceId, sourceId,
+                proposedSnapshotJson, currentSnapshotJson, status, targetEbayId
+            ) VALUES (?, 1, 'EBAY_FR', 'guard-test', '{}', '{}', 'VALIDATED_DRAFT', '123456789012')
+            """,
+            (draft_id,),
+        )
+    AssistedPublicationRepository(database).set_status(
+        draft_id,
+        "AWAITING_CONFIRMATION",
+        fee_estimate={
+            "source": "listing_regeneration",
+            "regenerationOptions": {"humanReview": True},
+        },
+    )
+    from projects.seller_workspace.services.ebay.listing import assisted_chat_api as chat_api
+
+    with app.app_context():
+        with pytest.raises(ListingContractError, match="explicit human confirmation"):
+            chat_api._require_regeneration_human_confirmation({}, draft_id)
+        chat_api._require_regeneration_human_confirmation(
+            {"humanReviewConfirmation": f"CONFIRM-HUMAN-REGENERATION-{draft_id}"},
+            draft_id,
+        )
+
+
 def test_complete_returns_correction_prompt_when_title_is_too_long(tmp_path):
     app, _ = _app(tmp_path)
     client = app.test_client()
@@ -1385,10 +1607,9 @@ def test_extension_prepares_fee_confirmation_then_publishes_stock_zero(tmp_path,
             "published": False,
         }
 
-    def fake_confirm(stored, publication_mode, database, enable_general_campaign=True):
+    def fake_confirm(stored, publication_mode, database):
         assert stored.status == "VALIDATED_DRAFT"
         assert publication_mode == "review"
-        assert enable_general_campaign is True
         return {
             "stage": "COMPLETED",
             "draftId": stored.draft_id,
@@ -1543,9 +1764,8 @@ def test_extension_immediate_mode_uses_distinct_confirmation_and_live_quantity(
             "feeEstimate": {"total": {"value": "0.00", "currency": "EUR"}},
         }
 
-    def fake_confirm(stored, publication_mode, database, enable_general_campaign=True):
+    def fake_confirm(stored, publication_mode, database):
         assert publication_mode == "immediate"
-        assert enable_general_campaign is False
         return {
             "draftId": stored.draft_id,
             "status": "COMPLETED",

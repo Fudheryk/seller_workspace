@@ -40,7 +40,10 @@ def test_extension_automates_chatgpt_json_for_category_and_listing_fields():
     assert regeneration_bypass not in background
     assert "persistCategoryRefinement" in background
     assert "taxonomyQuery: refinedQuery" in background
-    assert "taxonomyQueryHistory: history.slice(-3)" in background
+    assert "taxonomyQueryHistory: history.slice(-6)" in background
+    assert "categoryResponseCount" in background
+    assert "categoryCandidateHistory" in background
+    assert "categoryDecisionMode" in background
     assert "function isCategoryRefinement" in background
     refinement_retry = background.split(
         'const categoryRefinement = kind === "category" && isCategoryRefinement(error);', 1
@@ -56,8 +59,15 @@ def test_extension_automates_chatgpt_json_for_category_and_listing_fields():
     assert "taxonomyQueryHistory: []" in popup
     assert 'categoryResponseText: ""' not in background
     assert "await createInternalDraft()" in popup
+    assert "APPLY_MANUAL_ASSISTANT_JSON" in popup
+    assert "APPLY_MANUAL_ASSISTANT_JSON" in background
+    assert "Réponse JSON remplacée par l’opérateur" in background
+    assert "clearListing: categoryOverride && !listingOverride" in popup
+    assert "if (activelyEditing) return;" in popup
 
-    assert '"version": "0.13.159"' in manifest
+    assert '"version": "0.13.172"' in manifest
+    assert "awaitingRegenerationHumanReview" in popup
+    assert "Aucune modification eBay ne sera appliquée" in popup
     assert '"service_worker": "background.js"' in manifest
     assert "https://chatgpt.com/*" in manifest
     assert "https://*.media-amazon.com/*" in manifest
@@ -208,8 +218,6 @@ def test_extension_automates_chatgpt_json_for_category_and_listing_fields():
     assert 'form button[type="submit"]' in page
     assert 'new KeyboardEvent("keydown"' in page
     assert 'code: "prompt_not_accepted"' in page
-    assert 'error?.code === "prompt_not_accepted"' in background
-    assert 'error?.code === "prompt_not_accepted"' in popup
     assert "promptLooksInserted" in page
     assert "contenteditable='true'" in page
     assert "typeof globalThis.w3lineStartChatgptJob === \"function\") return" in page
@@ -253,7 +261,9 @@ def test_extension_automates_chatgpt_json_for_category_and_listing_fields():
     assert "timeoutMs || 240000" in page
     assert "Connexion à l'onglet ChatGPT interrompue." not in background
     assert "completeAssistedDraftWithRetry" in background
-    assert "LLM_RESPONSE_ATTEMPT_LIMIT = 5" in background
+    assert "LLM_RESPONSE_ATTEMPT_LIMIT = 6" in background
+    assert "Cinq JSON mal formés" in background
+    assert "return startChatgptJobOnce({ ...options, reuseTabId: tabId });" in background
     assert "attempt < LLM_RESPONSE_ATTEMPT_LIMIT" in background
     assert "listingValidationCorrectionPrompt" in background
     assert "validationCorrectionPrompt" in background
@@ -269,8 +279,13 @@ def test_extension_automates_chatgpt_json_for_category_and_listing_fields():
     assert "correcting: \"Auto-correction du JSON ChatGPT…\"" in popup
     assert "START_CHATGPT_JOB" in popup
     assert "jsonMatchesJobKind" in page
+    assert 'if (kind === "title") return isTitleResponse(parsed);' in page
+    assert 'kind: titleOnly ? "title" : "listing"' in background
+    assert 'kind === "listing" || kind === "title"' in background
+    assert "TITLE_REPAIR_PROMPT" in page
     assert "LISTING_REPAIR_PROMPT" in page
     assert "CATEGORY_REPAIR_PROMPT" in page
+    assert "symboles non indispensables" in page
     assert "currentJobKind" in page
     assert "if (previousRaw || kind) return null" in page
     assert "JSON catégorie au lieu des champs" in page
@@ -297,7 +312,9 @@ def test_extension_automates_chatgpt_json_for_category_and_listing_fields():
     assert "chatBatchCount" in background
     assert "chatTabId" in background
     assert "STEP_AUTO_RETRY_LIMIT = 3" in popup
-    assert "STEP_AUTO_RETRY_LIMIT = 2" in background
+    assert "STEP_AUTO_RETRY_LIMIT = 3" in background
+    assert "function isStepTimeoutError" in background
+    assert 'step === "draft" && !isStepTimeoutError(error)' in background
     assert "function runStepWithRetries" in background
     assert "relance automatique" in popup
     assert "relance automatique" in background
@@ -306,7 +323,7 @@ def test_extension_automates_chatgpt_json_for_category_and_listing_fields():
     assert "function syncStoredJsonResponse" in popup
     assert "manuallyEditedJsonFields" in popup
     assert "options.syncResponses !== false && !jsonResponseFieldFocused()" not in popup
-    assert "validator(storedJson) || !activelyEditing" in popup
+    assert "validator(storedJson) || !input.value.trim()" in popup
     assert "retryCaptureStep" in popup
     assert "retryCategoryStep" in popup
     assert "retryListingStep" in popup
@@ -322,11 +339,29 @@ def test_extension_automates_chatgpt_json_for_category_and_listing_fields():
     assert "Relancer la catégorie" in html
     assert "Relancer les champs" in html
     assert "Relancer le brouillon" in html
+    assert "Relancer la préparation" in html
     assert "fromStep" in popup
     assert "fromStep" in background
     assert "force: message.force === true" in background
     assert "isOperatorOnlyError" in popup
     assert "isOperatorOnlyError" in background
+    popup_operator_errors = popup.split("function isOperatorOnlyError", 1)[1].split(
+        "function isCategoryRefinement", 1
+    )[0]
+    background_operator_errors = background.split("function isOperatorOnlyError", 1)[1].split(
+        "function isStepTimeoutError", 1
+    )[0]
+    for transient_code in (
+        "image_upload_timeout",
+        "composer_submit_unavailable",
+        "prompt_not_accepted",
+    ):
+        assert transient_code not in popup_operator_errors
+        assert transient_code not in background_operator_errors
+    assert "generation_in_progress" not in popup_operator_errors
+    assert "failed && !busy" in popup
+    assert "const terminalFailed = failed && !busy" in popup
+    assert "failed: terminalFailed" in popup
     assert "21920443" in popup
     assert "21920443" in background
     assert "categoryResponseInput.addEventListener(\"input\"" in popup
@@ -340,7 +375,7 @@ def test_extension_automates_chatgpt_json_for_category_and_listing_fields():
     assert "isSkippableEbayPolicyError" in popup
     assert "21920300" in popup
     assert "Mis de côté (politique eBay)" in popup
-    assert "corrigé quatre fois" in html
+    assert "Un collage valide devient prioritaire" in html
     assert 'id="categoryPrompt" rows="6" spellcheck="false" readonly' in html
     assert 'id="listingPrompt" rows="8" spellcheck="false" readonly' in html
     assert "waitForAttachmentReady" in page
@@ -385,6 +420,31 @@ def test_chatgpt_json_extraction_handles_an_empty_conversation_at_startup():
         + marker
         + suffix
         + "\nif (globalThis.__emptyExtraction !== null) process.exit(2);\n"
+    )
+    result = subprocess.run(
+        [node, "-e", instrumented],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_chatgpt_title_job_accepts_only_the_minimal_title_contract():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required for the extension runtime regression test")
+    source = (EXTENSION / "chatgpt_page.js").read_text(encoding="utf-8")
+    prefix, marker, suffix = source.rpartition("})();")
+    assert marker
+    instrumented = (
+        "globalThis.document = {querySelectorAll: () => [], querySelector: () => null};\n"
+        + prefix
+        + "globalThis.__titleOk = jsonMatchesJobKind({title: 'Titre eBay'}, 'title');\n"
+        + "globalThis.__titleExtraRejected = !jsonMatchesJobKind({title: 'Titre eBay', aspects: []}, 'title');\n"
+        + marker
+        + suffix
+        + "\nif (!globalThis.__titleOk || !globalThis.__titleExtraRejected) process.exit(2);\n"
     )
     result = subprocess.run(
         [node, "-e", instrumented],

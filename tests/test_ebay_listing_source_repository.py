@@ -5,7 +5,13 @@ from dataclasses import replace
 import pytest
 
 from projects.seller_workspace.services.ebay.listing.models import CanonicalProduct, ListingContractError, SourceAlreadyCapturedError
-from projects.seller_workspace.services.ebay.listing.repository import canonical_product_from_stored, create_product_source, get_product_source
+from projects.seller_workspace.services.ebay.listing.repository import (
+    canonical_product_from_stored,
+    create_product_source,
+    get_listing_draft_for_product,
+    get_product_source,
+    link_listing_draft_source,
+)
 from projects.seller_workspace.services.ebay.listing.schema import (
     initialize_draft_review_schema,
     initialize_listing_pipeline_audit_schema,
@@ -210,6 +216,118 @@ def test_shop_capture_refresh_updates_occupied_source(tmp_path):
     assert refreshed.product_draft_id == first.product_draft_id
     assert refreshed.canonical_payload["title"] == "Updated fan"
     assert refreshed.raw_payload["html_sha256"] == "new-scrape"
+
+
+def test_completed_ended_generation_does_not_block_a_republication_capture(tmp_path):
+    database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 2, 11))
+    backups = tmp_path / "backups"
+    initialize_source_capture_schema(database=database, backup_dir=backups)
+    initialize_source_capture_ownership_schema(database=database, backup_dir=backups)
+    initialize_draft_review_schema(database=database, backup_dir=backups)
+    initialize_listing_pipeline_audit_schema(database=database, backup_dir=backups)
+    first = create_product_source(
+        {"html_sha256": "old", "title": "Portable fan"},
+        product(),
+        shop_id=1,
+        marketplace_id="EBAY_GB",
+        database=database,
+    )
+    with sqlite3.connect(database) as conn:
+        draft_id = conn.execute(
+            """
+            INSERT INTO ebayListingDrafts (
+                shopId, marketplaceId, sourceId, proposedSnapshotJson,
+                currentSnapshotJson, status
+            ) VALUES (1, 'EBAY_GB', 'B0FXG8GV2B', '{}', '{}', 'VALIDATED_DRAFT')
+            """
+        ).lastrowid
+        conn.execute(
+            "INSERT INTO ebayListingDraftSources (listingDraftId, productDraftId) VALUES (?, ?)",
+            (draft_id, first.product_draft_id),
+        )
+        conn.execute(
+            """CREATE TABLE ebayAssistedPublicationWorkflows (
+                   listingDraftId INTEGER PRIMARY KEY, status TEXT NOT NULL, listingId TEXT
+               )"""
+        )
+        conn.execute(
+            "INSERT INTO ebayAssistedPublicationWorkflows VALUES (?, 'COMPLETED', '111')",
+            (draft_id,),
+        )
+
+    recaptured = create_product_source(
+        {"html_sha256": "new", "title": "Portable fan"},
+        product(),
+        shop_id=1,
+        marketplace_id="EBAY_GB",
+        database=database,
+    )
+
+    assert recaptured.product_draft_id == first.product_draft_id
+    assert recaptured.raw_payload["html_sha256"] == "new"
+    assert get_listing_draft_for_product(
+        first.product_draft_id, 1, database=database
+    ) is None
+
+
+def test_legacy_one_to_one_lineage_migrates_to_multiple_generations(tmp_path):
+    database = tmp_path / "database.db"
+    ensure_core_parent_tables(database, shop_ids=(1, 2, 11))
+    backups = tmp_path / "backups"
+    initialize_source_capture_schema(database=database, backup_dir=backups)
+    initialize_draft_review_schema(database=database, backup_dir=backups)
+    with sqlite3.connect(database) as conn:
+        conn.executescript(
+            """
+            CREATE VIEW ebayListingDailyMetricsCompat AS
+                SELECT * FROM removedLegacyMetricTable;
+            CREATE TABLE ebayListingDraftSources (
+                listingDraftId INTEGER PRIMARY KEY,
+                productDraftId INTEGER NOT NULL UNIQUE,
+                created INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+            );
+            """
+        )
+        product_id = conn.execute(
+            """INSERT INTO ebaySourceCaptures
+                   (sourceType, sourceId, sourceUrl, rawPayloadJson)
+               VALUES ('amazon', 'B0FXG8GV2B', 'https://www.amazon.co.uk/dp/B0FXG8GV2B', '{}')"""
+        ).lastrowid
+        product_draft_id = conn.execute(
+            """INSERT INTO ebayProductDrafts (sourceCaptureId, canonicalPayloadJson, status)
+               VALUES (?, '{}', 'CANONICALIZED')""",
+            (product_id,),
+        ).lastrowid
+        first_draft = conn.execute(
+            """INSERT INTO ebayListingDrafts
+                   (shopId, marketplaceId, sourceId, proposedSnapshotJson, currentSnapshotJson)
+               VALUES (1, 'EBAY_GB', 'B0FXG8GV2B', '{}', '{}')"""
+        ).lastrowid
+        conn.execute(
+            "INSERT INTO ebayListingDraftSources VALUES (?, ?, 100)",
+            (first_draft, product_draft_id),
+        )
+
+    migration = initialize_listing_pipeline_audit_schema(
+        database=database, backup_dir=backups
+    )
+    with sqlite3.connect(database) as conn:
+        second_draft = conn.execute(
+            """INSERT INTO ebayListingDrafts
+                   (shopId, marketplaceId, sourceId, proposedSnapshotJson, currentSnapshotJson)
+               VALUES (1, 'EBAY_GB', 'B0FXG8GV2B', '{}', '{}')"""
+        ).lastrowid
+    link_listing_draft_source(
+        second_draft, product_draft_id, database=database
+    )
+
+    assert migration.backup_path is not None
+    with sqlite3.connect(database) as conn:
+        links = conn.execute(
+            "SELECT listingDraftId, productDraftId FROM ebayListingDraftSources ORDER BY listingDraftId"
+        ).fetchall()
+    assert links == [(first_draft, product_draft_id), (second_draft, product_draft_id)]
 
 
 def test_create_product_source_copies_supplier_layout_into_canonical_payload(tmp_path):

@@ -93,7 +93,7 @@ def test_authenticated_user_can_create_an_api_shop_and_receives_one_time_extensi
     )
 
     response = client.post(
-        "/api/shops",
+        "/api/shops/create",
         json={"name": "UK second shop", "marketplaceId": "EBAY_GB"},
         base_url="https://w3line.pro",
     )
@@ -108,6 +108,41 @@ def test_authenticated_user_can_create_an_api_shop_and_receives_one_time_extensi
         "onboardingUrl": "/shops/12/onboarding",
     }
     assert calls == [(1, "seller@example.com", "UK second shop", "EBAY_GB")]
+
+
+def test_shop_creation_retries_a_temporary_sqlite_lock(tmp_path, monkeypatch):
+    app, _ = _app(tmp_path)
+    client = app.test_client()
+    client.post(
+        "/api/auth/login",
+        json={"email": "seller@example.com", "password": "a-long-test-password"},
+        base_url="https://w3line.pro",
+    )
+    attempts = []
+
+    def provision(*args, **kwargs):
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise sqlite3.OperationalError("database is locked")
+        return SimpleNamespace(
+            shop_id=15,
+            name="French backup",
+            marketplace_id="EBAY_FR",
+            token="one-time-token",
+        )
+
+    monkeypatch.setattr(web_auth_api_module, "provision_api_shop", provision)
+    monkeypatch.setattr(web_auth_api_module.time, "sleep", lambda _seconds: None)
+
+    response = client.post(
+        "/api/shops/create",
+        json={"name": "French backup", "marketplaceId": "EBAY_FR"},
+        base_url="https://w3line.pro",
+    )
+
+    assert response.status_code == 201
+    assert response.get_json()["shopId"] == 15
+    assert len(attempts) == 3
 
 
 def test_login_uses_one_generic_error_for_bad_credentials(tmp_path):
@@ -179,6 +214,10 @@ def test_login_and_dashboard_pages_follow_session_state(tmp_path):
     assert b">Sales<" in sales.data
     assert b"Tous les shops" not in sales.data
     assert b'value="1" selected' in sales.data
+    sales_categories = client.get("/shops/1/sales-categories", base_url="https://w3line.pro")
+    assert sales_categories.status_code == 200
+    assert "Catégories de ventes".encode() in sales_categories.data
+    assert sales.data.decode().index(">Sales<") < sales.data.decode().index(">Catégories<")
     performance_html = performance.data.decode()
     assert performance_html.index(">Aspects<") < performance_html.index('aria-current="page">Performance<') < performance_html.index(">Sales<") < performance_html.index(">Alerte<") < performance_html.index(">Audit<")
     listings_html = listings.data.decode()
@@ -212,9 +251,11 @@ def test_listings_page_rejects_a_shop_outside_the_session(tmp_path):
     settings_response = client.get("/shops/99/settings", base_url="https://w3line.pro")
     onboarding_response = client.get("/shops/99/onboarding", base_url="https://w3line.pro")
     sales_response = client.get("/shops/99/sales", base_url="https://w3line.pro")
+    sales_categories_response = client.get("/shops/99/sales-categories", base_url="https://w3line.pro")
 
     assert response.status_code == 403
     assert sales_response.status_code == 403
+    assert sales_categories_response.status_code == 403
     assert b"Shop access denied" in response.data
     assert review_response.status_code == 403
     assert activity_response.status_code == 403

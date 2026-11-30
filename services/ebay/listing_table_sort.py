@@ -13,6 +13,7 @@ LISTING_SORT_COLUMNS = {
     "markup",
     "price",
     "profit",
+    "ads",
     "stock",
     "available",
     "unavailable",
@@ -74,6 +75,8 @@ def _sort_value(listing: dict[str, Any], sort_by: str):
     if sort_by == "profit":
         estimate = listing.get("profitEstimate") or {}
         return _decimal(estimate.get("value")) if estimate.get("available") else None
+    if sort_by == "ads":
+        return _decimal((listing.get("advertising") or {}).get("rate"))
     if sort_by == "stock":
         return _decimal(listing.get("availableQuantity"))
     if sort_by == "available":
