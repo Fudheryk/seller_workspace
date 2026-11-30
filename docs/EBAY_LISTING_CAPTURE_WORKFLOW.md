@@ -15,16 +15,24 @@ généraux d'installation restent dans
 Le panneau de régénération distingue désormais la description des autres
 éléments. Pour restaurer les descriptions fournisseur, conserver uniquement :
 
-- `Reprendre uniquement la description de la fiche fournisseur` : coché ;
+- `Reprendre uniquement la description de la fiche fournisseur (sans IA)` : coché ;
 - `Actualiser les données depuis la fiche fournisseur` : coché ;
 - `Optimiser le titre` : décoché ;
 - `Réévaluer la catégorie et les champs associés` : décoché.
+
+Ce mode « description seule » ne lance aucun prompt et n'ouvre aucun onglet
+ChatGPT. Le serveur reconstruit directement le HTML avec le même template
+fournisseur que lors de la création (VEVOR, Amazon ou AliExpress), puis révise
+uniquement la description eBay. Le titre, la catégorie, les caractéristiques,
+les images, le prix et le stock restent inchangés. Pour les chauffages, le
+filtre des références véhicule est appliqué au DOM avant le rendu et contrôlé
+une seconde fois sur le HTML final.
 
 Ce profil démarre ou rejoint une campagne globale propre au shop connecté. Les
 extensions se partagent les annonces éligibles par bail serveur. Le write-path
 eBay est spécialisé : seule `listingDescription` est écrite. Le titre, la
 catégorie, les caractéristiques, les images, le prix et le stock sont conservés,
-même si une réponse IA contient ces valeurs.
+et aucun payload IA n'est produit.
 
 ## Vue d'ensemble
 
@@ -147,15 +155,18 @@ modifie pas les réglages de publication.
 Le bloc **Régénérer une annonce eBay** est repliable et permet de sélectionner
 le périmètre avant de démarrer :
 
-- **Optimiser le titre**, coché par défaut ;
+- **Optimiser le titre**, décoché par défaut ;
 - **Réévaluer la catégorie et les champs associés**, décoché par défaut ;
-- **Actualiser les données depuis la fiche fournisseur**, décoché par défaut ;
-- **Demander une validation avant application**, coché par défaut.
+- **Reprendre uniquement la description de la fiche fournisseur (sans IA)**,
+  coché par défaut ;
+- **Actualiser les données depuis la fiche fournisseur**, coché par défaut ;
+- **Demander une validation avant application**, désactivé en mode description
+  seule.
 
 Sans actualisation fournisseur, la régénération repart du produit canonique
 déjà enregistré : aucun onglet fournisseur n'est ouvert. Un traitement sélectif
 du titre ou de la catégorie conserve la description et les photos actuellement
-publiées et ne retéléverse pas les médias. Cocher les trois éléments de contenu
+publiées et ne retéléverse pas les médias. Cocher les quatre éléments de contenu
 réactive la régénération complète historique (titre, catégorie, champs,
 description et photos).
 
@@ -163,7 +174,9 @@ La validation humaine affiche la comparaison avant écriture sur eBay et place
 la file bulk en pause jusqu'à confirmation. Elle peut être décochée pour un
 traitement du titre seul. Une réévaluation de catégorie impose toujours cette
 validation, car elle peut modifier à la fois la catégorie et les caractéristiques
-obligatoires de l'annonce.
+obligatoires de l'annonce. Le mode description seule applique automatiquement
+le HTML après les contrôles serveur, puisqu'il n'existe aucun résultat IA à
+faire valider.
 
 Le mode **titre uniquement** emploie un contrat LLM distinct qui renvoie
 strictement `{ "title": "…" }`. Il ne lance ni recherche Taxonomy, ni prompt de
@@ -251,6 +264,7 @@ qu'après leur troisième échec.
 
 | Date | Changement | Commentaire |
 | --- | --- | --- |
+| 2026-11-30 | Restauration des descriptions 100 % sans IA | Recapture DOM, rendu par le template fournisseur historique, filtre chauffage, écriture exclusive de `listingDescription`; aucun prompt, onglet ChatGPT ou brouillon IA. |
 | 2026-11-29 | Campagne globale de powerup titres | Aucun lot arbitraire de 50 : file serveur partagée, claims atomiques multi-extension, leases, compteurs visibles et rescan jusqu'à épuisement global réel. |
 | 2026-11-29 | Prompt réellement léger pour le titre | Contrat `{title}` dédié, sans Taxonomy, catégorie, champs ni image; le contenu actif non sélectionné est conservé. |
 | 2026-11-29 | Résolution du brouillon assistant en régénération légère | L'identifiant du produit du catalogue interne est traduit vers le brouillon de capture appartenant au shop avant les prompts; évite le rejet HTTP 401. |

@@ -101,6 +101,51 @@ def test_capture_creates_internal_product_draft_without_fetching(tmp_path):
     assert owner == (1, 1)
 
 
+def test_restore_description_endpoint_is_authenticated_and_declares_no_ai(
+    tmp_path, monkeypatch
+):
+    app, _database = _app(tmp_path)
+    observed = {}
+
+    def restore(shop_id, listing_ref, product_draft_id, **kwargs):
+        observed.update(
+            shop_id=shop_id,
+            listing_ref=listing_ref,
+            product_draft_id=product_draft_id,
+        )
+        return {
+            "ok": True,
+            "aiUsed": False,
+            "ebayId": str(listing_ref),
+            "template": "vevor_supplier_v1",
+        }
+
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.ebay.listing.capture_api.restore_supplier_description_without_ai",
+        restore,
+    )
+    client = app.test_client()
+    unauthorized = client.post(
+        "/api/ebay/listing-regeneration/restore-description",
+        json={"shopId": 1, "ebayId": "398339327597", "productDraftId": 7},
+    )
+    assert unauthorized.status_code == 401
+
+    response = client.post(
+        "/api/ebay/listing-regeneration/restore-description",
+        json={"shopId": 1, "ebayId": "398339327597", "productDraftId": 7},
+        headers={"Authorization": "Bearer shop-one-secret"},
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["aiUsed"] is False
+    assert observed == {
+        "shop_id": 1,
+        "listing_ref": "398339327597",
+        "product_draft_id": 7,
+    }
+
+
 def test_capture_captcha_alert_carries_extension_network_context(tmp_path, monkeypatch):
     app, _database = _app(tmp_path)
     app.config["CAPTCHA_ALERT_EMAIL_ENABLED"] = True

@@ -24,6 +24,7 @@ from projects.seller_workspace.services.ebay.listing.listing_regeneration import
     list_oldest_regenerable_listings,
     peek_listing_for_regeneration,
     resolve_listing_for_regeneration,
+    restore_supplier_description_without_ai,
 )
 from projects.seller_workspace.services.ebay.listing.repository import (
     create_product_source,
@@ -237,6 +238,7 @@ def _destination_guard_status(
 @capture_api.route("/api/ebay/listing-regeneration/resolve", methods=["OPTIONS"])
 @capture_api.route("/api/ebay/listing-regeneration/peek", methods=["OPTIONS"])
 @capture_api.route("/api/ebay/listing-regeneration/oldest", methods=["OPTIONS"])
+@capture_api.route("/api/ebay/listing-regeneration/restore-description", methods=["OPTIONS"])
 def listing_source_preflight():
     return _cors(current_app.response_class(status=204))
 
@@ -331,6 +333,38 @@ def list_known_listing_sources():
             }
         )
     )
+
+
+@capture_api.route("/api/ebay/listing-regeneration/restore-description", methods=["POST"])
+def restore_listing_supplier_description():
+    """Restore supplier HTML directly; no assistant workflow or LLM is involved."""
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _error("a JSON object is required", 400)
+    shop_id = payload.get("shopId")
+    if isinstance(shop_id, bool) or not isinstance(shop_id, int) or shop_id <= 0:
+        return _error("shopId must be a positive integer", 400)
+    token = _bearer_token()
+    if token is None or not _shop_token_matches(shop_id, token, _database()):
+        return _error("invalid shop credentials", 401)
+    listing_ref = payload.get("listingUrl") or payload.get("ebayId")
+    try:
+        result = restore_supplier_description_without_ai(
+            shop_id,
+            listing_ref,
+            payload.get("productDraftId"),
+            database=_database(),
+        )
+    except ListingContractError as exc:
+        return _error(str(exc), 409)
+    except Exception as exc:
+        current_app.logger.exception(
+            "Unable to restore deterministic supplier description for shop %s",
+            shop_id,
+        )
+        return _error(str(exc), 502)
+    return _cors(jsonify(result))
 
 
 @capture_api.route("/api/ebay/listing-regeneration/resolve", methods=["POST"])

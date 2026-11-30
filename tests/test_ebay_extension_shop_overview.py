@@ -41,4 +41,4 @@ def test_extension_can_explicitly_associate_the_open_supplier_page():
     assert "expectedSourceId" in javascript
     assert "Aucune écriture eBay effectuée" in javascript
     assert "Annonce eBay existante, mais fiche fournisseur absente du catalogue interne" in javascript
-    assert '"version": "0.13.172"' in manifest
+    assert '"version": "0.13.173"' in manifest

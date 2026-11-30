@@ -77,7 +77,7 @@ def test_non_amazon_regeneration_terminal_errors_leave_the_current_item():
 
 
 def test_durable_bulk_extension_version():
-    assert '"version": "0.13.172"' in MANIFEST.read_text(encoding="utf-8")
+    assert '"version": "0.13.173"' in MANIFEST.read_text(encoding="utf-8")
 
 
 def test_new_capture_atomically_replaces_stale_chatgpt_state():

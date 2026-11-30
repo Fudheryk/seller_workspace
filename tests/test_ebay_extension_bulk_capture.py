@@ -14,7 +14,7 @@ def test_bulk_capture_queue_is_wired_for_the_side_panel():
     css = (EXTENSION / "popup.css").read_text(encoding="utf-8")
     providers = json.loads((EXTENSION / "providers.json").read_text(encoding="utf-8"))
 
-    assert manifest["version"] == "0.13.172"
+    assert manifest["version"] == "0.13.173"
     assert "continueAfterExhaustedLlmRetries" in javascript
     assert "function visibleCaptureQueueItems" in javascript
     assert 'appendQueueOmission(total - visible.end, "suivante(s) masquée(s)")' in javascript
@@ -143,6 +143,10 @@ def test_bulk_capture_queue_is_wired_for_the_side_panel():
     assert "Les URLs d'annonces eBay sont ignorées ici" in html
     assert "Une fiche déjà dans le shop n'est pas recapturée ni régénérée" in html
     assert "/api/ebay/listing-regeneration/resolve" in javascript
+    assert "/api/ebay/listing-regeneration/restore-description" in javascript
+    assert "function isDescriptionOnlyRegeneration" in javascript
+    assert "restoreSupplierDescriptionWithoutAi" in javascript
+    assert "Reprendre uniquement la description de la fiche fournisseur (sans IA)" in html
     assert "if (!regenerateEbayId)" in javascript
     assert "await rejectIfAlreadyInShop(tab?.url)" in javascript
     assert "workflow.regenerateEbayId" in javascript
@@ -163,6 +167,9 @@ def test_bulk_capture_queue_is_wired_for_the_side_panel():
     )[0]
     assert "normalizedSettings(false)" in capture_fn
     assert "await saveSettings(true)" in capture_fn
+    no_ai_branch = capture_fn.split("await replaceWorkflowForCapturedProduct", 1)[0]
+    assert "isDescriptionOnlyRegeneration(regenerationOptions)" in no_ai_branch
+    assert "restoreSupplierDescriptionWithoutAi" in no_ai_branch
     assert "marketplaceId.value = item.marketplaceId" not in javascript.split(
         "async function runCurrentCaptureQueueItem", 1
     )[1].split("async function loadCaptureQueue", 1)[0]

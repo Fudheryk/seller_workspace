@@ -205,19 +205,71 @@ function estimatedFeesAreZero(feeEstimate) {
 
 function regenerationOptionsFromUi() {
   const reevaluateCategory = Boolean(regenerateCategory?.checked);
+  const descriptionOnly = Boolean(
+    regenerateDescription?.checked
+    && regenerateTitle?.checked === false
+    && !reevaluateCategory
+  );
   return {
     optimizeTitle: regenerateTitle?.checked !== false,
     reevaluateCategory,
     regenerateDescription: Boolean(regenerateDescription?.checked),
     refreshSupplier: Boolean(refreshRegenerationSupplier?.checked),
-    humanReview: reevaluateCategory || reviewRegenerationBeforeApply?.checked !== false,
+    humanReview: descriptionOnly
+      ? false
+      : reevaluateCategory || reviewRegenerationBeforeApply?.checked !== false,
   };
+}
+
+function isDescriptionOnlyRegeneration(options) {
+  return Boolean(
+    options?.regenerateDescription
+    && !options?.optimizeTitle
+    && !options?.reevaluateCategory
+  );
+}
+
+async function restoreSupplierDescriptionWithoutAi({ ebayId, productDraftId }) {
+  const credentials = marketplaceCredentials();
+  if (!credentials) throw new Error("Connectez d'abord le shop.");
+  showStatus("Reconstruction du HTML fournisseur sans IA…");
+  const response = await fetch(
+    `${credentials.serverUrl}/api/ebay/listing-regeneration/restore-description`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${credentials.shopToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        shopId: credentials.shopId,
+        ebayId: String(ebayId || ""),
+        productDraftId: Number(productDraftId),
+      }),
+    },
+  );
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload.error || `Erreur serveur HTTP ${response.status}`);
+  }
+  if (payload.aiUsed !== false) {
+    throw new Error("Le serveur n'a pas confirmé le traitement sans IA.");
+  }
+  return payload;
 }
 
 function renderRegenerationOptions() {
   if (reviewRegenerationBeforeApply) {
+    const descriptionOnly = Boolean(
+      regenerateDescription?.checked
+      && regenerateTitle?.checked === false
+      && !regenerateCategory?.checked
+    );
     if (regenerateCategory?.checked) reviewRegenerationBeforeApply.checked = true;
-    reviewRegenerationBeforeApply.disabled = Boolean(regenerateCategory?.checked);
+    if (descriptionOnly) reviewRegenerationBeforeApply.checked = false;
+    reviewRegenerationBeforeApply.disabled = Boolean(
+      regenerateCategory?.checked || descriptionOnly
+    );
   }
   if (!regenerationOptionsHelp) return;
   const options = regenerationOptionsFromUi();
@@ -231,7 +283,11 @@ function renderRegenerationOptions() {
       options.refreshSupplier ? "actualisation fournisseur" : "",
     ].filter(Boolean).join(" · ");
   regenerationOptionsHelp.textContent = scope
-    ? `${scope}${options.humanReview ? " Validation humaine avant application." : " Application automatique après validation serveur."}`
+    ? `${scope}${isDescriptionOnlyRegeneration(options)
+      ? " Sans IA, application automatique après reconstruction et validation serveur."
+      : options.humanReview
+        ? " Validation humaine avant application."
+        : " Application automatique après validation serveur."}`
     : "Cochez au moins un élément à traiter.";
 }
 
@@ -4224,6 +4280,20 @@ async function captureFromTab(
     // request, just like the per-item acknowledgement copied into a queue.
     if (confirmSupplierReadd) confirmSupplierReadd.checked = false;
     if (supplierGuardWarning) supplierGuardWarning.hidden = true;
+    if (
+      regenerateEbayId
+      && isDescriptionOnlyRegeneration(regenerationOptions)
+    ) {
+      const restored = await restoreSupplierDescriptionWithoutAi({
+        ebayId: regenerateEbayId,
+        productDraftId: payload.productDraftId,
+      });
+      const summary = `Description HTML fournisseur restaurée sans IA (${restored.template}).`;
+      await resetCaptureInputs();
+      if (captureQueue.running) await advanceCaptureQueue("done", summary);
+      else showStatus(summary, "success");
+      return captureTelemetry;
+    }
     await replaceWorkflowForCapturedProduct({
       status: "CAPTURED",
       shopId: settings.shopId,
@@ -4338,6 +4408,17 @@ async function startRegenerationFromStoredSource(payload, selectedOptions) {
       "Cochez « Actualiser les données depuis la fiche fournisseur » pour l'initialiser.",
     );
   }
+  if (isDescriptionOnlyRegeneration(selectedOptions)) {
+    const restored = await restoreSupplierDescriptionWithoutAi({
+      ebayId: payload.ebayId,
+      productDraftId,
+    });
+    const summary = `Description HTML fournisseur restaurée sans IA (${restored.template}).`;
+    await resetCaptureInputs();
+    if (captureQueue.running) await advanceCaptureQueue("done", summary);
+    else showStatus(summary, "success");
+    return;
+  }
   const currentCategoryResponse = currentCategoryResponseForRegeneration(payload);
   const options = { ...selectedOptions, currentCategoryResponse };
   await replaceWorkflowForCapturedProduct({
@@ -4403,7 +4484,9 @@ async function regenerateCurrentListing() {
       await discardStaleWorkflow();
       await startRegenerationFromStoredSource(payload, selectedOptions);
       if (regenerateListingProgress) {
-        regenerateListingProgress.textContent = `Traitement ciblé de ${payload.ebayId} en cours.`;
+        regenerateListingProgress.textContent = isDescriptionOnlyRegeneration(selectedOptions)
+          ? `Description HTML de ${payload.ebayId} restaurée sans IA.`
+          : `Traitement ciblé de ${payload.ebayId} en cours.`;
       }
       return;
     }

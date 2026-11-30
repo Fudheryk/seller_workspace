@@ -14,10 +14,19 @@ from projects.seller_workspace.services.ebay.discovered_listings import get_disc
 from projects.seller_workspace.services.ebay.inventory_client import EbayInventoryClient
 from projects.seller_workspace.services.ebay.listing.description_engine import (
     coerce_description_template,
+    render_ebay_description,
     supplier_description_template_for_source,
 )
 from projects.seller_workspace.services.ebay.listing.ebay_offer_service import public_listing_url
-from projects.seller_workspace.services.ebay.listing.models import CanonicalProduct, ListingContractError, ListingPreparationRequest, SUPPORTED_MARKETPLACES
+from projects.seller_workspace.services.ebay.listing.heater_listing_policy import is_heater_product
+from projects.seller_workspace.services.ebay.listing.models import (
+    AspectProposal,
+    CanonicalProduct,
+    ListingContractError,
+    ListingPreparationRequest,
+    ListingProposal,
+    SUPPORTED_MARKETPLACES,
+)
 from projects.seller_workspace.services.ebay.listing.publisher import PublicationDryRun
 from projects.seller_workspace.services.ebay.listing.repository import canonical_product_from_stored, create_product_source, get_product_source
 from projects.seller_workspace.services.ebay.listing.schema import initialize_listing_regeneration_log_schema
@@ -25,7 +34,11 @@ from projects.seller_workspace.services.ebay.listing.url_identity import (
     parse_ebay_listing_url,
     strip_url_query_and_fragment,
 )
-from projects.seller_workspace.services.ebay.listing_protection import get_blocked_listing_ids
+from projects.seller_workspace.services.ebay.listing.vevor_supplier_layout import supplier_layout_from_payload
+from projects.seller_workspace.services.ebay.listing_protection import (
+    assert_listings_writable,
+    get_blocked_listing_ids,
+)
 from projects.seller_workspace.services.ebay.listing_routes import get_listing_routes
 from projects.seller_workspace.services.ebay.listing_start_time import remember_ebay_listing_start
 from projects.seller_workspace.services.ebay.service import get_ebay_marketplace_site_id
@@ -395,6 +408,149 @@ def build_regeneration_listing_request(
         description_template=template,
         existing_listing=dict(regenerable.current),
     )
+
+
+def restore_supplier_description_without_ai(
+    shop_id: int,
+    listing_ref: object,
+    product_draft_id: int,
+    *,
+    database: str | Path = DATABASE,
+    trading_client=None,
+    inventory_client=None,
+) -> dict:
+    """Rebuild and write only the supplier HTML description, without an LLM.
+
+    This deliberately reuses the existing supplier-specific renderer so the
+    generated markup remains identical to normal publication. The live title,
+    category and item specifics are read from eBay and never written.
+    """
+
+    regenerable = resolve_listing_for_regeneration(
+        shop_id,
+        listing_ref,
+        database=database,
+        trading_client=trading_client,
+        inventory_client=inventory_client,
+    )
+    try:
+        selected_draft_id = int(product_draft_id)
+    except (TypeError, ValueError) as exc:
+        raise ListingContractError("productDraftId must be a positive integer") from exc
+    if selected_draft_id <= 0:
+        raise ListingContractError("productDraftId must be a positive integer")
+    if regenerable.product_draft_id != selected_draft_id:
+        raise ListingContractError(
+            "the supplier draft does not belong to the source attached to this listing"
+        )
+    stored = get_product_source(selected_draft_id, database=database)
+    if stored is None:
+        raise ListingContractError(f"product draft does not exist: {selected_draft_id}")
+    source = canonical_product_from_stored(stored)
+    if strip_url_query_and_fragment(source.source_url) != strip_url_query_and_fragment(
+        regenerable.source_url
+    ):
+        raise ListingContractError(
+            "the supplier draft does not match the source attached to this listing"
+        )
+    template = supplier_description_template_for_source(source.source_type)
+    if template is None:
+        raise ListingContractError(
+            f"no deterministic supplier description template exists for {source.source_type}"
+        )
+    current = regenerable.current
+    aspects = tuple(
+        AspectProposal(
+            name=str(item.get("name") or "").strip(),
+            value=str(item.get("value") or "").strip(),
+            evidence="live eBay value preserved",
+        )
+        for item in current.get("aspects") or ()
+        if isinstance(item, dict)
+        and str(item.get("name") or "").strip()
+        and str(item.get("value") or "").strip()
+    )
+    source_images = tuple(str(url).strip() for url in source.images if str(url).strip())
+    live_images = tuple(
+        str(url).strip() for url in current.get("images") or () if str(url).strip()
+    )
+    proposal = ListingProposal(
+        title=str(current.get("title") or regenerable.listing_title or source.title).strip(),
+        description=str(source.description or "").strip(),
+        aspects=aspects,
+        images=source_images,
+        primary_image=(source_images or live_images or ("",))[0],
+    )
+    description = render_ebay_description(
+        proposal,
+        template_name=template,
+        image_urls=live_images,
+        video_urls=source.videos,
+        marketplace_id=regenerable.marketplace_id,
+        supplier_layout=supplier_layout_from_payload(stored.canonical_payload),
+        category_id=regenerable.category_id,
+        enforce_heater_policy=is_heater_product(source),
+    ).strip()
+    if not description:
+        raise ListingContractError("the deterministic supplier description is empty")
+
+    active_trading = trading_client
+    active_inventory = inventory_client
+    if regenerable.api_model == "inventory":
+        active_inventory = active_inventory or _inventory_client(shop_id, database=database)
+        if active_inventory is None:
+            raise ListingContractError("eBay Inventory API is not connected for this shop")
+    else:
+        active_trading = active_trading or _trading_client(
+            shop_id, regenerable.marketplace_id, database=database
+        )
+        if active_trading is None:
+            raise ListingContractError("eBay Trading API is not connected for this shop")
+
+    assert_listings_writable(shop_id, [regenerable.ebay_id], database=database)
+    apply_listing_description_revision(
+        api_model=regenerable.api_model,
+        ebay_id=regenerable.ebay_id,
+        marketplace_id=regenerable.marketplace_id,
+        description=description,
+        offer_id=regenerable.offer_id,
+        inventory_client=active_inventory,
+        trading_client=active_trading,
+    )
+    if regenerable.api_model == "inventory":
+        verified = str(
+            active_inventory.get_offer_document(
+                regenerable.offer_id, regenerable.marketplace_id
+            ).get("listingDescription")
+            or ""
+        ).strip()
+    else:
+        verified = str(
+            active_trading.get_listing_content(regenerable.ebay_id).description_html or ""
+        ).strip()
+    if verified != description:
+        raise ListingContractError(
+            "eBay did not apply the deterministic supplier description"
+        )
+    record_listing_regeneration(
+        shop_id,
+        regenerable.ebay_id,
+        category_id=regenerable.category_id,
+        category_name=regenerable.category_name,
+        database=database,
+    )
+    return {
+        "ok": True,
+        "purpose": "restore_supplier_description",
+        "aiUsed": False,
+        "shopId": shop_id,
+        "ebayId": regenerable.ebay_id,
+        "marketplaceId": regenerable.marketplace_id,
+        "productDraftId": selected_draft_id,
+        "template": template,
+        "descriptionBytes": len(description.encode("utf-8")),
+        "publicListingUrl": regenerable.listing_url,
+    }
 
 
 def list_oldest_regenerable_listings(

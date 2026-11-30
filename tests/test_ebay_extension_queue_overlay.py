@@ -14,7 +14,7 @@ def test_queue_overlay_is_site_specific_and_extensible():
     popup_html = (EXTENSION / "popup.html").read_text(encoding="utf-8")
     background = (EXTENSION / "background.js").read_text(encoding="utf-8")
 
-    assert manifest["version"] == "0.13.172"
+    assert manifest["version"] == "0.13.173"
     scripts = manifest["content_scripts"]
     assert len(scripts) == 2
     matches = scripts[0]["matches"]

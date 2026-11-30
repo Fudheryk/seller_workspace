@@ -18,9 +18,12 @@ from projects.seller_workspace.services.ebay.listing.listing_regeneration import
     parse_listing_identity,
     peek_listing_for_regeneration,
     record_listing_regeneration,
+    RegenerableListing,
     resolve_listing_for_regeneration,
+    restore_supplier_description_without_ai,
 )
-from projects.seller_workspace.services.ebay.listing.models import ListingContractError
+from projects.seller_workspace.services.ebay.listing.models import CanonicalProduct, ListingContractError
+from projects.seller_workspace.services.ebay.listing.repository import StoredProductSource
 from projects.seller_workspace.services.ebay.listing.publisher import PublicationDryRun
 from projects.seller_workspace.services.ebay.listing.schema import SOURCE_CAPTURE_OWNERSHIP_SCHEMA, SOURCE_CAPTURE_SCHEMA
 from projects.seller_workspace.services.ebay.listing.url_identity import parse_ebay_listing_url
@@ -54,6 +57,106 @@ class FakeLive:
             images=("https://i.ebayimg.com/images/g/live/s-l1600.jpg",),
             aspects=(("Marque", "VEVOR"),),
         )
+
+
+def test_restore_supplier_description_without_ai_reuses_template_and_heater_policy(
+    tmp_path, monkeypatch
+):
+    regenerable = RegenerableListing(
+        shop_id=1,
+        ebay_id="398339327597",
+        marketplace_id="EBAY_DE",
+        listing_title="Live heater title",
+        listing_url="https://www.ebay.de/itm/398339327597",
+        category_id="12345",
+        category_name="Heizgeräte",
+        product_id=9,
+        source_url="https://www.vevor.de/heizung/p_010123456789",
+        source_title="Supplier heater",
+        source_reference="010123456789",
+        api_model="trading",
+        sku=None,
+        offer_id=None,
+        current={
+            "title": "VEVOR Dieselheizung 8 kW für Werkstatt und Garage",
+            "description": "old",
+            "images": ["https://i.ebayimg.com/live.jpg"],
+            "aspects": [{"name": "Marke", "value": "VEVOR"}],
+            "category_id": "12345",
+            "category_name": "Heizgeräte",
+        },
+        product_draft_id=7,
+    )
+    stored = StoredProductSource(
+        capture_id=6,
+        product_draft_id=7,
+        source_type="vevor",
+        source_id="010123456789",
+        source_url=regenerable.source_url,
+        raw_payload={"capture": True},
+        canonical_payload={
+            "source_type": "vevor",
+            "source_id": "010123456789",
+            "source_url": regenerable.source_url,
+            "title": "VEVOR Dieselheizung 8 kW",
+            "description": "Heizung für Werkstatt. Auch als Standheizung im Fahrzeug.",
+            "facts": {"Leistung": "8 kW"},
+            "images": ["https://supplier.example/image.jpg"],
+            "videos": [],
+            "supplier_layout": {
+                "kind": "vevor_supplier_v1",
+                "specs": [{"name": "Leistung", "value": "8 kW"}],
+                "blocks": [
+                    {"type": "paragraph", "text": "Ideal für Werkstatt und Garage."},
+                    {"type": "paragraph", "text": "Geeignet für Fahrzeug und Wohnmobil."},
+                ],
+            },
+        },
+        status="CANONICALIZED",
+        captured_at=1,
+        created=1,
+    )
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.ebay.listing.listing_regeneration.resolve_listing_for_regeneration",
+        lambda *args, **kwargs: regenerable,
+    )
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.ebay.listing.listing_regeneration.get_product_source",
+        lambda *args, **kwargs: stored,
+    )
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.ebay.listing.listing_regeneration.assert_listings_writable",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "projects.seller_workspace.services.ebay.listing.listing_regeneration.record_listing_regeneration",
+        lambda *args, **kwargs: None,
+    )
+
+    class Trading:
+        written = ""
+
+        def revise_fixed_price_description(self, ebay_id, description):
+            self.written = description
+
+        def get_listing_content(self, ebay_id):
+            return SimpleNamespace(description_html=self.written)
+
+    trading = Trading()
+    result = restore_supplier_description_without_ai(
+        1,
+        regenerable.ebay_id,
+        7,
+        database=tmp_path / "unused.db",
+        trading_client=trading,
+    )
+
+    assert result["aiUsed"] is False
+    assert result["template"] == "vevor_supplier_v1"
+    assert "Werkstatt" in trading.written
+    assert "Fahrzeug" not in trading.written
+    assert "Wohnmobil" not in trading.written
+    assert "Standheizung" not in trading.written
 
 
 def _shop_db(tmp_path):

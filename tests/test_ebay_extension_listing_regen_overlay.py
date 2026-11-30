@@ -13,7 +13,7 @@ def test_listing_regen_overlay_is_wired_on_ebay_item_pages():
     popup = (EXTENSION / "popup.js").read_text(encoding="utf-8")
     html = (EXTENSION / "popup.html").read_text(encoding="utf-8")
 
-    assert manifest["version"] == "0.13.172"
+    assert manifest["version"] == "0.13.173"
     scripts = manifest["content_scripts"]
     ebay = scripts[1]
     assert "*://*.ebay.fr/*" in ebay["matches"]

@@ -133,6 +133,7 @@ def render_ebay_description(
     marketplace_id: str | None = None,
     supplier_layout: dict | None = None,
     category_id: str | None = None,
+    enforce_heater_policy: bool = False,
 ) -> str:
     """Render deterministic eBay HTML from validated listing copy.
 
@@ -162,7 +163,10 @@ def render_ebay_description(
             fallback_image = source_gallery[0]
         elif proposal.primary_image:
             fallback_image = proposal.primary_image
-        heater_policy = str(category_id or "").strip() == HEATER_EBAY_CATEGORY_ID
+        heater_policy = (
+            enforce_heater_policy
+            or str(category_id or "").strip() == HEATER_EBAY_CATEGORY_ID
+        )
         rendered = render_vevor_supplier_html(
             title=proposal.title,
             aspects=proposal.aspects,
