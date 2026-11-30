@@ -65,7 +65,7 @@ def test_extension_automates_chatgpt_json_for_category_and_listing_fields():
     assert "clearListing: categoryOverride && !listingOverride" in popup
     assert "if (activelyEditing) return;" in popup
 
-    assert '"version": "0.13.173"' in manifest
+    assert '"version": "0.13.174"' in manifest
     assert "awaitingRegenerationHumanReview" in popup
     assert "Aucune modification eBay ne sera appliquée" in popup
     assert '"service_worker": "background.js"' in manifest

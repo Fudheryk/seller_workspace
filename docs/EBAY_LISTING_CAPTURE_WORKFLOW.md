@@ -264,6 +264,7 @@ qu'après leur troisième échec.
 
 | Date | Changement | Commentaire |
 | --- | --- | --- |
+| 2026-11-30 | Ouverture après restauration sans IA | L'option « Afficher l'item après publication » ouvre aussi chaque annonce dont seule la description vient d'être restaurée, y compris en file bulk. |
 | 2026-11-30 | Restauration des descriptions 100 % sans IA | Recapture DOM, rendu par le template fournisseur historique, filtre chauffage, écriture exclusive de `listingDescription`; aucun prompt, onglet ChatGPT ou brouillon IA. |
 | 2026-11-29 | Campagne globale de powerup titres | Aucun lot arbitraire de 50 : file serveur partagée, claims atomiques multi-extension, leases, compteurs visibles et rescan jusqu'à épuisement global réel. |
 | 2026-11-29 | Prompt réellement léger pour le titre | Contrat `{title}` dédié, sans Taxonomy, catégorie, champs ni image; le contenu actif non sélectionné est conservé. |

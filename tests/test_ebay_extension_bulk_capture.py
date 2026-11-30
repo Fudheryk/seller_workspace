@@ -14,7 +14,7 @@ def test_bulk_capture_queue_is_wired_for_the_side_panel():
     css = (EXTENSION / "popup.css").read_text(encoding="utf-8")
     providers = json.loads((EXTENSION / "providers.json").read_text(encoding="utf-8"))
 
-    assert manifest["version"] == "0.13.173"
+    assert manifest["version"] == "0.13.174"
     assert "continueAfterExhaustedLlmRetries" in javascript
     assert "function visibleCaptureQueueItems" in javascript
     assert 'appendQueueOmission(total - visible.end, "suivante(s) masquée(s)")' in javascript
@@ -146,6 +146,12 @@ def test_bulk_capture_queue_is_wired_for_the_side_panel():
     assert "/api/ebay/listing-regeneration/restore-description" in javascript
     assert "function isDescriptionOnlyRegeneration" in javascript
     assert "restoreSupplierDescriptionWithoutAi" in javascript
+    assert "completeSupplierDescriptionRestoration" in javascript
+    completion_fn = javascript.split(
+        "async function completeSupplierDescriptionRestoration", 1
+    )[1].split("function renderRegenerationOptions", 1)[0]
+    assert "openAfterPublication?.checked" in completion_fn
+    assert "openPublishedEbayListing" in completion_fn
     assert "Reprendre uniquement la description de la fiche fournisseur (sans IA)" in html
     assert "if (!regenerateEbayId)" in javascript
     assert "await rejectIfAlreadyInShop(tab?.url)" in javascript

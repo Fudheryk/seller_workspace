@@ -258,6 +258,22 @@ async function restoreSupplierDescriptionWithoutAi({ ebayId, productDraftId }) {
   return payload;
 }
 
+async function completeSupplierDescriptionRestoration(restored) {
+  const bulkRunning = captureQueue.running;
+  if (openAfterPublication?.checked) {
+    await openPublishedEbayListing(
+      restored.marketplaceId,
+      restored.ebayId,
+      restored.publicListingUrl,
+      { active: !bulkRunning },
+    );
+  }
+  const summary = `Description HTML fournisseur restaurée sans IA (${restored.template}).`;
+  await resetCaptureInputs();
+  if (bulkRunning) await advanceCaptureQueue("done", summary);
+  else showStatus(summary, "success");
+}
+
 function renderRegenerationOptions() {
   if (reviewRegenerationBeforeApply) {
     const descriptionOnly = Boolean(
@@ -4288,10 +4304,7 @@ async function captureFromTab(
         ebayId: regenerateEbayId,
         productDraftId: payload.productDraftId,
       });
-      const summary = `Description HTML fournisseur restaurée sans IA (${restored.template}).`;
-      await resetCaptureInputs();
-      if (captureQueue.running) await advanceCaptureQueue("done", summary);
-      else showStatus(summary, "success");
+      await completeSupplierDescriptionRestoration(restored);
       return captureTelemetry;
     }
     await replaceWorkflowForCapturedProduct({
@@ -4413,10 +4426,7 @@ async function startRegenerationFromStoredSource(payload, selectedOptions) {
       ebayId: payload.ebayId,
       productDraftId,
     });
-    const summary = `Description HTML fournisseur restaurée sans IA (${restored.template}).`;
-    await resetCaptureInputs();
-    if (captureQueue.running) await advanceCaptureQueue("done", summary);
-    else showStatus(summary, "success");
+    await completeSupplierDescriptionRestoration(restored);
     return;
   }
   const currentCategoryResponse = currentCategoryResponseForRegeneration(payload);
