@@ -13,9 +13,11 @@ from projects.seller_workspace.services.ebay.listing.models import (
     ListingPreparationRequest,
     ListingProposal,
     parse_category_resolution,
-    parse_listing_proposal,
 )
 from projects.seller_workspace.services.ebay.llm.base import ListingLlmCallMetadata, ListingLlmProvider
+from projects.seller_workspace.services.ebay.llm.fields_response import (
+    parse_listing_fields_response,
+)
 from projects.seller_workspace.services.ebay.llm.prompt_contracts import (
     ListingPromptContract,
     category_prompt_contract,
@@ -74,7 +76,7 @@ class OpenAiListingLlmProvider(ListingLlmProvider):
                 raise
         else:
             try:
-                return parse_listing_proposal(payload)
+                return parse_listing_fields_response(payload, request)
             except ListingContractError:
                 # The HTTP response and JSON decoding succeeded; only the typed
                 # fields contract failed, which is eligible for one retry.
@@ -82,7 +84,7 @@ class OpenAiListingLlmProvider(ListingLlmProvider):
                     raise
 
         fallback_payload = self._request_json(contract=contract, model=self.fallback_model)
-        return parse_listing_proposal(fallback_payload)
+        return parse_listing_fields_response(fallback_payload, request)
 
     def retry_prepare_listing(
         self,
@@ -112,7 +114,7 @@ class OpenAiListingLlmProvider(ListingLlmProvider):
             ),
         )
         payload = self._request_json(contract=patched, model=self.fields_model)
-        return parse_listing_proposal(payload)
+        return parse_listing_fields_response(payload, request)
 
     def _request_json(
         self,

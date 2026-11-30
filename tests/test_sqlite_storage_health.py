@@ -183,6 +183,17 @@ def test_abnormal_growth_uses_seven_day_baseline():
     assert alert["current"] == {"bytes": 20 * health.MIB, "percent": 100.0}
 
 
+def test_source_capture_bulk_refresh_uses_larger_relative_growth_noise_floor():
+    baseline = _snapshot(timestamp=NOW - 8 * DAY, table_bytes=10 * health.MIB)
+    current = _snapshot(table_bytes=29 * health.MIB)
+    baseline["tables"]["ebaySourceCaptures"] = baseline["tables"].pop("example")
+    current["tables"]["ebaySourceCaptures"] = current["tables"].pop("example")
+
+    alerts = health.evaluate_snapshot(current, [baseline], health.Thresholds())
+
+    assert not any(item["check"] == "table_growth" for item in alerts)
+
+
 def _retention_alerts(snapshot, history=None):
     return [
         item for item in health.evaluate_snapshot(

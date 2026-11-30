@@ -664,7 +664,8 @@ def test_assisted_chat_runs_two_validated_prompts_then_creates_internal_draft(tm
     assert listing_prompt.get_json()["primaryImageUrl"] == "https://m.media-amazon.com/images/I/mat.jpg"
     assert "MAIN PRODUCT IMAGE" in listing_prompt.get_json()["prompt"]
     assert "![](https://m.media-amazon.com/images/I/mat.jpg)" in listing_prompt.get_json()["prompt"]
-    assert "DESCRIPTION TEMPLATE OVERRIDE (amazon_homely_v1)" in listing_prompt.get_json()["prompt"]
+    assert "DESCRIPTION TEMPLATE OVERRIDE" not in listing_prompt.get_json()["prompt"]
+    assert "server owns the supplier description" in listing_prompt.get_json()["prompt"].casefold()
 
     completed = _post(
         client,
@@ -684,6 +685,38 @@ def test_assisted_chat_runs_two_validated_prompts_then_creates_internal_draft(tm
         ("CATEGORY", "manual-chat", "developer-selected", "mock"),
         ("FIELDS", "manual-chat", "developer-selected", "mock"),
     ]
+
+
+def test_complete_accepts_light_fields_response_and_restores_supplier_content(tmp_path):
+    app, database = _app(tmp_path)
+    client = app.test_client()
+    product_draft_id = _capture(client)
+    response = listing_response()
+    light_response = {
+        "title": response["title"],
+        "aspects": response["aspects"],
+    }
+
+    completed = _post(
+        client,
+        "complete",
+        product_draft_id,
+        categoryResponse=category_response(),
+        listingResponse=light_response,
+    )
+
+    assert completed.status_code == 201
+    with sqlite3.connect(database) as conn:
+        snapshot = json.loads(
+            conn.execute("SELECT currentSnapshotJson FROM ebayListingDrafts").fetchone()[0]
+        )
+    assert snapshot["proposal"]["description"] == "A durable floor mat."
+    assert snapshot["proposal"]["images"] == [
+        "https://m.media-amazon.com/images/I/mat.jpg"
+    ]
+    assert snapshot["proposal"]["primary_image"] == (
+        "https://m.media-amazon.com/images/I/mat.jpg"
+    )
 
 
 def test_accepted_category_is_pinned_from_positive_memory_on_next_prompt(tmp_path):
@@ -1242,8 +1275,7 @@ def test_complete_returns_correction_prompt_on_fields_contract_error(tmp_path):
     client = app.test_client()
     product_draft_id = _capture(client)
     listing = dict(listing_response())
-    listing["images"] = ["http://example.test/mat.jpg"]
-    listing["primary_image"] = "http://example.test/mat.jpg"
+    listing["title"] = "x" * 81
 
     rejected = _post(
         client,
@@ -1255,10 +1287,10 @@ def test_complete_returns_correction_prompt_on_fields_contract_error(tmp_path):
 
     assert rejected.status_code == 422
     payload = rejected.get_json()
-    assert "HTTPS" in payload["error"]
+    assert "80" in payload["error"]
     assert payload["correctionKind"] == "listing"
     assert "VALIDATION FAILED" in payload["correctionPrompt"]
-    assert "http://example.test/mat.jpg" in payload["correctionPrompt"]
+    assert "title_too_long" in payload["correctionPrompt"]
     assert "never an empty string" in payload["correctionPrompt"]
 
 
@@ -1283,7 +1315,7 @@ def test_complete_persists_extension_advertising_rate_on_the_product_draft(tmp_p
     ) is None
 
 
-def test_listing_prompt_asks_chatgpt_for_image_slots_when_template_selected(tmp_path):
+def test_listing_prompt_keeps_visual_template_description_server_owned(tmp_path):
     app, _ = _app(tmp_path)
     client = app.test_client()
     product_draft_id = _capture(client)
@@ -1298,9 +1330,9 @@ def test_listing_prompt_asks_chatgpt_for_image_slots_when_template_selected(tmp_
 
     assert listing_prompt.status_code == 200
     prompt = listing_prompt.get_json()["prompt"]
-    assert "DESCRIPTION TEMPLATE OVERRIDE (story_v1)" in prompt
-    assert "{{IMAGE:1}}" in prompt
-    assert "French" in prompt
+    assert "DESCRIPTION TEMPLATE OVERRIDE" not in prompt
+    assert "{{IMAGE:1}}" not in prompt
+    assert '"server_owned_fields"' in prompt
 
 
 def test_complete_persists_selected_description_template(tmp_path):
@@ -1308,7 +1340,9 @@ def test_complete_persists_selected_description_template(tmp_path):
     client = app.test_client()
     product_draft_id = _capture(client)
     listing = listing_response()
-    listing["description"] = "Donnez une entrée accueillante.\n{{IMAGE:1}}"
+    listing["description"] = "<script>legacy copy must be ignored</script>"
+    listing["images"] = ["not-a-valid-url"]
+    listing["primary_image"] = "not-a-valid-url"
 
     completed = _post(
         client,
@@ -1325,7 +1359,7 @@ def test_complete_persists_selected_description_template(tmp_path):
             conn.execute("SELECT currentSnapshotJson FROM ebayListingDrafts").fetchone()[0]
         )
     assert snapshot["description_template"] == "hero_v1"
-    assert "{{IMAGE:1}}" in snapshot["proposal"]["description"]
+    assert snapshot["proposal"]["description"] == "A durable floor mat."
 
 
 def test_assisted_chat_rejects_invalid_json_contract_and_cross_shop_access(tmp_path):

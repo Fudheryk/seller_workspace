@@ -203,7 +203,7 @@ def create_product_source(
             elif refresh and reuse_id is not None:
                 previous = conn.execute(
                     """
-                    SELECT c.rawPayloadJson, p.canonicalPayloadJson
+                    SELECT c.id, c.rawPayloadJson, p.canonicalPayloadJson
                     FROM ebayProductDrafts p
                     JOIN ebaySourceCaptures c ON c.id = p.sourceCaptureId
                     WHERE p.id = ?
@@ -211,8 +211,8 @@ def create_product_source(
                     (reuse_id,),
                 ).fetchone()
                 degraded = bool(previous) and refresh_capture_would_degrade(
-                    _decode_object(previous[0], "rawPayloadJson"),
-                    _decode_object(previous[1], "canonicalPayloadJson"),
+                    _decode_object(previous[1], "rawPayloadJson"),
+                    _decode_object(previous[2], "canonicalPayloadJson"),
                     raw_payload,
                     canonical_payload,
                 )
@@ -242,6 +242,21 @@ def create_product_source(
                         """,
                         (int(capture_cursor.lastrowid), _encode_json(canonical_payload), reuse_id),
                     )
+                    # A refresh replaces the evidence referenced by this stable
+                    # product draft. Keep a capture still shared elsewhere, but
+                    # do not accumulate an unreferenced copy on every bulk run.
+                    if previous:
+                        conn.execute(
+                            """
+                            DELETE FROM ebaySourceCaptures
+                            WHERE id = ?
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM ebayProductDrafts
+                                  WHERE sourceCaptureId = ebaySourceCaptures.id
+                              )
+                            """,
+                            (int(previous[0]),),
+                        )
                     product_draft_id = reuse_id
     except sqlite3.OperationalError as exc:
         if "no such table" in str(exc).lower():

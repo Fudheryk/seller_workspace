@@ -220,7 +220,7 @@ def test_provider_factory_requires_both_mock_responses():
         create_listing_llm_provider("mock", category_response_path=EXAMPLES / "category_response.json")
 
 
-def test_mock_provider_restores_chat_markdown_candidate_images(tmp_path):
+def test_mock_provider_uses_server_owned_source_images_for_legacy_response(tmp_path):
     request = listing_request()
     response = load_json("listing_response.json")
     first_image = "https://m.media-amazon.com/images/I/main._AC_SY355_.jpg"
@@ -241,7 +241,7 @@ def test_mock_provider_restores_chat_markdown_candidate_images(tmp_path):
     assert proposal.primary_image == first_image
 
 
-def test_mock_provider_does_not_restore_unknown_markdown_image(tmp_path):
+def test_mock_provider_ignores_unknown_legacy_markdown_image(tmp_path):
     request = listing_request()
     response = load_json("listing_response.json")
     response["images"][0] = "[https://invented.invalid/a.jpg](https://invented.invalid/a.jpg)"
@@ -249,8 +249,10 @@ def test_mock_provider_does_not_restore_unknown_markdown_image(tmp_path):
     fields.write_text(json.dumps(response), encoding="utf-8")
     provider = MockListingLlmProvider(EXAMPLES / "category_response.json", fields)
 
-    with pytest.raises(ListingContractError, match=r"images\[0\] must be an absolute HTTPS URL"):
-        provider.prepare_listing(request)
+    proposal = provider.prepare_listing(request)
+
+    assert proposal.images == request.source.images
+    assert proposal.primary_image == request.source.images[0]
 
 
 def test_hyphen_and_space_are_the_same_evidence_excerpt():

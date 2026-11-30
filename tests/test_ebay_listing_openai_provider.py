@@ -115,10 +115,7 @@ def test_openai_provider_sends_strict_stateless_category_request():
 def test_openai_provider_parses_direct_listing_output_and_records_usage():
     payload = {
         "title": "ACME blue fan",
-        "description": "USB fan",
         "aspects": [{"name": "Brand", "value": "ACME", "evidence": "ACME"}],
-        "images": ["https://m.media-amazon.com/images/I/main.jpg"],
-        "primary_image": "https://m.media-amazon.com/images/I/main.jpg",
     }
     session = Session([Response(payload={"output_text": json.dumps(payload), "usage": {"input_tokens": 4}})])
     api = provider(session)
@@ -127,12 +124,18 @@ def test_openai_provider_parses_direct_listing_output_and_records_usage():
     )
 
     assert result.title == "ACME blue fan"
+    assert result.description == "USB fan"
+    assert result.images == ("https://m.media-amazon.com/images/I/main.jpg",)
     assert api.call_history[0].step == "FIELDS"
     assert api.call_history[0].input_tokens == 4
     _, call = session.calls[0]
     request_input = json.loads(call["json"]["input"])
     assert request_input["required_aspect_names"] == ["Brand"]
-    assert request_input["description_policy"]["formatting_owner"] == "ebay_listing_engine"
+    assert request_input["description_policy"] == {
+        "llm_output": "none",
+        "owner": "server_supplier_template",
+    }
+    assert call["json"]["text"]["format"]["name"] == "ebay_listing_core"
 
 
 @pytest.mark.parametrize(

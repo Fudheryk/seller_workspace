@@ -34,6 +34,32 @@ eBay est spécialisé : seule `listingDescription` est écrite. Le titre, la
 catégorie, les caractéristiques, les images, le prix et le stock sont conservés,
 et aucun payload IA n'est produit.
 
+## Workflow commun pour les nouvelles captures (2026-11-30)
+
+Une nouvelle capture et une régénération avancée partagent désormais le même
+contrat léger pour l'étape **FIELDS**. ChatGPT renvoie uniquement :
+
+```json
+{"title":"…","aspects":[{"name":"…","value":null,"evidence":null}]}
+```
+
+La description, la galerie et l'image principale ne sont jamais générées par
+le LLM. Le serveur les reprend du produit canonique issu du DOM fournisseur,
+applique le template fournisseur historique et les règles métier, notamment le
+filtre de contenu interdit pour les chauffages. La description fournisseur
+reste présente dans le contexte comme preuve factuelle pour le titre et les
+caractéristiques, mais elle n'est plus recopiée dans la réponse JSON. Une seule
+image principale peut être jointe au prompt pour aider à lire une référence ou
+une caractéristique visible ; la liste complète des URL reste côté serveur.
+
+Ce partage de responsabilités réduit la taille du prompt et surtout celle de
+la réponse, supprime les erreurs de JSON liées au HTML et aux longues listes
+d'images, et garantit que le rendu d'une nouvelle annonce est identique à celui
+d'une restauration sans IA. Une réponse historique à cinq champs reste acceptée
+pour permettre un collage manuel depuis une ancienne extension, mais ses champs
+`description`, `images` et `primary_image` sont ignorés puis reconstruits par le
+serveur.
+
 ## Vue d'ensemble
 
 ```mermaid
@@ -166,9 +192,10 @@ le périmètre avant de démarrer :
 Sans actualisation fournisseur, la régénération repart du produit canonique
 déjà enregistré : aucun onglet fournisseur n'est ouvert. Un traitement sélectif
 du titre ou de la catégorie conserve la description et les photos actuellement
-publiées et ne retéléverse pas les médias. Cocher les quatre éléments de contenu
-réactive la régénération complète historique (titre, catégorie, champs,
-description et photos).
+publiées et ne retéléverse pas les médias. La description et les photos ne sont
+remplacées que lorsque leur option dédiée ou l'actualisation fournisseur le
+demande ; elles sont alors reconstruites côté serveur sans demander au LLM de
+les renvoyer.
 
 La validation humaine affiche la comparaison avant écriture sur eBay et place
 la file bulk en pause jusqu'à confirmation. Elle peut être décochée pour un
@@ -264,6 +291,7 @@ qu'après leur troisième échec.
 
 | Date | Changement | Commentaire |
 | --- | --- | --- |
+| 2026-11-30 | Workflow commun et réponse FIELDS légère | Nouvelles captures et régénérations avancées demandent seulement `{title, aspects}` à ChatGPT ; description et images sont reconstruites depuis la source fournisseur par le serveur. Les anciennes réponses à cinq champs restent acceptées. |
 | 2026-11-30 | Ouverture après restauration sans IA | L'option « Afficher l'item après publication » ouvre aussi chaque annonce dont seule la description vient d'être restaurée, y compris en file bulk. |
 | 2026-11-30 | Restauration des descriptions 100 % sans IA | Recapture DOM, rendu par le template fournisseur historique, filtre chauffage, écriture exclusive de `listingDescription`; aucun prompt, onglet ChatGPT ou brouillon IA. |
 | 2026-11-29 | Campagne globale de powerup titres | Aucun lot arbitraire de 50 : file serveur partagée, claims atomiques multi-extension, leases, compteurs visibles et rescan jusqu'à épuisement global réel. |

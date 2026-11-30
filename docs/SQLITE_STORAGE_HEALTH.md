@@ -39,6 +39,12 @@ Une alerte de croissance en pourcentage exige également au moins 10 MB de
 croissance absolue. Cela empêche une petite table passant de 4 à 8 Ko d'être
 classée critical.
 
+`ebaySourceCaptures` utilise un plancher relatif de 25 MB, car une campagne de
+recapture fournisseur rafraîchit volontairement tout un shop en quelques
+heures. Les seuils absolus génériques de 50/100 MB restent applicables. Lors
+d'un rafraîchissement, la capture remplacée est supprimée dès qu'aucun brouillon
+produit ne la référence plus, afin d'éviter une croissance cumulative.
+
 Les données expirées restent visibles comme métriques, sans alerte pendant la
 fenêtre normale précédant la purge :
 

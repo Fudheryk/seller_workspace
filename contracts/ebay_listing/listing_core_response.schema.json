@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://w3line.pro/contracts/ebay-listing/listing-core-response.schema.json",
+  "title": "eBay listing title and item specifics LLM response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "aspects"],
+  "properties": {
+    "title": {"type": "string", "minLength": 1, "maxLength": 80},
+    "aspects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "value", "evidence"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "value": {"type": ["string", "null"]},
+          "evidence": {"type": ["string", "null"]}
+        }
+      }
+    }
+  }
+}

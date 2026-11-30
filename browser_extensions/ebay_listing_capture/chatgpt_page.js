@@ -883,7 +883,7 @@ const CATEGORY_REPAIR_PROMPT =
   "verbatim, mais échappe tout caractère sensible conformément à JSON.";
 const LISTING_REPAIR_PROMPT =
   "La réponse précédente n'est pas le JSON FIELDS demandé " +
-  "(title, description, aspects, images, primary_image). " +
+  "(uniquement title et aspects). " +
   "Ne renvoie pas selected_category_id. " +
   "Régénère l'objet complet depuis le prompt FIELDS déjà présent dans cette conversation. " +
   "Renvoie uniquement cet objet JSON strict dans un unique bloc de code balisé json, " +
@@ -900,8 +900,8 @@ const LISTING_CODE_BLOCK_INSTRUCTION =
   "\n\nCHATGPT WEB RENDERING REQUIREMENT: For this FIELDS response only, put the complete " +
   "RFC 8259 JSON object inside exactly one fenced code block labelled json. Do not write " +
   "anything before or after that code block. This final rendering requirement overrides " +
-  "earlier instructions that say not to use a Markdown fence; every JSON field and URL " +
-  "must remain unchanged inside the code block.";
+  "earlier instructions that say not to use a Markdown fence; every JSON field must " +
+  "remain unchanged inside the code block.";
 const JSON_SAFE_STRING_INSTRUCTION =
   "\n\nJSON SAFETY: Use simple text and avoid nonessential decorative quotes, backslashes, " +
   "raw line breaks, control characters, or decorative symbols inside string values. " +

@@ -216,6 +216,8 @@ def test_shop_capture_refresh_updates_occupied_source(tmp_path):
     assert refreshed.product_draft_id == first.product_draft_id
     assert refreshed.canonical_payload["title"] == "Updated fan"
     assert refreshed.raw_payload["html_sha256"] == "new-scrape"
+    with sqlite3.connect(database) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM ebaySourceCaptures").fetchone()[0] == 1
 
 
 def test_completed_ended_generation_does_not_block_a_republication_capture(tmp_path):

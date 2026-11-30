@@ -140,4 +140,5 @@ def test_cli_generates_self_contained_manual_chat_prompts(monkeypatch, tmp_path)
     assert "REQUIRED EBAY ASPECT NAMES" in fields_text
     assert '"Brand"' in fields_text
     assert '"required": true' in fields_text
-    assert '"formatting_owner": "ebay_listing_engine"' in fields_text
+    assert '"owner": "server_supplier_template"' in fields_text
+    assert '"required": [\n    "title",\n    "aspects"' in fields_text

@@ -10,9 +10,11 @@ from projects.seller_workspace.services.ebay.listing.models import (
     ListingPreparationRequest,
     ListingProposal,
     parse_category_resolution,
-    parse_listing_proposal,
 )
 from projects.seller_workspace.services.ebay.llm.base import ListingLlmCallMetadata, ListingLlmProvider
+from projects.seller_workspace.services.ebay.llm.fields_response import (
+    parse_listing_fields_response,
+)
 
 
 def _read_json_object(path: Path, label: str) -> dict:
@@ -50,7 +52,10 @@ def _restore_manual_candidate_images(payload: dict, request: ListingPreparationR
     images = payload.get("images")
     if isinstance(images, list):
         payload["images"] = [_restore_candidate_image(value, candidate_images) for value in images]
-    payload["primary_image"] = _restore_candidate_image(payload.get("primary_image"), candidate_images)
+    if "primary_image" in payload:
+        payload["primary_image"] = _restore_candidate_image(
+            payload.get("primary_image"), candidate_images
+        )
     return payload
 
 
@@ -70,7 +75,9 @@ class MockListingLlmProvider(ListingLlmProvider):
 
     def prepare_listing(self, request: ListingPreparationRequest) -> ListingProposal:
         payload = _read_json_object(self.listing_response_path, "listing response")
-        result = parse_listing_proposal(_restore_manual_candidate_images(payload, request))
+        result = parse_listing_fields_response(
+            _restore_manual_candidate_images(payload, request), request
+        )
         self.call_history.append(ListingLlmCallMetadata("FIELDS", "mock", "manual-json", "mock"))
         return result
 
@@ -95,7 +102,7 @@ class ManualChatListingLlmProvider(ListingLlmProvider):
 
     def prepare_listing(self, request: ListingPreparationRequest) -> ListingProposal:
         payload = _restore_manual_candidate_images(deepcopy(self.listing_response), request)
-        result = parse_listing_proposal(payload)
+        result = parse_listing_fields_response(payload, request)
         self.call_history.append(
             ListingLlmCallMetadata("FIELDS", "manual-chat", "developer-selected", "mock")
         )

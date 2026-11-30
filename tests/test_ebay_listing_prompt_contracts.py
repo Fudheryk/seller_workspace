@@ -72,55 +72,50 @@ def test_category_chat_prompt_contains_cleaned_source_candidates_and_schema():
     assert context["aspects"][0]["max_length"] == 65
     assert context["aspects"][1]["max_length"] == 65
     assert context["aspects"][1]["allowed_values"] == ["Black", "White"]
-    assert context["description_policy"]["html_or_markdown_allowed"] is False
-    assert context["description_policy"]["template"] == "none"
+    assert context["description_policy"] == {
+        "llm_output": "none",
+        "owner": "server_supplier_template",
+    }
+    assert context["server_owned_fields"] == ["description", "images", "primary_image"]
     assert "{{IMAGE:1}}" not in prompt
     assert "REQUIRED EBAY ASPECT NAMES" in prompt
     assert json.dumps(["Brand"], indent=2) in prompt
-    assert "Evidence must use consecutive source words" in prompt
+    assert "contiguous verbatim evidence excerpt" in prompt
     assert "strict RFC 8259 JSON" in prompt
     assert "semantic meaning of the eBay aspect" in prompt
-    assert "selected product variant explicitly states a pack count" in prompt
+    assert "quantities" in prompt
     assert "package count is not a capacity" in prompt
     assert "CLEANED SOURCE JSON" in prompt
-    assert "matching source fact exists" in prompt
-    assert "supplier product description" in prompt
+    assert "source.facts value" in prompt
     assert "contiguous size triplet" in prompt
-    assert "1372 mm" in prompt
-    assert "inferred" in prompt
-    assert "Länge/Breite/Höhe" in prompt
-    assert "Never invent a hardness, colour or size" in prompt
-    assert "selected child ASIN" in prompt
-    assert "retailer variant/style label" in prompt
-    assert "normally 1 to 20 consecutive words" in prompt
-    assert "copy characters from the fact value only" in prompt
-    assert '\"evidence\":\"2\"' in prompt
-    assert "One evidence excerpt must justify the complete aspect value" in prompt
-    assert "must not contain an unescaped JSON structural quote" in prompt
+    assert "Never output a SELECTION_ONLY value absent" in prompt
+    assert "selected Amazon variant facts" in prompt
+    assert "retailer style label" in prompt
+    assert "one short contiguous verbatim evidence excerpt" in prompt
+    assert "fact value only" in prompt
     assert "JSON SELF-CHECK" in prompt
     assert "parse your own output with a standard JSON parser" in prompt
     assert "VEVOR 5\\\" IPS" in prompt
     assert "5\\\"" in prompt
-    assert "at most max_length Unicode characters" in prompt
-    assert "count every non-null aspect value against max_length" in prompt
+    assert "Respect max_length" in prompt
+    assert "every aspect value against max_length" in prompt
     assert "MANDATORY RESPONSE TEMPLATE" in prompt
     assert '"name": "Brand",\n      "value": null,\n      "evidence": null' in prompt
     assert '"name": "Colour",\n      "value": null,\n      "evidence": null' in prompt
-    assert '"primary_image": "https://m.media-amazon.com/images/I/main.jpg"' in prompt
+    assert set(contract.response_schema["properties"]) == {"title", "aspects"}
+    assert '"description": ""' not in prompt
     assert "MAIN PRODUCT IMAGE" in prompt
     assert "URL: https://m.media-amazon.com/images/I/main.jpg" in prompt
     assert "![](https://m.media-amazon.com/images/I/main.jpg)" in prompt
-    assert "add factual details you can actually read from it" in prompt
-    assert "additional factual details visibly present on the MAIN PRODUCT IMAGE" in prompt
-    assert "images must contain every candidate_images URL" in prompt
-    assert "Do not drop a source photo" in prompt
-    assert "commercially strong eBay title" in prompt
+    assert "use factual printed details only to improve the title" in prompt
+    assert "server owns the supplier description and all product images" in prompt.casefold()
+    assert "commercially strong title" in prompt
     assert "Front-load" in prompt
-    assert "buyer keywords most likely to be searched" in prompt
-    assert "Aim for 70 to 80 characters" in prompt
+    assert "buyer search terms" in prompt
+    assert "Aim for 70 to 80 Unicode characters" in prompt
     assert "never pad the title" in prompt
-    assert "Avoid generic titles and filler words" in prompt
-    assert "absolute maximum is 80" in prompt
+    assert "Avoid generic filler" in prompt
+    assert "never exceed 80" in prompt
 
 
 def test_fields_prompt_compacts_large_enumerations_to_source_matches():
@@ -173,7 +168,7 @@ def test_fields_prompt_does_not_confuse_country_substrings_with_evidence():
     assert aspect["allowed_values"] == []
 
 
-def test_fields_prompt_adds_sales_copy_and_image_slots_for_visual_templates():
+def test_fields_prompt_keeps_description_server_owned_for_visual_templates():
     request = ListingPreparationRequest(
         "EBAY_DE",
         _source(),
@@ -185,11 +180,10 @@ def test_fields_prompt_adds_sales_copy_and_image_slots_for_visual_templates():
     prompt = render_chat_prompt(listing_fields_prompt_contract(request))
     policy = listing_fields_prompt_contract(request).input_payload["description_policy"]
 
-    assert policy["llm_output"] == "sales_copy_with_image_slots"
-    assert policy["template"] == "story_v1"
-    assert "DESCRIPTION TEMPLATE OVERRIDE (story_v1)" in prompt
-    assert "{{IMAGE:1}}" in prompt
-    assert "German" in prompt
+    assert policy["llm_output"] == "none"
+    assert policy["owner"] == "server_supplier_template"
+    assert "DESCRIPTION TEMPLATE OVERRIDE" not in prompt
+    assert "{{IMAGE:1}}" not in prompt
 
 
 def test_fields_prompt_keeps_plain_copy_for_vevor_supplier_template():
@@ -204,11 +198,11 @@ def test_fields_prompt_keeps_plain_copy_for_vevor_supplier_template():
     prompt = render_chat_prompt(listing_fields_prompt_contract(request))
     policy = listing_fields_prompt_contract(request).input_payload["description_policy"]
 
-    assert policy["llm_output"] == "plain_factual_text_only"
-    assert policy["template"] == "vevor_supplier_v1"
-    assert "DESCRIPTION TEMPLATE OVERRIDE (vevor_supplier_v1)" in prompt
+    assert policy["llm_output"] == "none"
+    assert policy["owner"] == "server_supplier_template"
+    assert "DESCRIPTION TEMPLATE OVERRIDE" not in prompt
     assert "{{IMAGE:1}}" not in prompt
-    assert "supplier product description" in prompt
+    assert "server owns the supplier description" in prompt.casefold()
 
 
 def test_fields_prompt_keeps_plain_copy_for_amazon_homely_template():
@@ -223,9 +217,9 @@ def test_fields_prompt_keeps_plain_copy_for_amazon_homely_template():
     prompt = render_chat_prompt(listing_fields_prompt_contract(request))
     policy = listing_fields_prompt_contract(request).input_payload["description_policy"]
 
-    assert policy["llm_output"] == "plain_factual_text_only"
-    assert policy["template"] == "amazon_homely_v1"
-    assert "DESCRIPTION TEMPLATE OVERRIDE (amazon_homely_v1)" in prompt
+    assert policy["llm_output"] == "none"
+    assert policy["owner"] == "server_supplier_template"
+    assert "DESCRIPTION TEMPLATE OVERRIDE" not in prompt
     assert "{{IMAGE:1}}" not in prompt
 
 
@@ -332,7 +326,7 @@ def test_wrong_schema_correction_prompt_rejects_category_json_for_fields():
     assert "FIELDS JSON object" in followup
 
 
-def test_fields_prompt_compares_live_listing_and_always_rewrites_description():
+def test_fields_prompt_compares_live_listing_while_server_rewrites_description():
     request = ListingPreparationRequest(
         "EBAY_FR",
         _source(),
@@ -354,11 +348,12 @@ def test_fields_prompt_compares_live_listing_and_always_rewrites_description():
     assert "REGENERATE EXISTING LISTING" in prompt
     assert "CURRENT LIVE LISTING" in prompt
     assert "Old fan title" in prompt
-    assert "Always write a complete new description" in prompt
+    assert "The server owns description and images" in prompt
+    assert "Short live description" not in prompt
     assert "the title must sell" in prompt
     assert "DEFAULT VALUES" in prompt
     assert '"purpose": "regenerate"' in prompt
-    assert '"always_rewrite": true' in prompt
+    assert '"owner": "server_supplier_template"' in prompt
     assert '"title": "Old fan title"' in prompt
     assert '"value": "ACME"' in prompt
     assert '"evidence": "ACME"' in prompt

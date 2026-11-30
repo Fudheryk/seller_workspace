@@ -12,6 +12,7 @@ from projects.seller_workspace.services.ebay.listing.heater_listing_policy impor
     remove_vehicle_sentences,
     sanitize_heater_supplier_layout,
     vehicle_reference,
+    is_heater_product,
 )
 from projects.seller_workspace.services.ebay.listing.models import ListingContractError, ListingProposal
 from projects.seller_workspace.services.ebay.listing.source_videos import is_listing_description_video_url
@@ -107,6 +108,25 @@ def supplier_description_template_for_source(source_type: str | None) -> str | N
     if kind == "aliexpress":
         return ALIEXPRESS_HOMELINETOOL_DESCRIPTION_TEMPLATE
     return None
+
+
+def with_supplier_owned_description(proposal: ListingProposal, source) -> ListingProposal:
+    """Replace LLM-owned copy/media with canonical supplier evidence.
+
+    New publications and description restorations share this normalization so
+    the LLM never owns description text or the source image list.
+    """
+
+    images = tuple(str(url).strip() for url in source.images if str(url).strip())
+    description = str(source.description or "").strip()
+    if is_heater_product(source):
+        description = remove_vehicle_sentences(description)
+    return replace(
+        proposal,
+        description=description,
+        images=images,
+        primary_image=images[0] if images else "",
+    )
 
 
 def coerce_description_video_urls(value: object | None) -> tuple[str, ...]:

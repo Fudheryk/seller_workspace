@@ -3032,7 +3032,7 @@ function renderWorkflow(options = {}) {
   if (listingResponseInput) {
     listingResponseInput.placeholder = titleOnly
       ? '{"title":"..."}'
-      : '{"title":"...","description":"...",...}';
+      : '{"title":"...","aspects":[...]}';
   }
   workflowIdentity.textContent =
     `Produit #${workflow.productDraftId} · ${workflow.providerLabel} · ${workflow.marketplaceId}`;
@@ -5037,7 +5037,7 @@ function localContractCorrectionPrompt(error, previousJson, kind) {
   previous = String(previous || "").trim() || "{}";
   const schema = kind === "category"
     ? "Return only {selected_category_id, reason, evidence, refined_query}. Use null for refined_query when a candidate is suitable."
-    : "Return one complete FIELDS JSON object with keys title, description, aspects, images, primary_image. Use null, not empty strings, for unknown optional aspect values.";
+    : "Return one complete FIELDS JSON object with exactly title and aspects. The server owns description and images. Use null, not empty strings, for unknown optional aspect values.";
   return (
     "VALIDATION FAILED. Fix the previous JSON and return one complete corrected object.\n\n" +
     `ISSUES\n${JSON.stringify([{ code: "contract_error", message }], null, 2)}\n\n` +

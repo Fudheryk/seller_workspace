@@ -16,6 +16,7 @@ from projects.seller_workspace.services.ebay.listing.description_engine import (
     coerce_description_template,
     render_ebay_description,
     supplier_description_template_for_source,
+    with_supplier_owned_description,
 )
 from projects.seller_workspace.services.ebay.listing.ebay_offer_service import public_listing_url
 from projects.seller_workspace.services.ebay.listing.heater_listing_policy import is_heater_product
@@ -439,7 +440,12 @@ def restore_supplier_description_without_ai(
         raise ListingContractError("productDraftId must be a positive integer") from exc
     if selected_draft_id <= 0:
         raise ListingContractError("productDraftId must be a positive integer")
-    if regenerable.product_draft_id != selected_draft_id:
+    if (
+        regenerable.product_draft_id != selected_draft_id
+        and not _product_draft_belongs_to_shop(
+            selected_draft_id, shop_id, database=database
+        )
+    ):
         raise ListingContractError(
             "the supplier draft does not belong to the source attached to this listing"
         )
@@ -470,16 +476,20 @@ def restore_supplier_description_without_ai(
         and str(item.get("name") or "").strip()
         and str(item.get("value") or "").strip()
     )
-    source_images = tuple(str(url).strip() for url in source.images if str(url).strip())
     live_images = tuple(
         str(url).strip() for url in current.get("images") or () if str(url).strip()
     )
-    proposal = ListingProposal(
-        title=str(current.get("title") or regenerable.listing_title or source.title).strip(),
-        description=str(source.description or "").strip(),
-        aspects=aspects,
-        images=source_images,
-        primary_image=(source_images or live_images or ("",))[0],
+    proposal = with_supplier_owned_description(
+        ListingProposal(
+            title=str(
+                current.get("title") or regenerable.listing_title or source.title
+            ).strip(),
+            description="",
+            aspects=aspects,
+            images=(),
+            primary_image="",
+        ),
+        source,
     )
     description = render_ebay_description(
         proposal,
@@ -551,6 +561,31 @@ def restore_supplier_description_without_ai(
         "descriptionBytes": len(description.encode("utf-8")),
         "publicListingUrl": regenerable.listing_url,
     }
+
+
+def _product_draft_belongs_to_shop(
+    product_draft_id: int,
+    shop_id: int,
+    *,
+    database: str | Path,
+) -> bool:
+    """Allow a refreshed same-source draft while preserving shop isolation."""
+
+    with connect_database(database) as conn:
+        try:
+            return conn.execute(
+                """
+                SELECT 1
+                FROM ebayProductDraftOwners
+                WHERE productDraftId = ? AND shopId = ?
+                LIMIT 1
+                """,
+                (int(product_draft_id), int(shop_id)),
+            ).fetchone() is not None
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc).lower():
+                return False
+            raise
 
 
 def list_oldest_regenerable_listings(

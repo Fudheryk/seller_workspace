@@ -44,6 +44,12 @@ SNAPSHOT_RETENTION_DAYS = 35
 MAX_SNAPSHOTS = 64
 GROWTH_WINDOW_DAYS = 7
 PERCENT_GROWTH_MIN_BYTES = 10 * MIB
+# Source captures are deliberately refreshed in marketplace-wide batches. A
+# larger relative-growth noise floor avoids classifying one bounded recapture
+# campaign as critical; the generic absolute 50/100 MiB limits still apply.
+PERCENT_GROWTH_MIN_BYTES_BY_TABLE = {
+    "ebaySourceCaptures": 25 * MIB,
+}
 NOTIFICATION_RETENTION_GRACE_SECONDS = 7 * 24 * 60 * 60
 DAILY_METRICS_RETENTION_GRACE_DAYS = 2
 DEFAULT_HISTORY_PATH = CACHE_DIR / "sqlite-storage-health-history.json"
@@ -389,7 +395,9 @@ def evaluate_snapshot(
                 continue
             growth_bytes = current_bytes - previous_bytes
             growth_percent = growth_bytes / previous_bytes * 100.0
-            percentage_eligible = growth_bytes >= PERCENT_GROWTH_MIN_BYTES
+            percentage_eligible = growth_bytes >= PERCENT_GROWTH_MIN_BYTES_BY_TABLE.get(
+                table, PERCENT_GROWTH_MIN_BYTES
+            )
             critical = growth_bytes >= thresholds.growth_critical_bytes or (
                 percentage_eligible and growth_percent >= thresholds.growth_critical_percent
             )

@@ -70,12 +70,25 @@ def category_prompt_contract(request: CategoryResolutionRequest) -> ListingPromp
 def listing_fields_prompt_contract(request: ListingPreparationRequest) -> ListingPromptContract:
     """Build the complete fields contract, including every eBay aspect definition."""
 
+    input_payload = _compact_listing_input(request)
+    input_payload["description_policy"] = {
+        "llm_output": "none",
+        "owner": "server_supplier_template",
+    }
+    input_payload["server_owned_fields"] = [
+        "description",
+        "images",
+        "primary_image",
+    ]
+    input_payload["candidate_images"] = list(
+        input_payload.get("candidate_images") or []
+    )[:1]
     return _contract(
         step="FIELDS",
-        schema_name="ebay_listing_fields",
-        instructions_name="listing_fields_v1.txt",
-        schema_name_on_disk="listing_response.schema.json",
-        input_payload=_compact_listing_input(request),
+        schema_name="ebay_listing_core",
+        instructions_name="listing_fields_core_v1.txt",
+        schema_name_on_disk="listing_core_response.schema.json",
+        input_payload=input_payload,
     )
 
 
@@ -155,8 +168,8 @@ def render_wrong_schema_correction_prompt(
         followup = (
             "WRONG JSON SCHEMA. The previous reply is a CATEGORY object, not the "
             "FIELDS object. Do not return selected_category_id.\n"
-            "Return one complete FIELDS JSON object with keys title, description, "
-            "aspects, images, primary_image.\n\n"
+            "Return one complete FIELDS JSON object with exactly the keys title and "
+            "aspects. The server owns description and images.\n\n"
             f"PREVIOUS JSON\n{previous}\n\n"
             "STRICT OUTPUT: Return only the JSON object: exactly one RFC 8259 JSON "
             "object on one line. Use straight double quotes, no Markdown fences, "
@@ -223,12 +236,9 @@ def render_chat_prompt(contract: ListingPromptContract) -> str:
                 f"URL: {primary_image}\n"
                 f"![]({primary_image})\n"
                 "If this product photo is visible (attached file or the URL above), "
-                "add factual details you can actually read from it (printed text, "
-                "specifications, colour, contents, markings) to the description when "
-                "they are absent from the CLEANED SOURCE JSON. Do not invent. "
-                "Do not invent an image URL. Do not fill SELECTION_ONLY aspects from "
-                "the image alone; aspect values and evidence remain sourced from the "
-                "CLEANED SOURCE JSON only.\n"
+                "use factual printed details only to improve the title when supported. "
+                "Do not return an image URL and do not fill aspects from the image alone; "
+                "aspect values and evidence remain sourced from the CLEANED SOURCE JSON.\n"
             )
         existing = contract.input_payload.get("existing_listing")
         if isinstance(existing, dict) and existing:
@@ -236,8 +246,8 @@ def render_chat_prompt(contract: ListingPromptContract) -> str:
                 "\nCURRENT LIVE LISTING\n"
                 "Start from these live eBay values. Keep them by default. Improve title "
                 "and weak aspects only when the source supports a better factual value. "
-                "Always rewrite the description. The MANDATORY RESPONSE TEMPLATE is already "
-                "pre-filled with the live title and aspect values.\n"
+                "The MANDATORY RESPONSE TEMPLATE is already pre-filled with the live title "
+                "and aspect values. The server owns description and images.\n"
                 f"{json.dumps(existing, ensure_ascii=False, indent=2, sort_keys=True)}\n"
             )
     return (
@@ -278,13 +288,9 @@ def _regeneration_prompt_addendum(template_name: str) -> str:
         "ASPECTS: keep live values that remain accurate. Evidence for a kept live "
         "value may be that live value as it appears in CURRENT LIVE LISTING; otherwise "
         "use a contiguous excerpt from the cleaned source.\n"
-        "Never invent facts. images must still contain every candidate_images URL.\n"
-        "Always write a complete new description, including when the template is "
-        f"{template_name or 'none'}. The listing description on eBay must be replaced."
+        "Never invent facts. Do not return description or images; the server reconstructs "
+        f"them from the supplier capture with template {template_name or 'none'}."
     )
-
-
-MAX_EXISTING_DESCRIPTION_CHARS = 4000
 
 
 def _live_aspect_values(existing: dict[str, Any] | None) -> dict[str, str]:
@@ -320,13 +326,17 @@ def _listing_response_template(input_payload: dict[str, Any]) -> dict[str, Any]:
                 "evidence": live_value or None,
             }
         )
-    return {
+    result = {
         "title": live_title,
-        "description": "",
         "aspects": aspects,
-        "images": images,
-        "primary_image": images[0] if images else "",
     }
+    if input_payload.get("description_policy", {}).get("llm_output") != "none":
+        result.update(
+            description="",
+            images=images,
+            primary_image=images[0] if images else "",
+        )
+    return result
 
 
 def _contract(
@@ -342,7 +352,14 @@ def _contract(
         template = str(input_payload.get("description_policy", {}).get("template") or "none")
         marketplace_id = str(input_payload.get("marketplace_id") or "")
         image_count = len(input_payload.get("candidate_images") or [])
-        extra = description_template_prompt_addendum(template, marketplace_id, image_count)
+        description_owned_by_server = (
+            input_payload.get("description_policy", {}).get("llm_output") == "none"
+        )
+        extra = (
+            ""
+            if description_owned_by_server
+            else description_template_prompt_addendum(template, marketplace_id, image_count)
+        )
         if input_payload.get("purpose") == "regenerate" or input_payload.get("existing_listing"):
             extra = _regeneration_prompt_addendum(template) + (("\n\n" + extra) if extra else "")
         content_policy = input_payload.get("content_policy")
@@ -367,11 +384,12 @@ def _compact_listing_input(request: ListingPreparationRequest) -> dict[str, Any]
     source = payload["source"]
     existing = payload.get("existing_listing")
     if isinstance(existing, dict) and existing:
-        description = str(existing.get("description") or "")
-        if len(description) > MAX_EXISTING_DESCRIPTION_CHARS:
-            existing = dict(existing)
-            existing["description"] = description[:MAX_EXISTING_DESCRIPTION_CHARS] + "…"
-            payload["existing_listing"] = existing
+        existing = dict(existing)
+        existing.pop("description", None)
+        existing.pop("images", None)
+        payload["existing_listing"] = existing
+    source["images"] = list(source.get("images") or [])[:1]
+    source["videos"] = []
     inferred = infer_dimension_facts(source.get("title"), source.get("description"))
     if inferred:
         payload["inferred_dimension_facts"] = inferred

@@ -874,7 +874,7 @@ function localContractCorrectionPrompt(error, previousJson, kind) {
     ? "Return only {selected_category_id, reason, evidence, refined_query}. Use null for refined_query when a candidate is suitable."
     : kind === "title"
       ? "Return only one JSON object containing exactly the non-empty title key."
-      : "Return one complete FIELDS JSON object with keys title, description, aspects, images, primary_image. Use null, not empty strings, for unknown optional aspect values.";
+      : "Return one complete FIELDS JSON object with exactly title and aspects. The server owns description and images. Use null, not empty strings, for unknown optional aspect values.";
   return (
     "VALIDATION FAILED. Fix the previous JSON and return one complete corrected object.\n\n" +
     `ISSUES\n${JSON.stringify([{ code: "contract_error", message }], null, 2)}\n\n` +
