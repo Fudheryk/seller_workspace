@@ -71,6 +71,48 @@ projects/infra/.venv/bin/python projects/seller_workspace/scripts/app_actions/cr
 
 ## Administration et synchronisation eBay
 
+### `projects/seller_workspace/scripts/export_ebay_listing_audit.py`
+
+Exporte en lecture seule le contenu live d'un shop dans un CSV par categorie,
+avec les aspects et leurs valeurs autorisees. Les lectures eBay sont groupees
+et le nombre de replis unitaires `GetItem` est borne.
+
+```bash
+projects/infra/.venv/bin/python projects/seller_workspace/scripts/export_ebay_listing_audit.py 1
+```
+
+### `projects/seller_workspace/scripts/export_ebay_taxonomy_reference.py`
+
+Synchronise si necessaire un arbre Taxonomy, puis produit le referentiel CSV
+local de la marketplace. Les exports generes ne sont pas versionnes dans Git.
+
+```bash
+projects/infra/.venv/bin/python \
+  projects/seller_workspace/scripts/export_ebay_taxonomy_reference.py EBAY_FR --sync-tree
+```
+
+### `projects/seller_workspace/scripts/sync_ebay_listing_optimization.py`
+
+Synchronise la source live d'un shop et permet de previsualiser ou creer une
+campagne d'optimisation incrementale. `--plan` n'ouvre pas ChatGPT et ne publie
+rien sur eBay. Une campagne complete exige `--mode full` explicitement.
+
+```bash
+projects/infra/.venv/bin/python \
+  projects/seller_workspace/scripts/sync_ebay_listing_optimization.py 1 \
+  --plan --mode incremental
+```
+
+### `projects/seller_workspace/scripts/export_ebay_listing_optimization_audit.py`
+
+Exporte en JSON les sources, propositions, validations et interactions d'une
+campagne afin de permettre sa contre-relecture sans nouvel appel eBay ou LLM.
+
+```bash
+projects/infra/.venv/bin/python \
+  projects/seller_workspace/scripts/export_ebay_listing_optimization_audit.py 1
+```
+
 ### `projects/seller_workspace/scripts/maintenance/init_web_auth_schema.py`
 
 Installe de manière idempotente les comptes web, les associations utilisateur
