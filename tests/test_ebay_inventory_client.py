@@ -69,6 +69,22 @@ def test_inventory_item_put_accepts_http_200_as_success():
     assert session.calls[0][0] == "PUT"
 
 
+def test_inventory_client_reads_inventory_items_in_pages():
+    session = Session([
+        Response(200, {"total": 2, "inventoryItems": [{"sku": "one", "product": {"aspects": {}}}]}),
+        Response(200, {"total": 2, "inventoryItems": [{"sku": "two", "product": {"aspects": {}}}]}),
+    ])
+    client = EbayInventoryClient(
+        lambda force: "token", base_url="https://api.example", session=session
+    )
+
+    items = client.get_inventory_items("EBAY_FR", limit=1)
+
+    assert [item["sku"] for item in items] == ["one", "two"]
+    assert session.calls[0][2]["params"] == {"limit": 1, "offset": 0}
+    assert session.calls[1][2]["params"] == {"limit": 1, "offset": 1}
+
+
 
 def test_inventory_client_can_definitively_delete_an_offer_without_retry():
     session = Session([Response(204)])

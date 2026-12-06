@@ -1,6 +1,7 @@
 import os
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 import requests
@@ -151,6 +152,153 @@ class EbayRestClient:
         if not isinstance(payload, dict):
             raise EbayApiError(f"eBay REST GET {path} returned a non-object JSON payload")
         return payload
+
+    def get_bytes(
+        self,
+        path: str,
+        *,
+        params: dict[str, object] | None = None,
+        accept: str = "application/octet-stream",
+    ) -> bytes:
+        """Perform one read-only binary download with token refresh and transient retries."""
+
+        if not path.startswith("/") or path.startswith("//"):
+            raise EbayConfigurationError("eBay REST path must start with one '/' character")
+        response = None
+        force_refresh = False
+        transient_attempts = 0
+        while True:
+            headers = {
+                "Authorization": f"Bearer {self.token_provider(force_refresh)}",
+                "Accept": accept,
+                "Accept-Encoding": "gzip",
+            }
+            repeat = force_refresh or transient_attempts > 0
+            try:
+                response = self.session.get(
+                    f"{self.base_url}{path}", headers=headers, params=params, timeout=self.timeout
+                )
+            except requests.RequestException as exc:
+                self.http_attempts.append({"path": path, "marketplaceId": "", "status": "exception", "repeat": repeat})
+                if transient_attempts < self.transient_retries:
+                    transient_attempts += 1
+                    self.sleeper(self.retry_delay_seconds * transient_attempts)
+                    continue
+                raise EbayApiError(f"Unable to call eBay REST GET {path}") from exc
+            self.http_attempts.append({
+                "path": path, "marketplaceId": "", "status": int(response.status_code),
+                "repeat": repeat,
+            })
+            if response.status_code == 401 and not force_refresh:
+                force_refresh = True
+                continue
+            if _is_transient_rest_failure(response) and transient_attempts < self.transient_retries:
+                transient_attempts += 1
+                self.sleeper(self.retry_delay_seconds * transient_attempts)
+                continue
+            break
+        if response is None:
+            raise EbayApiError(f"Unable to call eBay REST GET {path}")
+        if not 200 <= response.status_code < 300:
+            raise EbayRestApiError(
+                response.status_code, path, _response_error_details(response),
+                headers=getattr(response, "headers", None),
+            )
+        return bytes(response.content or b"")
+
+    def download(
+        self,
+        path: str,
+        destination: str | Path,
+        *,
+        params: dict[str, object] | None = None,
+        accept: str = "application/octet-stream",
+        chunk_size: int = 1024 * 1024,
+        read_timeout: float | None = None,
+    ) -> int:
+        """Stream a read-only response to disk and atomically publish it.
+
+        A failed or interrupted transfer never replaces ``destination`` and
+        never leaves a ``.part`` file behind.  This is intended for large
+        eBay metadata downloads which must not be accumulated in RAM.
+        """
+
+        if not path.startswith("/") or path.startswith("//"):
+            raise EbayConfigurationError("eBay REST path must start with one '/' character")
+        if chunk_size <= 0:
+            raise EbayConfigurationError("eBay REST download chunk size must be greater than zero")
+        if read_timeout is not None and read_timeout <= 0:
+            raise EbayConfigurationError("eBay REST download read timeout must be greater than zero")
+        target = Path(destination)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial = target.with_name(f".{target.name}.part")
+        partial.unlink(missing_ok=True)
+        force_refresh = False
+        transient_attempts = 0
+        response = None
+        try:
+            while True:
+                headers = {
+                    "Authorization": f"Bearer {self.token_provider(force_refresh)}",
+                    "Accept": accept,
+                    "Accept-Encoding": "gzip",
+                }
+                repeat = force_refresh or transient_attempts > 0
+                try:
+                    response = self.session.get(
+                        f"{self.base_url}{path}",
+                        headers=headers,
+                        params=params,
+                        timeout=(self.timeout, read_timeout or self.timeout),
+                        stream=True,
+                    )
+                except requests.RequestException as exc:
+                    self.http_attempts.append({
+                        "path": path, "marketplaceId": "", "status": "exception", "repeat": repeat,
+                    })
+                    if transient_attempts < self.transient_retries:
+                        transient_attempts += 1
+                        self.sleeper(self.retry_delay_seconds * transient_attempts)
+                        continue
+                    raise EbayApiError(f"Unable to call eBay REST GET {path}") from exc
+                self.http_attempts.append({
+                    "path": path, "marketplaceId": "", "status": int(response.status_code),
+                    "repeat": repeat,
+                })
+                if response.status_code == 401 and not force_refresh:
+                    response.close()
+                    force_refresh = True
+                    continue
+                if _is_transient_rest_failure(response) and transient_attempts < self.transient_retries:
+                    response.close()
+                    transient_attempts += 1
+                    self.sleeper(self.retry_delay_seconds * transient_attempts)
+                    continue
+                break
+            if response is None:
+                raise EbayApiError(f"Unable to call eBay REST GET {path}")
+            if not 200 <= response.status_code < 300:
+                raise EbayRestApiError(
+                    response.status_code, path, _response_error_details(response),
+                    headers=getattr(response, "headers", None),
+                )
+            written = 0
+            with partial.open("wb") as handle:
+                for chunk in response.iter_content(chunk_size=chunk_size):
+                    if not chunk:
+                        continue
+                    handle.write(chunk)
+                    written += len(chunk)
+            if written <= 0:
+                raise EbayApiError(f"eBay REST GET {path} returned an empty download")
+            partial.replace(target)
+            return written
+        except Exception:
+            partial.unlink(missing_ok=True)
+            raise
+        finally:
+            if response is not None:
+                response.close()
 
     def post_json(
         self,

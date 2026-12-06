@@ -246,6 +246,36 @@ class EbayInventoryClient:
             raise EbayApiError("getInventoryItem returned an invalid item document")
         return payload
 
+    def get_inventory_items(
+        self, marketplace_id: str, *, limit: int = 100
+    ) -> tuple[dict, ...]:
+        """Read all Inventory Item documents with bounded pagination."""
+
+        if limit < 1 or limit > 100:
+            raise EbayConfigurationError("getInventoryItems limit must be between 1 and 100")
+        offset = 0
+        items = []
+        while True:
+            payload = self._request(
+                "get",
+                "/sell/inventory/v1/inventory_item",
+                marketplace_id=marketplace_id,
+                params={"limit": limit, "offset": offset},
+                expected=(200,),
+            )
+            raw_items = payload.get("inventoryItems")
+            if not isinstance(raw_items, list):
+                raise EbayApiError("getInventoryItems returned an invalid inventoryItems field")
+            for raw in raw_items:
+                if isinstance(raw, dict) and str(raw.get("sku") or "").strip():
+                    items.append(raw)
+            total = payload.get("total")
+            if isinstance(total, bool) or not isinstance(total, int) or total < 0:
+                raise EbayApiError("getInventoryItems returned an invalid total")
+            offset += len(raw_items)
+            if not raw_items or offset >= total:
+                return tuple(items)
+
     def create_offer(self, payload: dict, marketplace_id: str) -> str:
         response = self._request(
             "post",

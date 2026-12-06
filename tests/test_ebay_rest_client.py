@@ -14,6 +14,15 @@ class FakeResponse:
     def json(self):
         return self.payload
 
+    def iter_content(self, chunk_size):
+        assert chunk_size > 0
+        yield self.content[:2]
+        yield b""
+        yield self.content[2:]
+
+    def close(self):
+        pass
+
 
 class FakeSession:
     def __init__(self, responses=None, error=None):
@@ -176,3 +185,37 @@ def test_rest_client_gives_up_after_transient_retries():
     )
     with pytest.raises(EbayApiError, match="Unable to call"):
         failing.get_json("/resource")
+
+
+def test_rest_client_streams_download_and_atomically_replaces_target(tmp_path):
+    target = tmp_path / "taxonomy.json.gz"
+    target.write_bytes(b"old")
+    session = FakeSession([FakeResponse(content=b"new-large-payload")])
+    client = EbayRestClient(
+        lambda force: "token", base_url="https://api.example", session=session, timeout=5
+    )
+
+    written = client.download("/taxonomy", target, chunk_size=4, read_timeout=30)
+
+    assert written == len(b"new-large-payload")
+    assert target.read_bytes() == b"new-large-payload"
+    assert not (tmp_path / ".taxonomy.json.gz.part").exists()
+    assert session.calls[0][1]["stream"] is True
+    assert session.calls[0][1]["timeout"] == (5, 30)
+
+
+def test_rest_client_download_failure_preserves_existing_target(tmp_path):
+    target = tmp_path / "taxonomy.json.gz"
+    target.write_bytes(b"existing")
+    client = EbayRestClient(
+        lambda force: "token",
+        base_url="https://api.example",
+        session=FakeSession(error=requests.ConnectionError("down")),
+        transient_retries=0,
+    )
+
+    with pytest.raises(EbayApiError, match="Unable to call"):
+        client.download("/taxonomy", target)
+
+    assert target.read_bytes() == b"existing"
+    assert not (tmp_path / ".taxonomy.json.gz.part").exists()

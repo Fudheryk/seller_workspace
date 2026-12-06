@@ -1,4 +1,5 @@
 from urllib.parse import quote
+from pathlib import Path
 
 from projects.seller_workspace.services.ebay.app_tokens import get_ebay_application_token
 from projects.seller_workspace.services.ebay.client import EbayConfigurationError
@@ -17,6 +18,29 @@ class EbayTaxonomyClient:
         return self.rest.get_json(
             f"{TAXONOMY_API_PREFIX}/get_default_category_tree_id",
             params={"marketplace_id": _required(marketplace_id, "marketplace_id")},
+        )
+
+    def get_category_tree(self, category_tree_id: str) -> dict:
+        return self.rest.get_json(
+            f"{TAXONOMY_API_PREFIX}/category_tree/{_path(category_tree_id)}"
+        )
+
+    def fetch_item_aspects(self, category_tree_id: str) -> bytes:
+        return self.rest.get_bytes(
+            f"{TAXONOMY_API_PREFIX}/category_tree/{_path(category_tree_id)}/fetch_item_aspects"
+        )
+
+    def download_item_aspects(
+        self,
+        category_tree_id: str,
+        destination: str | Path,
+        *,
+        read_timeout: float = 600.0,
+    ) -> int:
+        return self.rest.download(
+            f"{TAXONOMY_API_PREFIX}/category_tree/{_path(category_tree_id)}/fetch_item_aspects",
+            destination,
+            read_timeout=read_timeout,
         )
 
     def get_category_suggestions(self, category_tree_id: str, query: str) -> dict:

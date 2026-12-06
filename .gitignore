@@ -14,3 +14,6 @@ database.db
 runtime/
 var/
 tests/fixtures/supplier-monitor/**/*.raw.html
+
+# Generated eBay taxonomy review exports (rebuild with export_ebay_taxonomy_reference.py).
+exports/ebay-taxonomy-reference/

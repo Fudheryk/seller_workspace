@@ -66,6 +66,7 @@ class EbayListingContent:
     fulfillment_policy_id: str = ""
     return_policy_id: str = ""
     start_time: str = ""
+    marketplace_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -586,29 +587,71 @@ class EbayClient:
         item = response_root.find(f"{{{XML_NAMESPACE}}}Item")
         if item is None:
             raise EbayApiError("GetItem returned no Item")
-        description_html = _child_text(item, "Description")
-        category = item.find(f"{{{XML_NAMESPACE}}}PrimaryCategory")
-        return EbayListingContent(
-            item_id=_child_text(item, "ItemID") or normalized_item_id,
-            title=_child_text(item, "Title"),
-            description_html=description_html,
-            description_text=_plain_listing_text(description_html),
-            category_id=_child_text(category, "CategoryID"),
-            category_name=_child_text(category, "CategoryName"),
-            sku=_child_text(item, "SKU"),
-            images=_listing_image_urls(item),
-            aspects=_item_specifics(item),
-            payment_policy_id=_seller_profile_id(
-                item, "SellerPaymentProfile", "PaymentProfileID"
-            ),
-            fulfillment_policy_id=_seller_profile_id(
-                item, "SellerShippingProfile", "ShippingProfileID"
-            ),
-            return_policy_id=_seller_profile_id(
-                item, "SellerReturnProfile", "ReturnProfileID"
-            ),
-            start_time=_nested_child_text(item, "ListingDetails", "StartTime"),
-        )
+        return _listing_content_from_item(item, fallback_item_id=normalized_item_id)
+
+    def get_active_listing_contents(
+        self, *, entries_per_page: int = 50
+    ) -> tuple[EbayListingContent, ...]:
+        """Read detailed active listing content in bounded seller pages.
+
+        Callers retain GetItem as a fallback because eBay can omit an
+        otherwise active offer from GetSellerList.
+        """
+
+        if entries_per_page < 1 or entries_per_page > 200:
+            raise EbayConfigurationError("listing content page size must be between 1 and 200")
+        page_number = 1
+        total_pages = 1
+        contents = []
+        while page_number <= total_pages:
+            now = datetime.now(timezone.utc)
+            root = ElementTree.Element("GetSellerListRequest", xmlns=XML_NAMESPACE)
+            ElementTree.SubElement(root, "DetailLevel").text = "ReturnAll"
+            for selector in (
+                "ItemArray.Item.ItemID",
+                "ItemArray.Item.Site",
+                "ItemArray.Item.SKU",
+                "ItemArray.Item.Title",
+                "ItemArray.Item.Description",
+                "ItemArray.Item.PrimaryCategory.CategoryID",
+                "ItemArray.Item.PrimaryCategory.CategoryName",
+                "ItemArray.Item.PictureDetails.GalleryURL",
+                "ItemArray.Item.PictureDetails.PictureURL",
+                "ItemArray.Item.ItemSpecifics.NameValueList.Name",
+                "ItemArray.Item.ItemSpecifics.NameValueList.Value",
+                "ItemArray.Item.SellerProfiles.SellerPaymentProfile.PaymentProfileID",
+                "ItemArray.Item.SellerProfiles.SellerShippingProfile.ShippingProfileID",
+                "ItemArray.Item.SellerProfiles.SellerReturnProfile.ReturnProfileID",
+                "ItemArray.Item.ListingDetails.StartTime",
+                "PaginationResult",
+            ):
+                ElementTree.SubElement(root, "OutputSelector").text = selector
+            ElementTree.SubElement(root, "EndTimeFrom").text = _ebay_time(now)
+            ElementTree.SubElement(root, "EndTimeTo").text = _ebay_time(now + timedelta(days=120))
+            pagination = ElementTree.SubElement(root, "Pagination")
+            ElementTree.SubElement(pagination, "EntriesPerPage").text = str(entries_per_page)
+            ElementTree.SubElement(pagination, "PageNumber").text = str(page_number)
+            response_root = self._call_trading(
+                "GetSellerList",
+                ElementTree.tostring(root, encoding="utf-8", xml_declaration=True),
+            )
+            ack = _node_text(response_root, "Ack")
+            if ack not in {"Success", "Warning"}:
+                raise EbayApiError(
+                    "; ".join(_error_messages(response_root))
+                    or f"eBay returned Ack={ack or 'missing'}"
+                )
+            pagination_result = response_root.find(f"{{{XML_NAMESPACE}}}PaginationResult")
+            total_pages = _positive_int(
+                _child_text(pagination_result, "TotalNumberOfPages"), default=1
+            )
+            item_array = response_root.find(f"{{{XML_NAMESPACE}}}ItemArray")
+            if item_array is not None:
+                for item in item_array.findall(f"{{{XML_NAMESPACE}}}Item"):
+                    if _child_text(item, "ItemID"):
+                        contents.append(_listing_content_from_item(item))
+            page_number += 1
+        return tuple(contents)
 
     def revise_fixed_price_content(
         self,
@@ -1075,6 +1118,33 @@ def _marketplace_from_routing_sku(sku: str) -> str:
 def _listing_image_url(item) -> str:
     urls = _listing_image_urls(item)
     return urls[0] if urls else ""
+
+
+def _listing_content_from_item(item, *, fallback_item_id: str = "") -> EbayListingContent:
+    description_html = _child_text(item, "Description")
+    category = item.find(f"{{{XML_NAMESPACE}}}PrimaryCategory")
+    return EbayListingContent(
+        item_id=_child_text(item, "ItemID") or fallback_item_id,
+        title=_child_text(item, "Title"),
+        description_html=description_html,
+        description_text=_plain_listing_text(description_html),
+        category_id=_child_text(category, "CategoryID"),
+        category_name=_child_text(category, "CategoryName"),
+        sku=_child_text(item, "SKU"),
+        images=_listing_image_urls(item),
+        aspects=_item_specifics(item),
+        payment_policy_id=_seller_profile_id(
+            item, "SellerPaymentProfile", "PaymentProfileID"
+        ),
+        fulfillment_policy_id=_seller_profile_id(
+            item, "SellerShippingProfile", "ShippingProfileID"
+        ),
+        return_policy_id=_seller_profile_id(
+            item, "SellerReturnProfile", "ReturnProfileID"
+        ),
+        start_time=_nested_child_text(item, "ListingDetails", "StartTime"),
+        marketplace_id=_marketplace_from_site(_child_text(item, "Site")),
+    )
 
 
 def _listing_image_urls(item) -> tuple[str, ...]:

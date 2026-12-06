@@ -382,6 +382,39 @@ def test_get_active_listings_reads_all_pages_and_marketplaces():
     ).text == "2"
 
 
+def test_get_active_listing_contents_reads_detailed_content_in_bounded_pages():
+    payload = ElementTree.fromstring(active_listings_response([{
+        "ItemID": "111", "SKU": "sku-de", "Site": "Germany",
+        "Title": "German item", "Description": "<p>Detailed HTML</p>",
+        "PrimaryCategory": ("123", "Pumpen"),
+        "PictureURLs": ("https://i.ebayimg.com/image.jpg",),
+    }]))
+    item = payload.find(f".//{{{NS}}}Item")
+    specifics = ElementTree.SubElement(item, f"{{{NS}}}ItemSpecifics")
+    name_value = ElementTree.SubElement(specifics, f"{{{NS}}}NameValueList")
+    ElementTree.SubElement(name_value, f"{{{NS}}}Name").text = "Brand"
+    ElementTree.SubElement(name_value, f"{{{NS}}}Value").text = "VEVOR"
+    client = EbayClient(
+        EbayConfig(site_id=71, access_token="token"),
+        session=FakeSession([FakeResponse(ElementTree.tostring(payload, encoding="utf-8"))]),
+    )
+
+    contents = client.get_active_listing_contents(entries_per_page=25)
+
+    assert len(contents) == 1
+    assert contents[0].item_id == "111"
+    assert contents[0].marketplace_id == "EBAY_DE"
+    assert contents[0].description_html == "<p>Detailed HTML</p>"
+    assert contents[0].description_text == "Detailed HTML"
+    assert contents[0].aspects == (("Brand", "VEVOR"),)
+    request = ElementTree.fromstring(client.session.calls[0][1]["data"])
+    assert request.find(f"{{{NS}}}Pagination/{{{NS}}}EntriesPerPage").text == "25"
+    selectors = [node.text for node in request.findall(f"{{{NS}}}OutputSelector")]
+    assert "ItemArray.Item.Description" in selectors
+    assert "ItemArray.Item.ItemSpecifics.NameValueList.Name" in selectors
+    assert "ItemArray.Item.ItemSpecifics.NameValueList.Value" in selectors
+
+
 def test_get_my_ebay_active_listings_matches_seller_hub_and_reads_routing_marketplace():
     session = FakeSession([
         FakeResponse(my_ebay_active_response([

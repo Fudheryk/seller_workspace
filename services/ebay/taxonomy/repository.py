@@ -375,6 +375,34 @@ class TaxonomyRepository:
             for category in categories:
                 self._upsert_category(conn, marketplace_id, tree_version, category, cached_at)
 
+    def replace_complete_tree_categories(
+        self,
+        marketplace_id: str,
+        tree_version: str,
+        categories: tuple[TaxonomyCategoryRecord, ...],
+        cached_at: int,
+    ) -> None:
+        """Atomically replace a complete tree, removing partial-cache remnants."""
+
+        if not categories or sum(category.level == 0 for category in categories) != 1:
+            raise ListingContractError("a complete Taxonomy tree must contain exactly one level-0 root")
+        with connect_database(self.database) as conn:
+            conn.execute(
+                "DELETE FROM ebayTaxonomyCategories WHERE marketplaceId=? AND categoryTreeVersion=?",
+                (marketplace_id, tree_version),
+            )
+            for category in categories:
+                self._upsert_category(conn, marketplace_id, tree_version, category, cached_at)
+
+    def has_complete_tree(self, marketplace_id: str, tree_version: str) -> bool:
+        with connect_database(self.database) as conn:
+            row = conn.execute(
+                """SELECT COUNT(*) FROM ebayTaxonomyCategories
+                    WHERE marketplaceId=? AND categoryTreeVersion=? AND level=0""",
+                (marketplace_id, tree_version),
+            ).fetchone()
+        return bool(row and int(row[0]) == 1)
+
     def invalidate_categories(
         self,
         marketplace_id: str,
@@ -598,6 +626,25 @@ class TaxonomyRepository:
         by_id = {str(row[0]): self._candidate_from_row(row) for row in rows}
         return tuple(by_id[category_id] for category_id in category_ids if category_id in by_id)
 
+    def list_leaf_categories(
+        self,
+        marketplace_id: str,
+        tree_version: str,
+    ) -> tuple[CategoryCandidate, ...]:
+        """Return the complete local leaf corpus for deterministic retrieval."""
+
+        with connect_database(self.database) as conn:
+            rows = conn.execute(
+                """
+                SELECT categoryId, name, pathJson, leaf
+                FROM ebayTaxonomyCategories
+                WHERE marketplaceId = ? AND categoryTreeVersion = ? AND leaf = 1
+                ORDER BY categoryId
+                """,
+                (marketplace_id, tree_version),
+            ).fetchall()
+        return tuple(self._candidate_from_row(row) for row in rows)
+
     @staticmethod
     def _upsert_category(conn, marketplace_id, tree_version, category, cached_at) -> None:
         conn.execute(
@@ -607,11 +654,23 @@ class TaxonomyRepository:
                 name, pathJson, level, leaf, confirmed, cachedAt
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
             ON CONFLICT(marketplaceId, categoryId, categoryTreeVersion) DO UPDATE SET
-                parentCategoryId = excluded.parentCategoryId,
+                parentCategoryId = CASE
+                    WHEN json_array_length(excluded.pathJson) >
+                         json_array_length(ebayTaxonomyCategories.pathJson)
+                    THEN excluded.parentCategoryId
+                    ELSE ebayTaxonomyCategories.parentCategoryId END,
                 name = excluded.name,
-                pathJson = excluded.pathJson,
-                level = excluded.level,
-                leaf = excluded.leaf,
+                pathJson = CASE
+                    WHEN json_array_length(excluded.pathJson) >
+                         json_array_length(ebayTaxonomyCategories.pathJson)
+                    THEN excluded.pathJson
+                    ELSE ebayTaxonomyCategories.pathJson END,
+                level = MAX(ebayTaxonomyCategories.level, excluded.level),
+                leaf = CASE
+                    WHEN json_array_length(excluded.pathJson) >
+                         json_array_length(ebayTaxonomyCategories.pathJson)
+                    THEN excluded.leaf
+                    ELSE ebayTaxonomyCategories.leaf END,
                 confirmed = 1,
                 cachedAt = excluded.cachedAt
             """,
