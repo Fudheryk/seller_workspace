@@ -50,6 +50,19 @@ const pauseBulkRegenerateButton = document.querySelector("#pauseBulkRegenerate")
 const resumeBulkRegenerateButton = document.querySelector("#resumeBulkRegenerate");
 const bulkRegeneratePreview = document.querySelector("#bulkRegeneratePreview");
 const listingRegenerationDetails = document.querySelector("#listingRegeneration");
+const listingOptimizationDetailsPanel = document.querySelector("#listingOptimization");
+const optimizationCategoriesPerLot = document.querySelector("#optimizationCategoriesPerLot");
+const optimizationListingsPerPrompt = document.querySelector("#optimizationListingsPerPrompt");
+const startListingOptimizationButton = document.querySelector("#startListingOptimization");
+const refreshListingOptimizationButton = document.querySelector("#refreshListingOptimization");
+const pauseListingOptimizationButton = document.querySelector("#pauseListingOptimization");
+const listingOptimizationProgress = document.querySelector("#listingOptimizationProgress");
+const listingOptimizationDetails = document.querySelector("#listingOptimizationDetails");
+const listingOptimizationReview = document.querySelector("#listingOptimizationReview");
+const loadListingOptimizationReviewButton = document.querySelector("#loadListingOptimizationReview");
+const approveListingOptimizationButton = document.querySelector("#approveListingOptimization");
+const rejectListingOptimizationButton = document.querySelector("#rejectListingOptimization");
+const listingOptimizationProposals = document.querySelector("#listingOptimizationProposals");
 const statusOutput = document.querySelector("#status");
 const supportedProvidersOutput = document.querySelector("#supportedProviders");
 const assistantWorkflow = document.querySelector("#assistantWorkflow");
@@ -107,6 +120,7 @@ let workflow = null;
 let associationPreview = null;
 let associationTrackingEbayId = null;
 let associationStatusTimer = null;
+let listingOptimizationState = null;
 let preferredMarketplaceId = "EBAY_FR";
 let marketplaceRequestSequence = 0;
 let chatgptJob = null;
@@ -192,6 +206,342 @@ const CHATGPT_JOB_LABELS = {
 function showStatus(message, kind = "info") {
   statusOutput.textContent = message;
   statusOutput.dataset.kind = kind;
+}
+
+const OPTIMIZATION_PHASE_LABELS = {
+  syncing: "Synchronisation des annonces depuis eBay…",
+  claiming: "Recherche du prochain paquet…",
+  category: "Analyse des titres et catégories dans ChatGPT…",
+  aspects: "Chargement puis analyse des champs de la catégorie retenue…",
+  submitting: "Validation et enregistrement des propositions…",
+  waiting_workers: "Les paquets restants sont actuellement traités par d’autres extensions.",
+  paused: "Campagne mise en pause sur cette extension.",
+  review: "Analyse terminée : propositions en attente de relecture.",
+  error: "Traitement interrompu.",
+};
+
+function renderListingOptimization() {
+  if (!listingOptimizationProgress || !listingOptimizationDetails) return;
+  const state = listingOptimizationState || {};
+  const campaign = state.campaign || {};
+  const phase = OPTIMIZATION_PHASE_LABELS[state.phase] || "Aucune campagne chargée.";
+  const progress = Number(campaign.progressPercent);
+  const progressText = Number.isFinite(progress) ? ` · ${progress.toFixed(1)} %` : "";
+  listingOptimizationProgress.textContent = state.error
+    ? `${phase} ${state.error}`
+    : `${phase}${progressText}`;
+  listingOptimizationProgress.dataset.kind = state.error ? "error" : "info";
+  listingOptimizationDetails.replaceChildren();
+  const rows = [];
+  if (campaign.id) rows.push(`Campagne #${campaign.id} · Shop #${campaign.shopId}`);
+  if (campaign.totalListings != null) {
+    rows.push(
+      `${campaign.totalListings} annonce(s) · ${campaign.totalCategories} catégorie(s) · ` +
+      `${campaign.reviewedPromptBatches || 0}/${campaign.totalPromptBatches || 0} paquet(s) relu(s)`,
+    );
+  }
+  if (campaign.selectionStats) {
+    const stats = campaign.selectionStats;
+    rows.push(
+      `Périmètre ${campaign.mode || "full"} : ${stats.NEW || 0} nouveau(x), ` +
+      `${stats.CHANGED || 0} modifié(s), ${stats.RETRYABLE || 0} à reprendre, ` +
+      `${stats.STALE || 0} périmé(s)` +
+      (stats.STALE_DEFERRED ? `, ${stats.STALE_DEFERRED} différé(s)` : "") +
+      (stats.BLOCKED ? `, ${stats.BLOCKED} bloqué(s)` : ""),
+    );
+  }
+  if (state.currentBatch) {
+    rows.push(
+      `${state.currentBatch.marketplaceId} · catégorie ${state.currentBatch.categoryId} · ` +
+      `lot ${state.currentBatch.macroLot}, paquet ${state.currentBatch.chunkOrdinal} · ` +
+      `${state.currentBatch.items?.length || 0} annonce(s)`,
+    );
+  }
+  if (state.modelName || campaign.modelName) {
+    rows.push(`Agent : ${state.modelName || campaign.modelName}`);
+  }
+  if (campaign.auditInteractionCounts) {
+    const audit = campaign.auditInteractionCounts;
+    rows.push(
+      `Audit GPT : ${audit.succeeded || 0} interaction(s) complète(s), ` +
+      `${audit.error || 0} en erreur, ${audit.running || 0} en cours`,
+    );
+  }
+  for (const value of rows) {
+    const item = document.createElement("li");
+    item.textContent = value;
+    listingOptimizationDetails.append(item);
+  }
+  if (startListingOptimizationButton) {
+    startListingOptimizationButton.disabled = Boolean(state.running);
+    startListingOptimizationButton.textContent = campaign.id
+      ? "Reprendre / rejoindre"
+      : "Démarrer / rejoindre";
+  }
+  if (pauseListingOptimizationButton) {
+    pauseListingOptimizationButton.hidden = !state.running;
+  }
+  if (listingOptimizationReview) {
+    listingOptimizationReview.hidden = !campaign.id || campaign.status !== "review";
+  }
+}
+
+function selectedOptimizationProposalIds() {
+  return [...(listingOptimizationProposals?.querySelectorAll("input[type=checkbox]:checked") || [])]
+    .map((input) => input.value);
+}
+
+function updateOptimizationReviewButtons() {
+  const disabled = selectedOptimizationProposalIds().length === 0;
+  if (approveListingOptimizationButton) approveListingOptimizationButton.disabled = disabled;
+  if (rejectListingOptimizationButton) rejectListingOptimizationButton.disabled = disabled;
+}
+
+function renderOptimizationProposals(items) {
+  if (!listingOptimizationProposals) return;
+  listingOptimizationProposals.replaceChildren();
+  for (const proposal of items) {
+    const changes = proposal.changes || {};
+    const validation = proposal.validation || {};
+    const row = document.createElement("label");
+    row.className = "association-card";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.value = proposal.ebayId;
+    checkbox.disabled = Array.isArray(validation.blockingErrors) && validation.blockingErrors.length > 0;
+    checkbox.addEventListener("change", updateOptimizationReviewButtons);
+    const text = document.createElement("span");
+    const parts = [
+      `${proposal.marketplaceId} · ${proposal.ebayId}`,
+      changes.title ? `Titre : ${proposal.source.title} → ${changes.title}` : "Titre conservé",
+      changes.categoryId
+        ? `Catégorie : ${proposal.source.categoryId} → ${changes.categoryId}`
+        : "Catégorie conservée",
+      changes.aspects ? `${Object.keys(changes.aspects).length} champ(s) modifié(s)` : "Champs conservés",
+    ];
+    if (checkbox.disabled) {
+      parts.push(`Bloqué : ${(validation.blockingErrors || []).join(", ")}`);
+    }
+    text.textContent = parts.join("\n");
+    row.append(checkbox, text);
+    listingOptimizationProposals.append(row);
+  }
+  updateOptimizationReviewButtons();
+}
+
+async function loadOptimizationProposals() {
+  const credentials = marketplaceCredentials();
+  const campaignId = listingOptimizationState?.campaign?.id;
+  if (!credentials || !campaignId) throw new Error("Aucune campagne à relire.");
+  const response = await fetch(
+    `${credentials.serverUrl}/api/ebay/listing-optimization-campaigns/${campaignId}` +
+      `/proposals?shopId=${credentials.shopId}&status=proposed&limit=500`,
+    { headers: { Authorization: `Bearer ${credentials.shopToken}` } },
+  );
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload.ok === false) {
+    throw new Error(payload.error || `Erreur serveur HTTP ${response.status}`);
+  }
+  renderOptimizationProposals(payload.review?.items || []);
+}
+
+async function reviewOptimizationSelection(action) {
+  const credentials = marketplaceCredentials();
+  const campaignId = listingOptimizationState?.campaign?.id;
+  const ebayIds = selectedOptimizationProposalIds();
+  if (!credentials || !campaignId || !ebayIds.length) return;
+  const response = await fetch(
+    `${credentials.serverUrl}/api/ebay/listing-optimization-campaigns/${campaignId}/${action}`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${credentials.shopToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ shopId: credentials.shopId, ebayIds }),
+    },
+  );
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload.ok === false) {
+    throw new Error(payload.error || `Erreur serveur HTTP ${response.status}`);
+  }
+  listingOptimizationState = {
+    ...(listingOptimizationState || {}),
+    campaign: payload.campaign,
+  };
+  await chrome.storage.local.set({ listingOptimizationState });
+  await loadOptimizationProposals();
+  renderListingOptimization();
+}
+
+async function loadListingOptimizationState() {
+  const stored = await chrome.storage.local.get([
+    "listingOptimizationState",
+    "listingOptimizationSettings",
+  ]);
+  listingOptimizationState = stored.listingOptimizationState || null;
+  const settings = stored.listingOptimizationSettings || {};
+  if (optimizationCategoriesPerLot) {
+    optimizationCategoriesPerLot.value = String(Number(settings.categoriesPerLot) || 10);
+  }
+  if (optimizationListingsPerPrompt) {
+    optimizationListingsPerPrompt.value = String(Number(settings.listingsPerPrompt) || 10);
+  }
+  if (listingOptimizationState?.running) {
+    const runtimeState = await chrome.runtime.sendMessage({
+      type: "GET_LISTING_OPTIMIZATION_RUN_STATE",
+    }).catch(() => null);
+    if (runtimeState?.ok && !runtimeState.active) {
+      listingOptimizationState = {
+        ...listingOptimizationState,
+        running: false,
+        paused: true,
+        phase: "error",
+        error: "Le processus précédent a été interrompu. Vous pouvez le relancer.",
+      };
+      await chrome.storage.local.set({ listingOptimizationState });
+    }
+  }
+  renderListingOptimization();
+}
+
+async function refreshListingOptimization() {
+  const credentials = marketplaceCredentials();
+  if (!credentials) return;
+  const response = await fetch(
+    `${credentials.serverUrl}/api/ebay/listing-optimization-campaign?shopId=${credentials.shopId}`,
+    { headers: { Authorization: `Bearer ${credentials.shopToken}` } },
+  );
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || `Erreur serveur HTTP ${response.status}`);
+  const runtimeState = await chrome.runtime.sendMessage({
+    type: "GET_LISTING_OPTIMIZATION_RUN_STATE",
+  }).catch(() => null);
+  const active = Boolean(runtimeState?.ok && runtimeState.active);
+  const campaign = payload.campaign || null;
+  const wasRunning = Boolean(listingOptimizationState?.running);
+  listingOptimizationState = {
+    ...(listingOptimizationState || {}),
+    campaign,
+    running: active,
+    ...(!active && wasRunning
+      ? {
+          paused: true,
+          phase: "error",
+          error: campaign
+            ? "Le worker précédent a été interrompu. Cliquez sur Reprendre / rejoindre."
+            : "Le démarrage précédent a échoué. Cliquez sur Démarrer / rejoindre.",
+        }
+      : {}),
+  };
+  await chrome.storage.local.set({ listingOptimizationState });
+  renderListingOptimization();
+}
+
+async function startListingOptimization() {
+  const credentials = marketplaceCredentials();
+  if (!credentials) throw new Error("Connectez d’abord le shop.");
+  const modelName = aiAssistant?.value === "chatgpt_pro"
+    ? "ChatGPT Pro (modèle non exposé)"
+    : "ChatGPT Free (modèle non exposé)";
+  const categoriesPerLot = Math.max(1, Math.min(25, Number(optimizationCategoriesPerLot?.value) || 10));
+  const listingsPerPrompt = Math.max(1, Math.min(20, Number(optimizationListingsPerPrompt?.value) || 10));
+  await chrome.storage.local.set({
+    listingOptimizationSettings: { categoriesPerLot, listingsPerPrompt },
+  });
+  listingOptimizationState = {
+    ...(listingOptimizationState || {}),
+    running: true,
+    paused: false,
+    phase: "syncing",
+    error: null,
+  };
+  await chrome.storage.local.set({ listingOptimizationState });
+  renderListingOptimization();
+  try {
+    // Keep the potentially long eBay synchronization attached to the side panel.
+    // A Manifest V3 service worker may be evicted while this request is pending.
+    const startResponse = await fetch(
+      `${credentials.serverUrl}/api/ebay/listing-optimization-campaign/start`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${credentials.shopToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          shopId: credentials.shopId,
+          modelName,
+          categoriesPerLot,
+          listingsPerPrompt,
+        }),
+      },
+    );
+    const started = await startResponse.json().catch(() => ({}));
+    if (!startResponse.ok || started.ok === false) {
+      throw new Error(started.error || `Erreur serveur HTTP ${startResponse.status}`);
+    }
+    if (!started.campaign && (started.catalogUpToDate || started.catalogBlocked)) {
+      listingOptimizationState = {
+        ...(listingOptimizationState || {}),
+        running: false,
+        paused: false,
+        phase: "review",
+        error: null,
+        campaign: null,
+        plan: started.plan || null,
+        synchronization: started.synchronization || null,
+      };
+      await chrome.storage.local.set({ listingOptimizationState });
+      renderListingOptimization();
+      showStatus(
+        started.catalogUpToDate
+          ? "Catalogue à jour : aucune annonce à analyser."
+          : `${started.plan?.blockedCount || 0} annonce(s) bloquée(s), aucune relance utile avec cette version.`,
+        started.catalogUpToDate ? "success" : "error",
+      );
+      return;
+    }
+    if (!started.campaign?.id) {
+      throw new Error("Le serveur n’a retourné ni campagne ni état de catalogue à jour.");
+    }
+    listingOptimizationState = {
+      ...(listingOptimizationState || {}),
+      campaignId: started.campaign.id,
+      campaign: started.campaign,
+      phase: "claiming",
+      synchronization: started.synchronization || null,
+    };
+    await chrome.storage.local.set({ listingOptimizationState });
+    renderListingOptimization();
+    const response = await chrome.runtime.sendMessage({
+      type: "RUN_LISTING_OPTIMIZATION_CAMPAIGN",
+      options: {
+        categoriesPerLot,
+        listingsPerPrompt,
+        campaignId: started.campaign.id,
+      },
+    });
+    if (!response?.ok) throw new Error(response?.error || "Démarrage impossible.");
+  } catch (error) {
+    listingOptimizationState = {
+      ...(listingOptimizationState || {}),
+      running: false,
+      paused: true,
+      phase: "error",
+      error: error instanceof Error ? error.message : String(error),
+    };
+    await chrome.storage.local.set({ listingOptimizationState });
+    renderListingOptimization();
+    throw error;
+  }
+}
+
+async function pauseListingOptimization() {
+  const response = await chrome.runtime.sendMessage({
+    type: "PAUSE_LISTING_OPTIMIZATION_CAMPAIGN",
+  });
+  if (!response?.ok) throw new Error(response?.error || "Pause impossible.");
 }
 
 async function persistPublicationOption(values) {
@@ -3971,6 +4321,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (changes.captureQueue) {
     applyStoredCaptureQueue(changes.captureQueue.newValue);
   }
+  if (changes.listingOptimizationState) {
+    listingOptimizationState = changes.listingOptimizationState.newValue || null;
+    renderListingOptimization();
+  }
   if (changes.chatgptDomTelemetry && downloadDomDiagnosticButton) {
     downloadDomDiagnosticButton.hidden = !changes.chatgptDomTelemetry.newValue?.events?.length;
   }
@@ -5845,6 +6199,36 @@ if (startBulkRegenerateButton) {
     startBulkRegeneration().catch((error) => showStatus(error.message, "error"));
   });
 }
+if (startListingOptimizationButton) {
+  startListingOptimizationButton.addEventListener("click", () => {
+    startListingOptimization().catch((error) => showStatus(error.message, "error"));
+  });
+}
+if (refreshListingOptimizationButton) {
+  refreshListingOptimizationButton.addEventListener("click", () => {
+    refreshListingOptimization().catch((error) => showStatus(error.message, "error"));
+  });
+}
+if (pauseListingOptimizationButton) {
+  pauseListingOptimizationButton.addEventListener("click", () => {
+    pauseListingOptimization().catch((error) => showStatus(error.message, "error"));
+  });
+}
+if (loadListingOptimizationReviewButton) {
+  loadListingOptimizationReviewButton.addEventListener("click", () => {
+    loadOptimizationProposals().catch((error) => showStatus(error.message, "error"));
+  });
+}
+if (approveListingOptimizationButton) {
+  approveListingOptimizationButton.addEventListener("click", () => {
+    reviewOptimizationSelection("approve").catch((error) => showStatus(error.message, "error"));
+  });
+}
+if (rejectListingOptimizationButton) {
+  rejectListingOptimizationButton.addEventListener("click", () => {
+    reviewOptimizationSelection("reject").catch((error) => showStatus(error.message, "error"));
+  });
+}
 if (startDomDiagnosticButton) {
   startDomDiagnosticButton.addEventListener("click", () => {
     startDomDiagnostic().catch((error) => showStatus(error.message, "error"));
@@ -6005,7 +6389,13 @@ for (const input of [
     persistRegenerationOptions().catch((error) => showStatus(error.message, "error"));
   });
 }
-Promise.all([loadSettings(), loadSourceProviders(), loadWorkflow(), loadCaptureQueue()])
+Promise.all([
+  loadSettings(),
+  loadSourceProviders(),
+  loadWorkflow(),
+  loadCaptureQueue(),
+  loadListingOptimizationState(),
+])
   .then(async () => {
     renderSession();
     if (!isShopConnected()) return;
@@ -6017,6 +6407,7 @@ Promise.all([loadSettings(), loadSourceProviders(), loadWorkflow(), loadCaptureQ
       refreshSellerMarketplaces(),
       refreshShopOverview(),
       refreshKnownShopSourceKeys({ force: true }),
+      refreshListingOptimization(),
     ]);
     await refreshPersistedPublicationStatus();
     await prefillProductTypeFromPage();

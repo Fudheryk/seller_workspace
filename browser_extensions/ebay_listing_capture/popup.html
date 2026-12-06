@@ -211,6 +211,51 @@
             <ol id="bulkRegeneratePreview" class="bulk-capture-list"></ol>
           </details>
 
+          <details id="listingOptimization">
+            <summary>Auditer et optimiser les annonces eBay</summary>
+            <p class="intro">
+              Synchronise les annonces du shop depuis eBay puis les analyse par
+              paquets homogènes : une seule marketplace et une seule catégorie
+              par prompt. Seuls le titre, la catégorie et ses champs peuvent être
+              proposés. La description, les images, le prix et le stock restent
+              strictement inchangés.
+            </p>
+            <label for="optimizationCategoriesPerLot">Catégories par macro-lot</label>
+            <input id="optimizationCategoriesPerLot" type="number" min="1" max="25" value="10">
+            <label for="optimizationListingsPerPrompt">Annonces par prompt</label>
+            <input id="optimizationListingsPerPrompt" type="number" min="1" max="20" value="10">
+            <p class="intro">
+              Agent utilisé : le compte ChatGPT sélectionné dans Capture.
+              Deux passages sont effectués : titre/catégorie, puis champs de la
+              catégorie retenue. L’analyse produit des propositions et ne publie rien.
+            </p>
+            <div class="actions">
+              <button id="startListingOptimization" type="button">Démarrer / rejoindre</button>
+              <button id="refreshListingOptimization" class="secondary" type="button">Actualiser</button>
+              <button id="pauseListingOptimization" class="secondary" type="button" hidden>Mettre en pause</button>
+            </div>
+            <p id="listingOptimizationProgress" class="progress-line"></p>
+            <ol id="listingOptimizationDetails" class="bulk-capture-list"></ol>
+            <div id="listingOptimizationReview" hidden>
+              <p class="intro">
+                Relecture humaine : seules les lignes cochées seront approuvées.
+                L’approbation n’écrit pas encore sur eBay ; la publication reste une étape séparée.
+              </p>
+              <div class="actions">
+                <button id="loadListingOptimizationReview" class="secondary" type="button">
+                  Charger les propositions
+                </button>
+                <button id="approveListingOptimization" type="button" disabled>
+                  Approuver la sélection
+                </button>
+                <button id="rejectListingOptimization" class="secondary" type="button" disabled>
+                  Rejeter la sélection
+                </button>
+              </div>
+              <div id="listingOptimizationProposals" class="product-list"></div>
+            </div>
+          </details>
+
         <section id="shopOverview" hidden>
           <h2>Import Seller Hub</h2>
           <p id="shopMode" class="intro"></p>

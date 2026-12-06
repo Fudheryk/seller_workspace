@@ -65,7 +65,7 @@ def test_extension_automates_chatgpt_json_for_category_and_listing_fields():
     assert "clearListing: categoryOverride && !listingOverride" in popup
     assert "if (activelyEditing) return;" in popup
 
-    assert '"version": "0.13.175"' in manifest
+    assert '"version": "0.13.186"' in manifest
     assert "awaitingRegenerationHumanReview" in popup
     assert "Aucune modification eBay ne sera appliquée" in popup
     assert '"service_worker": "background.js"' in manifest
@@ -218,6 +218,10 @@ def test_extension_automates_chatgpt_json_for_category_and_listing_fields():
     assert 'form button[type="submit"]' in page
     assert 'new KeyboardEvent("keydown"' in page
     assert 'code: "prompt_not_accepted"' in page
+    assert "async function submitPromptReliably" in page
+    assert 'await report(port, "prompt_submit_retry"' in page
+    assert "await submitPromptReliably(port, webPrompt);" in page
+    assert 'error: "campaign paused before analysis"' in background
     assert "promptLooksInserted" in page
     assert "contenteditable='true'" in page
     assert "typeof globalThis.w3lineStartChatgptJob === \"function\") return" in page
@@ -428,6 +432,73 @@ def test_chatgpt_json_extraction_handles_an_empty_conversation_at_startup():
         text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_optimization_job_uses_existing_same_contract_response_as_baseline():
+    page = (EXTENSION / "chatgpt_page.js").read_text(encoding="utf-8")
+
+    assert 'const previousRaw = extractBestJson("", currentJobKind)?.raw' in page
+    assert "|| lastAssistantExtraction()?.raw" in page
+
+
+def test_optimization_aspects_contract_accepts_empty_or_title_only_changes():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required for the extension runtime regression test")
+    source = (EXTENSION / "chatgpt_page.js").read_text(encoding="utf-8")
+    prefix, marker, suffix = source.rpartition("})();")
+    assert marker
+    instrumented = (
+        "globalThis.document = {querySelectorAll: () => [], querySelector: () => null};\n"
+        + prefix
+        + "const item = (id, changes) => ({ebayId:id, changes});\n"
+        + "globalThis.__valid = jsonMatchesJobKind({items:["
+          "item('1', {}), item('2', {title:'Titre'}), "
+          "item('3', {aspects:{Produktart:['Kettenzug']}})]}, 'optimization_aspects');\n"
+        + "globalThis.__invalid = jsonMatchesJobKind({items:["
+          "item('1', {aspects:[]})]}, 'optimization_aspects');\n"
+        + marker
+        + suffix
+        + "\nif (!globalThis.__valid || globalThis.__invalid) process.exit(2);\n"
+    )
+    result = subprocess.run(
+        [node, "-e", instrumented], check=False, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+    assert "OPTIMIZATION_ASPECTS_REPAIR_PROMPT" in source
+    assert "changes peut rester vide" in source
+
+
+def test_optimization_merge_preserves_first_pass_and_adds_only_second_pass_aspects():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required for the extension runtime regression test")
+    background = (EXTENSION / "background.js").read_text(encoding="utf-8")
+    function_source = "function mergeOptimizationPasses" + background.split(
+        "function mergeOptimizationPasses", 1,
+    )[1].split("function optimizationCoverageRepairPrompt", 1)[0]
+    script = function_source + """
+const first = {items:[
+  {ebayId:'1', changes:{title:'Titre retenu', categoryId:'123'}},
+  {ebayId:'2', changes:{}}
+]};
+const second = {items:[
+  {ebayId:'1', changes:{aspects:{Produktart:['Kettenzug']}}},
+  {ebayId:'2', changes:{}}
+]};
+const merged = mergeOptimizationPasses(first, second);
+if (JSON.stringify(merged.items[0].changes) !== JSON.stringify({
+  title:'Titre retenu', categoryId:'123', aspects:{Produktart:['Kettenzug']}
+})) process.exit(2);
+if (Object.keys(merged.items[1].changes).length !== 0) process.exit(3);
+"""
+    result = subprocess.run(
+        [node, "-e", script], check=False, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "const mergedProposal = mergeOptimizationPasses(firstPass.json, secondPass.json);" in background
+    assert "proposals: mergedProposal.items" in background
 
 
 def test_chatgpt_title_job_accepts_only_the_minimal_title_contract():

@@ -17,6 +17,7 @@ const STEP_AUTO_RETRY_LIMIT = 3;
 const ASSISTANT_REQUEST_TIMEOUT_MS = 240000;
 const STEP_RETRY_DEBUG_DELAY_MS = 5000;
 const LLM_RESPONSE_ATTEMPT_LIMIT = 6;
+const OPTIMIZATION_COVERAGE_RETRY_LIMIT = 4;
 const TERMINAL_STATUSES = new Set(["done", "error", "needs_login"]);
 const RETRIEVAL_TIMEOUT_ERROR = "JSON ChatGPT invalide.";
 const RETRIEVAL_SAFETY_MS =
@@ -219,9 +220,10 @@ function parseStoredJson(text, label) {
   }
 }
 
-function handleChatgptJobMessage(message, finish) {
+function handleChatgptJobMessage(message, finish, onProgress = null) {
   if (message?.type === "progress") {
     setJob({ status: message.status }).catch(() => {});
+    if (typeof onProgress === "function") onProgress(message);
     return;
   }
   if (message?.type === "done") {
@@ -236,7 +238,7 @@ function handleChatgptJobMessage(message, finish) {
   }
 }
 
-function waitForPortResult(tabId, { onDisconnect } = {}) {
+function waitForPortResult(tabId, { onDisconnect, onProgress } = {}) {
   let settled = false;
   let onConnect;
   let onRuntimeMessage;
@@ -322,7 +324,7 @@ function waitForPortResult(tabId, { onDisconnect } = {}) {
           armSubmissionTimer();
         }
       }
-      handleChatgptJobMessage(message, finish);
+      handleChatgptJobMessage(message, finish, onProgress);
     };
 
     onConnect = (port) => {
@@ -604,6 +606,7 @@ async function startChatgptJobOnce({
   closeWhenDone = false,
   restoreTabId = null,
   imageUrl = "",
+  onProgress = null,
 }) {
   if (!prompt || !String(prompt).trim()) {
     throw new Error("Le prompt ChatGPT est vide.");
@@ -675,6 +678,7 @@ async function startChatgptJobOnce({
   await focusTab(tab.id);
   let portWait;
   portWait = waitForPortResult(tab.id, {
+    onProgress,
     onDisconnect() {
       if (!portWait.isSettled()) injectChatgptResume(tab.id);
     },
@@ -1897,7 +1901,438 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 
+let listingOptimizationRun = null;
+
+async function optimizationApi(settings, path, { method = "GET", body = null } = {}) {
+  const response = await fetch(`${settings.serverUrl}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${settings.shopToken}`,
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    ...(body ? { body: JSON.stringify({ shopId: settings.shopId, ...body }) } : {}),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload.ok === false) {
+    throw new Error(payload.error || `Erreur serveur HTTP ${response.status}`);
+  }
+  return payload;
+}
+
+async function setOptimizationState(patch) {
+  const stored = await chrome.storage.local.get("listingOptimizationState");
+  const next = {
+    ...(stored.listingOptimizationState || {}),
+    ...patch,
+    updatedAt: Date.now(),
+  };
+  await chrome.storage.local.set({ listingOptimizationState: next });
+  return next;
+}
+
+async function runAuditedOptimizationPrompt(
+  settings,
+  campaign,
+  batch,
+  workerId,
+  phase,
+  jobOptions,
+) {
+  const startedAtMs = Date.now();
+  const started = await optimizationApi(
+    settings,
+    `/api/ebay/listing-optimization-campaigns/${campaign.id}/audit-start`,
+    {
+      method: "POST",
+      body: {
+        batchId: batch.batchId,
+        leaseOwner: batch.leaseOwner,
+        workerId,
+        phase,
+        prompt: jobOptions.prompt,
+        startedAtMs,
+      },
+    },
+  );
+  const invalidAttempts = [];
+  const invalidSignatures = new Set();
+  let effectivePrompt = String(jobOptions.prompt || "");
+  const onProgress = (event) => {
+    if (event?.status === "effective_prompt" && String(event.prompt || "").trim()) {
+      effectivePrompt = String(event.prompt);
+      return;
+    }
+    if (event?.status !== "invalid_response") return;
+    const attempt = {
+      attemptNo: Number(event.attemptNo) || invalidAttempts.length + 1,
+      raw: String(event.raw || ""),
+      error: String(event.error || "JSON invalide"),
+      repairPrompt: String(event.repairPrompt || ""),
+      observedAtMs: Date.now(),
+    };
+    const signature = `${attempt.attemptNo}\u0000${attempt.raw}\u0000${attempt.error}`;
+    if (invalidSignatures.has(signature)) return;
+    invalidSignatures.add(signature);
+    invalidAttempts.push(attempt);
+  };
+  try {
+    const result = await startChatgptJob({ ...jobOptions, onProgress });
+    await optimizationApi(
+      settings,
+      `/api/ebay/listing-optimization-campaigns/${campaign.id}/audit-complete`,
+      {
+        method: "POST",
+        body: {
+          interactionId: started.interactionId,
+          effectivePrompt,
+          responseRaw: result.raw,
+          responseJson: result.json,
+          invalidAttempts,
+          completedAtMs: Date.now(),
+        },
+      },
+    );
+    return result;
+  } catch (error) {
+    await optimizationApi(
+      settings,
+      `/api/ebay/listing-optimization-campaigns/${campaign.id}/audit-complete`,
+      {
+        method: "POST",
+        body: {
+          interactionId: started.interactionId,
+          effectivePrompt,
+          responseRaw: String(error?.raw || ""),
+          responseJson: null,
+          invalidAttempts,
+          error: error instanceof Error ? error.message : String(error),
+          completedAtMs: Date.now(),
+        },
+      },
+    ).catch(() => {});
+    throw error;
+  }
+}
+
+function optimizationResponseCoverage(responseJson, batch) {
+  const expected = (batch?.items || []).map((item) => String(item?.ebayId || ""));
+  const returnedItems = Array.isArray(responseJson?.items) ? responseJson.items : [];
+  const actual = returnedItems.map((item) => String(item?.ebayId || ""));
+  const counts = new Map();
+  for (const ebayId of actual) counts.set(ebayId, (counts.get(ebayId) || 0) + 1);
+  const expectedSet = new Set(expected);
+  return {
+    expected,
+    missing: expected.filter((ebayId) => !counts.has(ebayId)),
+    duplicates: [...counts.entries()]
+      .filter(([, count]) => count > 1)
+      .map(([ebayId]) => ebayId),
+    unexpected: actual.filter((ebayId) => !expectedSet.has(ebayId)),
+    actualCount: actual.length,
+    valid: actual.length === expected.length
+      && expected.every((ebayId) => counts.get(ebayId) === 1)
+      && actual.every((ebayId) => expectedSet.has(ebayId)),
+  };
+}
+
+function mergeOptimizationPasses(preliminary, aspectsResponse) {
+  const firstItems = Array.isArray(preliminary?.items) ? preliminary.items : [];
+  const secondItems = Array.isArray(aspectsResponse?.items) ? aspectsResponse.items : [];
+  const firstById = new Map(
+    firstItems.map((item) => [String(item?.ebayId || ""), item]),
+  );
+  return {
+    ...aspectsResponse,
+    items: secondItems.map((item) => {
+      const ebayId = String(item?.ebayId || "");
+      const firstChanges = firstById.get(ebayId)?.changes;
+      const secondChanges = item?.changes;
+      if (
+        !firstChanges || typeof firstChanges !== "object" || Array.isArray(firstChanges)
+        || !secondChanges || typeof secondChanges !== "object" || Array.isArray(secondChanges)
+      ) {
+        throw new Error(`Passages ChatGPT incohérents pour l'annonce ${ebayId || "inconnue"}.`);
+      }
+      const unexpected = Object.keys(secondChanges).filter(
+        (key) => !["title", "categoryId", "aspects"].includes(key),
+      );
+      if (unexpected.length) {
+        throw new Error(
+          `Le second passage contient des champs interdits pour ${ebayId}: ${unexpected.join(", ")}.`,
+        );
+      }
+      const changes = { ...firstChanges };
+      if (Object.prototype.hasOwnProperty.call(secondChanges, "aspects")) {
+        changes.aspects = secondChanges.aspects;
+      }
+      return { ...item, ebayId, changes };
+    }),
+  };
+}
+
+function optimizationCoverageRepairPrompt(phase, coverage) {
+  const pass = phase === "category_title" ? "title/category" : "aspects";
+  return [
+    `Your previous ${pass} JSON response did not cover the claimed eBay batch exactly once.`,
+    coverage.missing.length ? `Missing ebayId: ${coverage.missing.join(", ")}.` : "",
+    coverage.duplicates.length ? `Duplicated ebayId: ${coverage.duplicates.join(", ")}.` : "",
+    coverage.unexpected.length ? `Unexpected ebayId: ${coverage.unexpected.join(", ")}.` : "",
+    "Return the complete corrected RFC 8259 JSON object only, without Markdown or commentary.",
+    "Preserve the valid decisions from your preceding response and add or correct only what is needed.",
+    "The items array must contain every following ebayId exactly once and in this exact order:",
+    JSON.stringify(coverage.expected),
+    phase === "category_title"
+      ? "Each item may change only title and categoryId; do not return aspects."
+      : "Each item may change only title, categoryId and aspects. For a changed aspect, return its complete final value array because it replaces the current value.",
+  ].filter(Boolean).join("\n");
+}
+
+async function runCoveredOptimizationPrompt(
+  settings,
+  campaign,
+  batch,
+  workerId,
+  phase,
+  jobOptions,
+) {
+  let prompt = jobOptions.prompt;
+  let reuseTabId = jobOptions.reuseTabId || null;
+  for (let attempt = 0; attempt <= OPTIMIZATION_COVERAGE_RETRY_LIMIT; attempt += 1) {
+    const result = await runAuditedOptimizationPrompt(
+      settings,
+      campaign,
+      batch,
+      workerId,
+      phase,
+      { ...jobOptions, prompt, reuseTabId, closeWhenDone: false },
+    );
+    const coverage = optimizationResponseCoverage(result.json, batch);
+    if (coverage.valid) return result;
+    if (attempt >= OPTIMIZATION_COVERAGE_RETRY_LIMIT) {
+      throw new Error(
+        `Réponse ${phase} incomplète après ${attempt + 1} tentative(s) : `
+          + `${coverage.actualCount}/${coverage.expected.length} ebayId couverts.`,
+      );
+    }
+    reuseTabId = result.tabId;
+    prompt = optimizationCoverageRepairPrompt(phase, coverage);
+    await setOptimizationState({
+      phase: `${phase}_coverage_retry`,
+      error: null,
+      coverageRetry: {
+        attempt: attempt + 1,
+        limit: OPTIMIZATION_COVERAGE_RETRY_LIMIT,
+        missing: coverage.missing,
+        duplicates: coverage.duplicates,
+        unexpected: coverage.unexpected,
+      },
+    });
+  }
+  throw new Error(`Réponse ${phase} incomplète.`);
+}
+
+async function runListingOptimizationCampaign(options = {}) {
+  if (listingOptimizationRun) return listingOptimizationRun;
+  listingOptimizationRun = (async () => {
+    const settings = await loadAssistantSettings();
+    const modelName = settings.aiAssistant === "chatgpt_pro"
+      ? "ChatGPT Pro (modèle non exposé)"
+      : "ChatGPT Free (modèle non exposé)";
+    const storedState = (await chrome.storage.local.get("listingOptimizationState"))
+      .listingOptimizationState || {};
+    const workerId = storedState.workerId || `chrome-${crypto.randomUUID()}`;
+    await setOptimizationState({
+      running: true, paused: false, phase: "syncing", error: null,
+      modelName, workerId,
+    });
+    const started = options.campaignId
+      ? await optimizationApi(
+          settings,
+          `/api/ebay/listing-optimization-campaigns/${Number(options.campaignId)}` +
+            `?shopId=${encodeURIComponent(settings.shopId)}`,
+        )
+      : await optimizationApi(
+          settings,
+          "/api/ebay/listing-optimization-campaign/start",
+          {
+            method: "POST",
+            body: {
+              modelName,
+              categoriesPerLot: Number(options.categoriesPerLot) || 10,
+              listingsPerPrompt: Number(options.listingsPerPrompt) || 10,
+            },
+          },
+        );
+    let campaign = started.campaign;
+    await setOptimizationState({
+      campaignId: campaign.id,
+      campaign,
+      phase: "claiming",
+      synchronization: started.synchronization || storedState.synchronization || null,
+    });
+    while (true) {
+      const current = (await chrome.storage.local.get("listingOptimizationState"))
+        .listingOptimizationState || {};
+      if (current.paused) {
+        await setOptimizationState({ running: false, phase: "paused" });
+        return;
+      }
+      const claimed = await optimizationApi(
+        settings,
+        `/api/ebay/listing-optimization-campaigns/${campaign.id}/claim-analysis`,
+        {
+          method: "POST",
+          body: {
+            workerId,
+            leaseSeconds: 1800,
+          },
+        },
+      );
+      const batch = claimed.batch;
+      if (!batch) {
+        const status = await optimizationApi(
+          settings,
+          `/api/ebay/listing-optimization-campaigns/${campaign.id}?shopId=${settings.shopId}`,
+        );
+        campaign = status.campaign;
+        await setOptimizationState({
+          running: false,
+          phase: campaign.remainingPromptBatches ? "waiting_workers" : "review",
+          campaign,
+          currentBatch: null,
+        });
+        return;
+      }
+      const afterClaim = (await chrome.storage.local.get("listingOptimizationState"))
+        .listingOptimizationState || {};
+      if (afterClaim.paused) {
+        await optimizationApi(
+          settings,
+          `/api/ebay/listing-optimization-campaigns/${campaign.id}/release-analysis`,
+          {
+            method: "POST",
+            body: {
+              batchId: batch.batchId,
+              leaseOwner: batch.leaseOwner,
+              error: "campaign paused before analysis",
+            },
+          },
+        );
+        await setOptimizationState({
+          running: false,
+          phase: "paused",
+          currentBatch: null,
+        });
+        return;
+      }
+      try {
+        await setOptimizationState({ phase: "category", currentBatch: batch, campaign });
+        const firstPass = await runCoveredOptimizationPrompt(
+          settings, campaign, batch, workerId, "category_title",
+          {
+            kind: "optimization_category",
+            prompt: batch.categoryPrompt,
+            closeWhenDone: false,
+          },
+        );
+        await setOptimizationState({ phase: "aspects", preliminary: firstPass.json });
+        const aspects = await optimizationApi(
+          settings,
+          `/api/ebay/listing-optimization-campaigns/${campaign.id}/aspect-prompt`,
+          {
+            method: "POST",
+            body: {
+              batchId: batch.batchId,
+              leaseOwner: batch.leaseOwner,
+              preliminary: firstPass.json,
+            },
+          },
+        );
+        const secondPass = await runCoveredOptimizationPrompt(
+          settings, campaign, batch, workerId, "aspects",
+          {
+            kind: "optimization_aspects",
+            prompt: aspects.prompt,
+            reuseTabId: firstPass.tabId,
+            closeWhenDone: false,
+          },
+        );
+        if (!Array.isArray(secondPass.json?.items)) {
+          throw new Error("ChatGPT n’a pas renvoyé le tableau items attendu.");
+        }
+        const mergedProposal = mergeOptimizationPasses(firstPass.json, secondPass.json);
+        await setOptimizationState({ phase: "submitting" });
+        const submitted = await optimizationApi(
+          settings,
+          `/api/ebay/listing-optimization-campaigns/${campaign.id}/submit-analysis`,
+          {
+            method: "POST",
+            body: {
+              batchId: batch.batchId,
+              leaseOwner: batch.leaseOwner,
+              proposals: mergedProposal.items,
+              modelName,
+            },
+          },
+        );
+        await closeTab(secondPass.tabId);
+        await setJob({ tabId: null });
+        campaign = submitted.campaign;
+        await setOptimizationState({
+          phase: "claiming", campaign, currentBatch: null, preliminary: null,
+        });
+      } catch (error) {
+        await optimizationApi(
+          settings,
+          `/api/ebay/listing-optimization-campaigns/${campaign.id}/release-analysis`,
+          {
+            method: "POST",
+            body: {
+              batchId: batch.batchId,
+              leaseOwner: batch.leaseOwner,
+              error: error instanceof Error ? error.message : String(error),
+            },
+          },
+        ).catch(() => {});
+        throw error;
+      }
+    }
+  })()
+    .catch(async (error) => {
+      await setOptimizationState({
+        running: false,
+        phase: "error",
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    })
+    .finally(() => {
+      listingOptimizationRun = null;
+    });
+  return listingOptimizationRun;
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === "GET_LISTING_OPTIMIZATION_RUN_STATE") {
+    safeSendResponse(sendResponse, { ok: true, active: Boolean(listingOptimizationRun) });
+    return false;
+  }
+  if (message?.type === "RUN_LISTING_OPTIMIZATION_CAMPAIGN") {
+    safeSendResponse(sendResponse, { ok: true, accepted: true });
+    runListingOptimizationCampaign(message.options || {}).catch(() => {});
+    return false;
+  }
+  if (message?.type === "PAUSE_LISTING_OPTIMIZATION_CAMPAIGN") {
+    setOptimizationState({
+      paused: true,
+      ...(listingOptimizationRun
+        ? {}
+        : { running: false, phase: "paused", error: null }),
+    })
+      .then(() => safeSendResponse(sendResponse, { ok: true }))
+      .catch((error) => safeSendResponse(sendResponse, { ok: false, error: error.message }));
+    return true;
+  }
   if (message?.type === "APPLY_MANUAL_ASSISTANT_JSON") {
     (async () => {
       const categoryJson = message.categoryJson;
@@ -1961,7 +2396,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (!pending || pending.id !== message.jobId || job?.tabId !== _sender.tab?.id) {
         return { ok: false, stale: true };
       }
-      const kind = ["listing", "title", "category"].includes(message.kind)
+      const kind = [
+        "listing", "title", "category", "optimization_category", "optimization_aspects",
+      ].includes(message.kind)
         ? message.kind
         : "category";
       await applyWorkflowJson(kind, message.json, message.raw || JSON.stringify(message.json));

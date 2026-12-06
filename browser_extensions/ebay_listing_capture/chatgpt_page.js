@@ -337,6 +337,35 @@ function jsonMatchesJobKind(parsed, kind) {
   if (kind === "listing") return isListingResponse(parsed);
   if (kind === "title") return isTitleResponse(parsed);
   if (kind === "category") return isCategoryResponse(parsed);
+  if (kind === "optimization_category" || kind === "optimization_aspects") {
+    const validEnvelope = Boolean(
+      parsed
+      && !Array.isArray(parsed)
+      && Array.isArray(parsed.items)
+      && parsed.items.length > 0
+      && parsed.items.every((item) => (
+        item
+        && typeof item === "object"
+        && !Array.isArray(item)
+        && String(item.ebayId || "").trim()
+        && item.changes
+        && typeof item.changes === "object"
+        && !Array.isArray(item.changes)
+      )),
+    );
+    if (!validEnvelope) return false;
+    if (kind === "optimization_aspects") {
+      return parsed.items.every((item) => (
+        !Object.prototype.hasOwnProperty.call(item.changes, "aspects")
+        || (
+          item.changes.aspects
+          && typeof item.changes.aspects === "object"
+          && !Array.isArray(item.changes.aspects)
+        )
+      ));
+    }
+    return true;
+  }
   return isCategoryResponse(parsed) || isListingResponse(parsed) || isTitleResponse(parsed);
 }
 
@@ -715,6 +744,45 @@ async function waitUntilPromptAccepted(userCountBefore, timeoutMs = 12000) {
   });
 }
 
+async function submitPromptReliably(port, webPrompt, maxAttempts = 3) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const userCountBefore = userTurns().length;
+    const editor = composerEditor();
+    if (!editor || !promptLooksInserted(editor, webPrompt)) {
+      await fillPrompt(webPrompt);
+    }
+    await report(port, attempt === 1 ? "submitting" : "submitting_retry", {
+      attempt,
+      maxAttempts,
+    });
+    await submitComposer();
+    try {
+      await waitUntilPromptAccepted(userCountBefore);
+      return;
+    } catch (error) {
+      lastError = error;
+      // ChatGPT can acknowledge a click late. Give the DOM a grace period before
+      // clicking again, otherwise the same prompt could be submitted twice.
+      const graceStartedAt = Date.now();
+      while (Date.now() - graceStartedAt < 5000) {
+        if (isGenerating() || userTurns().length > userCountBefore) return;
+        await sleep(250);
+      }
+      if (attempt >= maxAttempts) break;
+      await report(port, "prompt_submit_retry", {
+        attempt,
+        maxAttempts,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      if (!await waitUntilIdle(10000)) return;
+    }
+  }
+  throw lastError || Object.assign(new Error("ChatGPT n'a pas envoyé le prompt."), {
+    code: "prompt_not_accepted",
+  });
+}
+
 function lastAssistantExtraction() {
   return extractBestJson("");
 }
@@ -896,6 +964,12 @@ const TITLE_REPAIR_PROMPT =
   "Renvoie uniquement un objet JSON strict contenant exactement la clé title, sans aspects, " +
   "description, images, selected_category_id, markdown ni texte autour. " +
   "Le titre doit respecter les contraintes du prompt TITLE déjà présent dans cette conversation.";
+const OPTIMIZATION_ASPECTS_REPAIR_PROMPT =
+  "La réponse précédente n'est pas le JSON du second passage demandé. " +
+  "Renvoie uniquement un objet JSON strict contenant items. Chaque item doit conserver " +
+  "exactement son ebayId et ses firstPassChanges. Ajoute un objet aspects uniquement lorsqu'un " +
+  "aspect change réellement; changes peut rester vide ou contenir seulement le titre/la catégorie " +
+  "du premier passage. N'omets aucun item et n'ajoute aucun texte ou Markdown.";
 const LISTING_CODE_BLOCK_INSTRUCTION =
   "\n\nCHATGPT WEB RENDERING REQUIREMENT: For this FIELDS response only, put the complete " +
   "RFC 8259 JSON object inside exactly one fenced code block labelled json. Do not write " +
@@ -920,6 +994,7 @@ function chatgptWebPrompt(prompt, kind = currentJobKind) {
 }
 
 function jsonRepairPrompt(kind = currentJobKind) {
+  if (kind === "optimization_aspects") return OPTIMIZATION_ASPECTS_REPAIR_PROMPT;
   if (kind === "listing") return LISTING_REPAIR_PROMPT;
   if (kind === "title") return TITLE_REPAIR_PROMPT;
   if (kind === "category") return CATEGORY_REPAIR_PROMPT;
@@ -1127,6 +1202,12 @@ async function awaitJsonWithRetries(port, previousRaw, timeoutMs, startAttempt =
       return;
     } catch (error) {
       lastError = error;
+      await report(port, "invalid_response", {
+        attemptNo: attempt + 1,
+        raw: String(error?.raw || ""),
+        error: error instanceof Error ? error.message : String(error),
+        repairPrompt: jsonRepairPrompt(currentJobKind),
+      });
       if (error && error.raw) baseline = error.raw;
     }
   }
@@ -1226,6 +1307,7 @@ async function runChatgptJob(
   { allowExistingPrompt = false } = {},
 ) {
   const webPrompt = chatgptWebPrompt(prompt, currentJobKind);
+  await report(port, "effective_prompt", { prompt: webPrompt });
   await report(port, "waiting_composer");
   await waitForComposer();
   if (!await waitUntilIdle(30000)) {
@@ -1234,8 +1316,13 @@ async function runChatgptJob(
       { code: "generation_in_progress" },
     );
   }
-  const previousRaw = lastAssistantExtraction()?.raw || "";
-  const userCountBefore = userTurns().length;
+  // Both optimization passes intentionally share the same {items, changes}
+  // envelope. Capture the previous response with the *current* contract so
+  // the aspects pass cannot immediately accept the category/title response
+  // already displayed in the reused conversation.
+  const previousRaw = extractBestJson("", currentJobKind)?.raw
+    || lastAssistantExtraction()?.raw
+    || "";
   await persistWaitState(previousRaw, { phase: "submitting" });
   if (!allowExistingPrompt || !promptAppearsInUserTurn(webPrompt)) {
     if (imageUrl) {
@@ -1246,10 +1333,7 @@ async function runChatgptJob(
         // Le prompt contient déjà l'URL ; on envoie sans pièce jointe.
       }
     }
-    await report(port, "submitting");
-    await fillPrompt(webPrompt);
-    await submitComposer();
-    await waitUntilPromptAccepted(userCountBefore);
+    await submitPromptReliably(port, webPrompt);
   }
   await persistWaitState(previousRaw, {
     phase: "waiting_result",
@@ -1272,7 +1356,9 @@ async function startChatgptJobFromPage() {
       sendJobMessage(port, { type: "error", error: "Aucun prompt ChatGPT en attente." });
       return;
     }
-    currentJobKind = ["listing", "title", "category"].includes(job.kind) ? job.kind : "";
+    currentJobKind = [
+      "listing", "title", "category", "optimization_category", "optimization_aspects",
+    ].includes(job.kind) ? job.kind : "";
     currentDomDiagnostic = {
       ...(job.diagnosticContext || {}),
       diagnostic: Boolean(job.diagnostic && job.diagnosticContext?.runId),
@@ -1309,7 +1395,9 @@ async function resumeChatgptJobFromPage() {
   const job = stored.chatgptPendingJob;
   const status = stored.chatgptJob?.status;
   if (!job?.consumed) return;
-  currentJobKind = ["listing", "title", "category"].includes(job.kind) ? job.kind : "";
+  currentJobKind = [
+    "listing", "title", "category", "optimization_category", "optimization_aspects",
+  ].includes(job.kind) ? job.kind : "";
   currentDomDiagnostic = {
     ...(job.diagnosticContext || {}),
     diagnostic: Boolean(job.diagnostic && job.diagnosticContext?.runId),
