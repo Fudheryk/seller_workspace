@@ -29,6 +29,22 @@ _HEATER_PATTERNS = tuple(
     )
 )
 
+_NON_SPACE_HEATER_IDENTITY_PATTERNS = tuple(
+    re.compile(pattern)
+    for pattern in (
+        r"\bheisswasser(?:spender|bereiter)\b",
+        r"\bwasserspender\b",
+        r"\bwasserkocher\b",
+        r"\bdurchlauferhitzer\b",
+        r"\bchauffe eau\b",
+        r"\bdistributeur d eau chaude\b",
+        r"\bbouilloire\b",
+        r"\bhot water (?:dispenser|boiler)\b",
+        r"\bwater (?:dispenser|boiler|heater)\b",
+        r"\bkettle\b",
+    )
+)
+
 
 _VEHICLE_PATTERNS = tuple(
     (label, re.compile(pattern))
@@ -90,16 +106,20 @@ def is_heater_product(source: object) -> bool:
     fact_text = ""
     if isinstance(facts, Mapping):
         fact_text = " ".join(f"{key} {value}" for key, value in facts.items())
-    text = _fold(
-        " ".join(
-            (
-                str(getattr(source, "title", "") or ""),
-                str(getattr(source, "description", "") or ""),
-                fact_text,
-            )
-        )
+    identity_text = _fold(
+        " ".join((str(getattr(source, "title", "") or ""), fact_text))
     )
-    return any(pattern.search(text) for pattern in _HEATER_PATTERNS)
+    if any(pattern.search(identity_text) for pattern in _NON_SPACE_HEATER_IDENTITY_PATTERNS):
+        return False
+    if any(pattern.search(identity_text) for pattern in _HEATER_PATTERNS):
+        return True
+    # A single incidental use in the description (for example a pipe bender
+    # advertised for central-heating pipes) does not make the product a heater.
+    description_text = _fold(str(getattr(source, "description", "") or ""))
+    occurrences = sum(
+        len(pattern.findall(description_text)) for pattern in _HEATER_PATTERNS
+    )
+    return occurrences >= 2
 
 
 def vehicle_reference(value: object) -> str | None:

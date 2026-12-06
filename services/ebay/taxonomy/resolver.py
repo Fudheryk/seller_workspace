@@ -4,6 +4,8 @@ import re
 import threading
 import time
 import unicodedata
+from collections import Counter, defaultdict
+from dataclasses import dataclass
 from typing import Any, Callable, TypeVar
 
 from projects.seller_workspace.services.ebay.listing.models import (
@@ -12,6 +14,7 @@ from projects.seller_workspace.services.ebay.listing.models import (
     DEFAULT_ASPECT_VALUE_MAX_LENGTH,
     AspectDefinition,
     CategoryCandidate,
+    RankedCategoryCandidate,
     ListingContractError,
 )
 from projects.seller_workspace.services.ebay.taxonomy.client import EbayTaxonomyClient
@@ -28,6 +31,40 @@ NEGATIVE_QUERY_TTL_SECONDS = 6 * 60 * 60
 VALIDATED_CATEGORY_MAPPING_MIN_COUNT = 2
 ResultT = TypeVar("ResultT")
 
+_LOCAL_SEARCH_STOPWORDS = frozenset({
+    "vevor", "fur", "für", "und", "oder", "mit", "ohne", "von", "aus", "der", "die", "das",
+    "des", "den", "dem", "ein", "eine", "einer", "pour", "avec", "sans", "les", "des", "une",
+    "dans", "the", "and", "with", "without", "for", "from", "this", "that", "set", "kit", "neu",
+    "new", "cm", "mm", "kg", "w", "v", "l", "m", "pcs", "stk", "stuck", "stück",
+})
+_LOCAL_SEARCH_GENERIC_LEAVES = frozenset({"sonstige", "weitere", "other", "others", "autres"})
+_LOCAL_TERM_EXPANSIONS = {
+    # Marketplace labels do not always reuse the supplier's product noun.
+    # Keep this deliberately small and auditable; it only improves recall and
+    # never authorizes a category by itself.
+    "katzenhaus": (("betten", 30), ("mobel", 8)),
+    "katzenhutte": (("betten", 30), ("mobel", 8)),
+    "katzenheim": (("betten", 30), ("mobel", 8)),
+    "katzenunterstand": (("betten", 30), ("mobel", 8)),
+    # eBay DE has no dedicated wall-chaser leaf.  The closest powered-tool
+    # leaf is filed under concrete saws, while a literal search otherwise
+    # tends to surface the much broader hand-tool masonry category.
+    "mauernutfrase": (("betonsagen", 55),),
+    "mauernutfraser": (("betonsagen", 55),),
+    "mauerschlitzer": (("betonsagen", 55),),
+}
+
+
+@dataclass(frozen=True)
+class _LocalCategoryCorpus:
+    categories: tuple[CategoryCandidate, ...]
+    leaf_tokens: tuple[tuple[str, ...], ...]
+    path_tokens: tuple[tuple[str, ...], ...]
+    exact_index: dict[str, tuple[int, ...]]
+    prefix_index: dict[str, tuple[int, ...]]
+    document_frequency: dict[str, int]
+    parent_index: dict[tuple[str, ...], tuple[int, ...]]
+
 
 class LazyTaxonomyResolver:
     """Resolve leaf candidates locally and call eBay only for missing cache entries."""
@@ -43,6 +80,218 @@ class LazyTaxonomyResolver:
         self.client = client
         self.clock = clock
         self._miss_lock = threading.RLock()
+        self._local_corpora: dict[tuple[str, str], _LocalCategoryCorpus] = {}
+
+    def get_local_category_candidates(
+        self,
+        marketplace_id: str,
+        *,
+        title: str,
+        supplier_heading: str = "",
+        description: str = "",
+        aspect_values: tuple[str, ...] = (),
+        current_category_id: str = "",
+        limit: int = 20,
+    ) -> tuple[RankedCategoryCandidate, ...]:
+        """Rank leaves from the complete local tree without calling eBay.
+
+        The score is retrieval evidence only.  The LLM still decides whether a
+        candidate is demonstrably more precise than the current category.
+        """
+
+        if not 2 <= int(limit) <= 50:
+            raise ListingContractError("local category candidate limit must be between 2 and 50")
+        metadata = self.repository.get_tree_metadata(marketplace_id)
+        if metadata is None or not self.repository.has_complete_tree(
+            marketplace_id, metadata.category_tree_version
+        ):
+            raise ListingContractError(
+                f"complete local Taxonomy tree is missing for {marketplace_id}"
+            )
+        corpus_key = (marketplace_id, metadata.category_tree_version)
+        corpus = self._local_corpora.get(corpus_key)
+        if corpus is None:
+            with self._miss_lock:
+                corpus = self._local_corpora.get(corpus_key)
+                if corpus is None:
+                    corpus = _build_local_category_corpus(
+                        self.repository.list_leaf_categories(
+                            marketplace_id, metadata.category_tree_version
+                        )
+                    )
+                    self._local_corpora[corpus_key] = corpus
+
+        weighted_terms: Counter[str] = Counter()
+        for value, weight in (
+            (title, 8),
+            (supplier_heading, 7),
+            (description, 2),
+            # Existing aspects may be precisely what the audit must correct.
+            # They are supporting evidence, never stronger than source copy.
+            (" ".join(aspect_values), 1),
+        ):
+            for token in _local_search_tokens(value):
+                weighted_terms[token] += weight
+        for term in tuple(weighted_terms):
+            for expansion, weight in _LOCAL_TERM_EXPANSIONS.get(term, ()):
+                weighted_terms[expansion] = max(weighted_terms[expansion], weight)
+        best_by_prefix: dict[str, tuple[int, str]] = {}
+        for term, weight in weighted_terms.items():
+            if len(term) < 5:
+                continue
+            previous = best_by_prefix.get(term[:5])
+            if previous is None or weight > previous[0]:
+                best_by_prefix[term[:5]] = (weight, term)
+
+        pool: set[int] = set()
+        for term in weighted_terms:
+            pool.update(corpus.exact_index.get(term, ()))
+            if len(term) >= 5:
+                pool.update(corpus.prefix_index.get(term[:5], ()))
+
+        current_index = next(
+            (index for index, value in enumerate(corpus.categories)
+             if value.category_id == current_category_id),
+            None,
+        )
+        if current_index is not None:
+            pool.add(current_index)
+            current_parent = _normalized_category_parent(
+                corpus.categories[current_index]
+            )
+            pool.update(corpus.parent_index.get(current_parent, ()))
+
+        ranked: list[tuple[float, int, tuple[str, ...]]] = []
+        corpus_size = max(1, len(corpus.categories))
+        for index in pool:
+            leaf = corpus.leaf_tokens[index]
+            path = corpus.path_tokens[index]
+            score = 0.0
+            matched: set[str] = set()
+            # One category word receives only its strongest evidence match.
+            # Without this cap, Katzenhaus/Katzenheim/Katzenhütte would count
+            # three times against every unrelated leaf beginning with Katzen-.
+            contributions: dict[str, float] = {}
+            for category_token, factor_exact, factor_prefix in (
+                *((token, 5.0, 3.2) for token in leaf),
+                *((token, 1.4, 0.8) for token in path),
+            ):
+                frequency = max(1, corpus.document_frequency.get(category_token, 1))
+                rarity = 1.0 + min(4.0, corpus_size / frequency / 1000.0)
+                exact_weight = weighted_terms.get(category_token)
+                exact = (
+                    (exact_weight * factor_exact * rarity, category_token)
+                    if exact_weight is not None else None
+                )
+                prefix_match = (
+                    best_by_prefix.get(category_token[:5])
+                    if len(category_token) >= 5 else None
+                )
+                # Treat a short singular/plural suffix as the same lexical
+                # evidence (Heissluftpistole/Heissluftpistolen, for example),
+                # rather than as the much weaker five-character prefix hit.
+                inflection_match = None
+                if prefix_match is not None:
+                    source_term = prefix_match[1]
+                    if (
+                        min(len(category_token), len(source_term)) >= 7
+                        and abs(len(category_token) - len(source_term)) <= 3
+                        and (
+                            category_token.startswith(source_term)
+                            or source_term.startswith(category_token)
+                        )
+                    ):
+                        inflection_match = (
+                            prefix_match[0] * factor_exact * rarity,
+                            source_term,
+                        )
+                prefix = (
+                    (prefix_match[0] * factor_prefix * rarity, prefix_match[1])
+                    if prefix_match is not None else None
+                )
+                best = max(
+                    (value for value in (exact, inflection_match, prefix) if value is not None),
+                    default=None,
+                )
+                if best is not None:
+                    contributions[best[1]] = max(contributions.get(best[1], 0.0), best[0])
+                    matched.add(best[1])
+            score += sum(contributions.values())
+            normalized_leaf = " ".join(leaf)
+            normalized_title = " ".join(_local_search_tokens(title))
+            normalized_heading = " ".join(_local_search_tokens(supplier_heading))
+            if normalized_leaf and normalized_leaf in normalized_title:
+                score += 80.0
+            if normalized_leaf and normalized_leaf in normalized_heading:
+                score += 70.0
+            if any(token in _LOCAL_SEARCH_GENERIC_LEAVES for token in leaf):
+                score -= 25.0
+            ranked.append((score, index, tuple(sorted(matched))))
+
+        ranked.sort(key=lambda value: (-value[0], corpus.categories[value[1]].category_id))
+
+        # Preserve retrieval diversity while ensuring the strongest coherent
+        # taxonomy branch is represented.  This makes semantic neighbours such
+        # as Katzen > Betten visible even when the source says Katzenhaus and
+        # the leaf label shares no literal word with it.
+        branches: dict[tuple[str, ...], list[tuple[float, int, tuple[str, ...]]]] = defaultdict(list)
+        for value in ranked:
+            normalized_path = _normalized_category_parent(corpus.categories[value[1]])
+            if normalized_path:
+                branches[normalized_path].append(value)
+        best_branch = max(
+            branches.values(),
+            key=lambda values: (sum(max(0.0, value[0]) for value in values), len(values)),
+            default=[],
+        )
+        selected_by_index: dict[int, tuple[float, int, tuple[str, ...]]] = {}
+        for value in ranked[: max(8, int(limit) // 3)]:
+            selected_by_index[value[1]] = value
+        current_branch: list[tuple[float, int, tuple[str, ...]]] = []
+        if current_index is not None:
+            current_key = _normalized_category_parent(corpus.categories[current_index])
+            current_branch = branches.get(current_key, [])
+            for value in current_branch[:4]:
+                selected_by_index[value[1]] = value
+        for value in best_branch:
+            if len(selected_by_index) >= int(limit):
+                break
+            selected_by_index[value[1]] = value
+        for value in ranked:
+            if len(selected_by_index) >= int(limit):
+                break
+            selected_by_index[value[1]] = value
+        selected = sorted(
+            selected_by_index.values(),
+            key=lambda value: (-value[0], corpus.categories[value[1]].category_id),
+        )
+        if current_index is not None and all(index != current_index for _, index, _ in selected):
+            current_match = next(value for value in ranked if value[1] == current_index)
+            selected = [*selected[: int(limit) - 1], current_match]
+        best_branch_indexes = {value[1] for value in best_branch}
+        current_branch_indexes = {value[1] for value in current_branch}
+        current_score = next(
+            (value[0] for value in ranked if value[1] == current_index), 0.0
+        )
+        best_branch_score = max((value[0] for value in best_branch), default=0.0)
+        prioritize_best_branch = (
+            len(best_branch_indexes) >= 5
+            and current_score < 50.0
+            and best_branch_score > max(20.0, current_score * 1.35)
+        )
+        selected.sort(key=lambda value: (
+            0 if value[1] == current_index else (
+                1 if prioritize_best_branch and value[1] in best_branch_indexes else (
+                    2 if value[1] in current_branch_indexes else 3
+                )
+            ),
+            -value[0],
+            corpus.categories[value[1]].category_id,
+        ))
+        return tuple(
+            RankedCategoryCandidate(corpus.categories[index], round(score, 2), matched)
+            for score, index, matched in selected
+        )
 
     def get_category_candidates(
         self,
@@ -325,6 +574,63 @@ def normalize_taxonomy_query(query: str) -> str:
     if len(value) < 2:
         raise ListingContractError("Taxonomy query must contain at least two characters")
     return value
+
+
+def _local_search_tokens(value: str) -> tuple[str, ...]:
+    normalized = unicodedata.normalize("NFKD", str(value or "")).casefold()
+    normalized = "".join(character for character in normalized if not unicodedata.combining(character))
+    normalized = normalized.replace("ß", "ss")
+    tokens = []
+    for token in re.findall(r"[a-z0-9]+", normalized):
+        if (
+            len(token) < 2
+            or token in _LOCAL_SEARCH_STOPWORDS
+            or token.isdigit()
+        ):
+            continue
+        tokens.append(token)
+    return tuple(dict.fromkeys(tokens))
+
+
+def _build_local_category_corpus(
+    categories: tuple[CategoryCandidate, ...],
+) -> _LocalCategoryCorpus:
+    exact: dict[str, list[int]] = defaultdict(list)
+    prefixes: dict[str, list[int]] = defaultdict(list)
+    document_frequency: Counter[str] = Counter()
+    leaf_tokens: list[tuple[str, ...]] = []
+    path_tokens: list[tuple[str, ...]] = []
+    parents: dict[tuple[str, ...], list[int]] = defaultdict(list)
+    for index, category in enumerate(categories):
+        leaf = _local_search_tokens(category.name)
+        path = _local_search_tokens(" ".join(category.path[:-1]))
+        leaf_tokens.append(leaf)
+        path_tokens.append(path)
+        parents[_normalized_category_parent(category)].append(index)
+        all_tokens = set((*leaf, *path))
+        for token in all_tokens:
+            exact[token].append(index)
+            document_frequency[token] += 1
+            if len(token) >= 5:
+                prefixes[token[:5]].append(index)
+    return _LocalCategoryCorpus(
+        categories=categories,
+        leaf_tokens=tuple(leaf_tokens),
+        path_tokens=tuple(path_tokens),
+        exact_index={key: tuple(value) for key, value in exact.items()},
+        prefix_index={key: tuple(dict.fromkeys(value)) for key, value in prefixes.items()},
+        document_frequency=dict(document_frequency),
+        parent_index={key: tuple(value) for key, value in parents.items()},
+    )
+
+
+def _normalized_category_parent(category: CategoryCandidate) -> tuple[str, ...]:
+    return tuple(
+        normalized
+        for raw_segment in category.path[:-1]
+        for normalized in (" ".join(_local_search_tokens(raw_segment)),)
+        if normalized and normalized != "root"
+    )
 
 
 def _parse_suggestions(

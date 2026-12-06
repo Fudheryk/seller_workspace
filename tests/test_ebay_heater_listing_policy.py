@@ -64,6 +64,29 @@ def test_heater_detection_covers_french_german_and_english(title):
     assert is_heater_product(_source(title)) is True
 
 
+def test_heater_detection_ignores_incidental_central_heating_use_case():
+    source = _source(
+        "VEVOR Manueller Rohrbieger 10-25 mm",
+        "Geeignet für Bauindustrie, Zentralheizungen und Maschinenbau.",
+    )
+
+    assert is_heater_product(source) is False
+
+
+def test_heater_detection_excludes_hot_water_dispenser():
+    source = CanonicalProduct(
+        "vevor",
+        "p_010000000002",
+        "https://www.vevor.de/heisswasserspender-p_010000000002",
+        "VEVOR Instant-Heißwasserspender 3 L Touchscreen",
+        "Schnellheizung mit sechs Temperaturstufen.",
+        {"Besonderheiten": "Schnellheizung", "Produktart": "Heißwasserspender"},
+        (IMAGE,),
+    )
+
+    assert is_heater_product(source) is False
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     (

@@ -45,6 +45,15 @@ class CategoryCandidate:
 
 
 @dataclass(frozen=True)
+class RankedCategoryCandidate:
+    """One locally retrieved leaf category with auditable ranking evidence."""
+
+    category: CategoryCandidate
+    score: float
+    matched_terms: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class AspectDefinition:
     name: str
     required: bool

@@ -4622,5 +4622,9 @@ def init_app(app) -> None:
     configure_database_concurrency()
     initialize_selling_limit_schema(app.config.get("EBAY_LISTING_DATABASE", DATABASE))
     app.register_blueprint(shop_overview_api)
+    from projects.seller_workspace.services.ebay.listing.optimization_api import (
+        init_app as init_listing_optimization_api,
+    )
+    init_listing_optimization_api(app)
     from projects.seller_workspace.services.supplier_monitor.alerts_api import destination_alerts_api
     app.register_blueprint(destination_alerts_api)

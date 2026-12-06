@@ -6,7 +6,11 @@ from projects.seller_workspace.services.ebay.listing.schema import (
     initialize_taxonomy_aspect_max_length_schema,
     initialize_taxonomy_cache_schema,
 )
-from projects.seller_workspace.services.ebay.taxonomy.repository import TaxonomyRepository
+from projects.seller_workspace.services.ebay.taxonomy.repository import (
+    CategoryTreeMetadata,
+    TaxonomyCategoryRecord,
+    TaxonomyRepository,
+)
 from projects.seller_workspace.services.ebay.taxonomy.resolver import (
     NEGATIVE_QUERY_TTL_SECONDS,
     TREE_METADATA_TTL_SECONDS,
@@ -167,6 +171,124 @@ def test_cold_lookup_uses_two_calls_then_warm_lookup_uses_zero(tmp_path):
         ("category_suggestions", 1),
         ("default_tree", 1),
     ]
+
+
+def test_complete_local_tree_ranks_candidates_without_any_ebay_call(tmp_path):
+    now = [1000.0]
+    client = Client()
+    service = resolver(tmp_path, client, now)
+    service.repository.save_tree_metadata(
+        CategoryTreeMetadata("EBAY_DE", "77", "v1", 1)
+    )
+    service.repository.replace_complete_tree_categories(
+        "EBAY_DE",
+        "v1",
+        (
+            TaxonomyCategoryRecord("0", None, "Root", ("Root",), 0, False),
+            TaxonomyCategoryRecord(
+                "100", "0", "Rohrbieger", ("Werkzeuge", "Rohrbieger"), 2, True
+            ),
+            TaxonomyCategoryRecord(
+                "200", "0", "Heizgeräte", ("Haus", "Heizgeräte"), 2, True
+            ),
+            TaxonomyCategoryRecord(
+                "300", "0", "Sonstige", ("Werkzeuge", "Sonstige"), 2, True
+            ),
+        ),
+        1,
+    )
+
+    matches = service.get_local_category_candidates(
+        "EBAY_DE",
+        title="VEVOR Hydraulischer Rohrbieger 12 t für Kupferrohre",
+        supplier_heading="Hydraulische Rohrbiegemaschine mit sechs Matrizen",
+        description="Biegt Rohre aus Kupfer und Aluminium.",
+        current_category_id="300",
+        limit=3,
+    )
+
+    assert matches[0].category.category_id == "300"
+    assert matches[1].category.category_id == "100"
+    assert "rohrbieger" in matches[1].matched_terms
+    assert {match.category.category_id for match in matches} == {"100", "300"}
+    assert client.calls == []
+
+
+def test_local_tree_recalls_inflected_hot_air_gun_and_wall_chaser_alias(tmp_path):
+    service = resolver(tmp_path, Client(), [1000.0])
+    service.repository.save_tree_metadata(
+        CategoryTreeMetadata("EBAY_DE", "77", "v1", 1)
+    )
+    service.repository.replace_complete_tree_categories(
+        "EBAY_DE",
+        "v1",
+        (
+            TaxonomyCategoryRecord("0", None, "Root", ("Root",), 0, False),
+            TaxonomyCategoryRecord(
+                "66797", "0", "Heißluftpistolen",
+                ("Heimwerker", "Elektrowerkzeuge", "Heißluftpistolen"), 3, True,
+            ),
+            TaxonomyCategoryRecord(
+                "260171", "0", "Betonsägen",
+                ("Heimwerker", "Elektrowerkzeuge", "Sägen", "Betonsägen"), 4, True,
+            ),
+            TaxonomyCategoryRecord(
+                "260222", "0", "Beton-, Fliesen- & Mauerwerkzeuge",
+                ("Heimwerker", "Handwerkzeuge", "Beton-, Fliesen- & Mauerwerkzeuge"), 3, True,
+            ),
+        ),
+        1,
+    )
+
+    hot_air = service.get_local_category_candidates(
+        "EBAY_DE",
+        title="VEVOR Kunststoff Schweißgerät 1600 W PVC Heißluftpistole",
+        current_category_id="260222",
+        limit=3,
+    )
+    wall_chaser = service.get_local_category_candidates(
+        "EBAY_DE",
+        title="VEVOR Mauernutfräse 4800 W für Beton und Ziegel",
+        current_category_id="260222",
+        limit=3,
+    )
+
+    assert hot_air[0].category.category_id == "260222"  # current is always shown first
+    assert hot_air[1].category.category_id == "66797"
+    assert hot_air[1].score > 35
+    assert wall_chaser[0].category.category_id == "260222"
+    assert wall_chaser[1].category.category_id == "260171"
+    assert wall_chaser[1].score > 100
+
+
+def test_short_suggestion_cannot_overwrite_complete_tree_path(tmp_path):
+    now = [1000.0]
+    service = resolver(tmp_path, Client(), now)
+    service.repository.save_tree_metadata(
+        CategoryTreeMetadata("EBAY_DE", "77", "v1", 1)
+    )
+    complete = TaxonomyCategoryRecord(
+        "100", "10", "Rohrbieger",
+        ("Root", "Business & Industrie", "Rohrbieger"), 2, True,
+    )
+    service.repository.replace_complete_tree_categories(
+        "EBAY_DE", "v1",
+        (
+            TaxonomyCategoryRecord("0", None, "Root", ("Root",), 0, False),
+            complete,
+        ),
+        1,
+    )
+
+    service.repository.save_query_and_categories(
+        "EBAY_DE", "rohrbieger", "v1",
+        (TaxonomyCategoryRecord("100", None, "Rohrbieger", ("Rohrbieger",), 1, True),),
+        ("100",), 2,
+    )
+
+    category = service.repository.get_category("EBAY_DE", "v1", "100")
+    assert category is not None
+    assert category.path == ("Root", "Business & Industrie", "Rohrbieger")
 
 
 def test_expired_tree_ttl_checks_version_without_repeating_suggestions(tmp_path):
