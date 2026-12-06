@@ -17,3 +17,6 @@ tests/fixtures/supplier-monitor/**/*.raw.html
 
 # Generated eBay taxonomy review exports (rebuild with export_ebay_taxonomy_reference.py).
 exports/ebay-taxonomy-reference/
+
+# Generated campaign audit bundles may contain live listing content and LLM transcripts.
+exports/ebay-listing-optimization-audit-*.json
